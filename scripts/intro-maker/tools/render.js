@@ -7,13 +7,16 @@ const fs = require('fs');
 const { once } = require('events');
 
 const ROOT = path.join(__dirname, '..');
-const BPM = { A: 120, B: 112, C: 104 };
-const BEATS = JSON.parse(process.env.BEATS || 'null') || [['hook', 5], ['shell', 7], ['bei', 7], ['coin', 6], ['gold', 6], ['dollar', 6], ['end', 5]];
+const BPM = { A: 120, B: 112, C: 104, AF: 120 };
+const DRAFT_BEATS = [['hook', 5], ['shell', 7], ['bei', 7], ['coin', 6], ['gold', 6], ['dollar', 6], ['end', 5]];
+// A안 전체본: 금 이야기(goldfact)가 끝나는 32초 = 음악 브레이크 뒤 다시 터지는 자리 → 브레턴우즈
+const FULL_BEATS = [['hook', 5], ['barter', 8], ['shell', 7], ['bei', 8], ['inflation', 7], ['coin', 7], ['paper', 7], ['gold', 7], ['goldfact', 8], ['bretton', 7], ['nixon', 7], ['now', 6], ['end', 10]];
+const beatsOf = (style) => JSON.parse(process.env.BEATS || 'null') || (style === 'AF' ? FULL_BEATS : DRAFT_BEATS);
 
 function timeline(style) {
   const beat = 60 / BPM[style];
   let t = 0;
-  const scenes = BEATS.map(([id, b]) => { const s = { id, start: +t.toFixed(4), end: +(t + b * beat).toFixed(4) }; t += b * beat; return s; });
+  const scenes = beatsOf(style).map(([id, b]) => { const s = { id, start: +t.toFixed(4), end: +(t + b * beat).toFixed(4) }; t += b * beat; return s; });
   return { bpm: BPM[style], beat, scenes, total: t };
 }
 

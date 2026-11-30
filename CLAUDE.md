@@ -43,7 +43,7 @@ src/
 ├── photoShrink.ts       # 사진을 기기에서 JPEG로 줄이기(shrinkPhotoToB64 — taxCalcPaste의 PHOTO_TRIES·photoFitSize 사용)
 ├── dividendYear.ts      # 분배금 현황 연도 버튼(2026~작년, 최근 5개 + 드롭다운) (⚠️ import 0 — verify:dividend 직접 import)
 ├── userCategory.ts      # 사용자 구분(항목 userCategory)·보기 전환(자산군|사용자) 묶음 규칙 (⚠️ import 0 — verify:user-category)
-├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 새 영상은 맨 앞 한 줄 · `draft: true`면 관리자가 게시해야 보임)·관리자 설정 IntroSettings(켜기·처음 영상·게시 — normalizeIntroSettings·introForBoot)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
+├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 새 영상은 맨 앞 한 줄 · `draft: true`면 관리자가 게시해야 보임 · 세로 9:16은 `portrait` — 「돈의 역사」 숏츠(2026-11-30)는 `scripts/intro-maker`로 만듦)·관리자 설정 IntroSettings(켜기·처음 영상·게시 — normalizeIntroSettings·introForBoot)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
 ├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings)
 ├── apiAuth.ts           # /api/… fetch 관문(로그인 토큰 탑재·401 재발급 1회·별도 창 토큰 전달) (⚠️ import 0 — verify:api-auth)
 ├── sessionKeepAlive.ts  # 로그인 유지: 비활동 로그아웃(4시간)·조작 목록·토큰 미리 받기(40분) 판정·별도 창 활동/토큰 중계 (⚠️ import 0 — verify:session)

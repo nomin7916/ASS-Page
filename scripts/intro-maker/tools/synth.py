@@ -387,7 +387,7 @@ def write_wav(path, L, R):
 
 
 def render(style, secs, cues=(), fade=1.5):
-    fn = {'A': style_A, 'B': style_B, 'C': style_C}[style]
+    fn = {'A': style_A, 'B': style_B, 'C': style_C, 'AF': globals().get('style_AF')}[style]
     L, R, bpm = fn(secs)
     L, R = L[: int(secs * SR)], R[: int(secs * SR)]
     for (tc, kind, gain) in cues:
@@ -403,6 +403,102 @@ def render(style, secs, cues=(), fade=1.5):
     L[:nfi] *= np.linspace(0, 1, nfi)
     R[:nfi] *= np.linspace(0, 1, nfi)
     return L, R
+
+
+
+
+def lead(m, dur=0.4):
+    t = np.arange(int(dur * SR)) / SR
+    f = midi_hz(m) * (1 + 0.003 * np.sin(2 * np.pi * 5.5 * t) * np.clip(t * 4, 0, 1))
+    ph = np.cumsum(f) / SR
+    s = 0.5 * (2 * (ph % 1) - 1) + 0.5 * (2 * ((ph * 1.004) % 1) - 1)
+    k = 10
+    s = np.convolve(s, np.ones(k) / k, mode='same')
+    return s * env_adsr(len(t), 0.01, 0.12, 0.65, 0.08)
+
+
+def crash(dur=1.6):
+    t = np.arange(int(dur * SR)) / SR
+    noise = rng.normal(0, 1, len(t))
+    hp = noise - np.convolve(noise, np.ones(3) / 3, mode='same')
+    return hp * np.exp(-t * 2.6) * 0.4
+
+
+def riser(dur=2.0):
+    t = np.arange(int(dur * SR)) / SR
+    noise = rng.normal(0, 1, len(t))
+    out = np.zeros_like(noise)
+    # brighter as it rises: blend smoothed and raw noise
+    sm = np.convolve(noise, np.ones(40) / 40, mode='same')
+    a = (t / dur) ** 2
+    out = (1 - a) * sm * 4 + a * noise
+    return out * (t / dur) ** 1.6 * 0.35
+
+
+def style_AF(secs):
+    """A안 전체본: 120 BPM 일렉트로 펑크, 2초 마디. 0 인트로 · 1~6 그루브 · 7~13 아르페지오 · 14~15 브레이크(라이저) ·
+    16~21 리드 멜로디(드롭, 32초 = 브레턴우즈) · 22~ 아웃트로."""
+    bpm = 120
+    beat = 60 / bpm
+    bar = 4 * beat
+    T = Track(secs)
+    prog = [(['A3', 'C4', 'E4'], 'A1'), (['F3', 'A3', 'C4'], 'F1'), (['C4', 'E4', 'G4'], 'C2'), (['G3', 'B3', 'D4'], 'G1')]
+    bass_pat = [0, 0.75, 1.5, 2, 2.5, 3.25, 3.5]
+    bass_oct = [0, 12, 0, 0, 12, 0, 12]
+    melody = [  # per chord bar: (beat, note, len)
+        [(0, 'E5', .5), (.5, 'A5', .5), (1, 'C6', .75), (1.75, 'B5', .25), (2, 'A5', .5), (2.5, 'G5', .5), (3, 'A5', 1)],
+        [(0, 'A5', .5), (.5, 'C6', .5), (1, 'F5', .5), (1.5, 'A5', .5), (2, 'C6', .75), (2.75, 'D6', .25), (3, 'C6', 1)],
+        [(0, 'G5', .5), (.5, 'C6', .5), (1, 'E6', .75), (1.75, 'D6', .25), (2, 'C6', .5), (2.5, 'B5', .5), (3, 'G5', 1)],
+        [(0, 'B5', .5), (.5, 'D6', .5), (1, 'G6', .75), (1.75, 'F#6', .25), (2, 'D6', .5), (2.5, 'B5', .5), (3, 'D6', .5), (3.5, 'E6', .5)],
+    ]
+    nbars = int(np.ceil(secs / bar)) + 1
+    stab_cache = {}
+    for b in range(nbars):
+        t0 = b * bar
+        ch, root = prog[b % 4]
+        intro = b == 0
+        brk = b in (14, 15)
+        outro = b >= 22
+        drums = not brk
+        if b in (1, 7, 16, 22):
+            T.add(crash(), t0, 0.45)
+        if b == 15:
+            T.add(riser(2.0), t0, 0.6)
+        if drums:
+            for bt in range(4):
+                if intro and bt % 2:
+                    continue
+                T.add(kick(), t0 + bt * beat, 0.62)
+            if not intro:
+                for bt in (1, 3):
+                    T.add(clap(), t0 + bt * beat, 0.30)
+                    T.add(snare(), t0 + bt * beat, 0.22)
+                for k in range(8):
+                    T.add(hat(open_=(k % 2 == 1)), t0 + k * beat / 2, 0.55 if k % 2 else 0.35, pan=0.3)
+        if not brk or b == 15:
+            pat = bass_pat if not brk else [0, 2]
+            octs = bass_oct if not brk else [0, 0]
+            for bt, o in zip(pat, octs):
+                T.add(bass_pluck(n(root) + 12 + o, 0.22, saw=0.6), t0 + bt * beat, 0.30)
+        key = tuple(ch)
+        if key not in stab_cache:
+            stab_cache[key] = synth_stab([n(x) + 12 for x in ch], 0.22)
+        for bt in ((0.5, 2.5) if intro or brk else (0.5, 1.5, 2.5, 3.5)):
+            T.add(stab_cache[key], t0 + bt * beat, 0.30 if not brk else 0.36, pan=-0.2)
+        if 7 <= b < 14 or 16 <= b < 22:
+            arp = [n(x) + 24 for x in ch] + [n(ch[0]) + 36]
+            for k in range(16):
+                m = arp[[0, 1, 2, 3, 2, 1, 2, 3][k % 8]]
+                T.add(square_blip(m, 0.1), t0 + k * beat / 4, 0.04, pan=0.35 if k % 2 else -0.35)
+        if 16 <= b < 22:
+            for (bt, nm, ln) in melody[b % 4]:
+                T.add(lead(n(nm), ln * beat + 0.05), t0 + bt * beat, 0.11, pan=0.1)
+    # last hit
+    end_t = secs - 1.2
+    T.add(crash(2.0), end_t, 0.4)
+    T.add(kick(0.6), end_t, 0.7)
+    L, R = reverb(T.L, T.R, 0.13)
+    return L, R, bpm
 
 
 if __name__ == '__main__':

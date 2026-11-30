@@ -41,7 +41,8 @@ if (I) {
     && /^#[0-9A-Fa-f]{6}$/.test(v.accent) && /^#[0-9A-Fa-f]{6}$/.test(v.accentTo) && /^\d{1,3}, \d{1,3}, \d{1,3}$/.test(v.accentRgb)));
   ok('#D3 강조색 accentRgb = accent 와 같은 색', VIDS.every(v => v.accentRgb === [1, 3, 5].map(i => parseInt(v.accent.slice(i, i + 2), 16)).join(', ')));
   ok(`#D4 목록은 최신이 맨 앞(넣은 날 내림차순 — 버튼 순서·기본 영상) (${VIDS.map(v => v.added).join(' ≥ ')})`, VIDS.every((v, i) => i === 0 || VIDS[i - 1].added >= v.added));
-  eq('#D5 지금 목록: 네온형광(flow, 최신) → 빨간색(v3)', VIDS.map(v => [v.id, v.name]), [['flow', '네온형광'], ['v3', '빨간색']]);
+  eq('#D5 지금 목록: 돈의 역사(money, 최신 · 2026-11-30 A안) → 네온형광(flow) → 빨간색(v3)', VIDS.map(v => [v.id, v.name]), [['money', '돈의 역사'], ['flow', '네온형광'], ['v3', '빨간색']]);
+  eq('#D5b 새 영상(돈의 역사)은 draft = 관리자가 게시해야 보인다 · 세로 영상', [VIDS[0].draft, VIDS[0].portrait, VIDS.slice(1).some(v => v.draft)], [true, true, false]);
   eq('#D6 로딩 때 처음 트는 방식 = 최신(사용자 확정 — 무작위는 영상이 많아지면)', MODE, 'latest');
   eq('#D7 기본 호출 = 최신(맨 앞)', pick().id, VIDS[0].id);
   eq('#D8 최신 방식은 난수와 무관하게 맨 앞', [pick('latest', () => 0.99).id, pick('latest', () => 0).id], [VIDS[0].id, VIDS[0].id]);
@@ -105,7 +106,7 @@ if (I) {
 }
 
 console.log('\n── 파트⑤ 영상 파일 ──');
-ok(`#F1 영상 주소 2개, 모두 사이트 루트 경로(/intro/…mp4) (${videoUrls.join(' · ')})`, videoUrls.length === 2 && videoUrls.every(u => /^\/intro\/[\w.-]+\.mp4$/.test(u)));
+ok(`#F1 영상 주소 3개, 모두 사이트 루트 경로(/intro/…mp4) (${videoUrls.join(' · ')})`, videoUrls.length === 3 && videoUrls.every(u => /^\/intro\/[\w.-]+\.mp4$/.test(u)));
 for (const videoUrl of videoUrls) {
   const videoPath = join(ROOT, 'public', videoUrl.slice(1));
   const hasVideo = existsSync(videoPath);
@@ -170,6 +171,8 @@ ok('#C15 영상 고르기 버튼: 좌측 묶음 안 · 진행 막대 아래 · �
   && /role="radio"/.test(leftCol) && /aria-checked=\{on\}/.test(leftCol) && /onClick=\{\(\) => chooseVideo\(v\)\}/.test(leftCol) && /\{v\.name\}/.test(leftCol));
 const chooseDef = comp.match(/const chooseVideo = \(next\) => \{([\s\S]*?)\n  \};/);
 ok('#C16 chooseVideo: 닫힌 뒤·영상 전·같은 영상은 무시, 아니면 setVideo', !!chooseDef && /if \(closedRef\.current \|\| !video \|\| next\.id === video\.id\) return;/.test(chooseDef[1]) && /setVideo\(next\)/.test(chooseDef[1]));
+
+ok('#C17 세로 영상(portrait)은 넓은 화면 양옆에 강조색 빛 바탕 · 영상 바탕은 투명', /backgroundImage: video\?\.portrait \? `radial-gradient\(/.test(comp) && /backgroundColor: video\.portrait \? 'transparent' : C\.bg/.test(comp));
 
 console.log('\n── 파트⑦ App 배선 ──');
 const app = stripComments(read('src/App.tsx'));

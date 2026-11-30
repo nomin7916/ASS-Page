@@ -117,7 +117,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
   return (
     <div
       className="fixed inset-0 select-none"
-      style={{ zIndex: Z.overlay, backgroundColor: C.bg, animation: 'introFadeIn .35s ease-out' }}
+      style={{ zIndex: Z.overlay, backgroundColor: C.bg, backgroundImage: video?.portrait ? `radial-gradient(ellipse at 50% 50%, rgba(${video.accentRgb}, 0.16) 0%, rgba(${video.accentRgb}, 0.04) 38%, ${C.bg} 70%)` : 'none', animation: 'introFadeIn .35s ease-out' }}
       onMouseDown={e => e.stopPropagation()}
       onClick={e => e.stopPropagation()}
     >
@@ -132,7 +132,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
           onPlaying={() => { startedRef.current = true; }}
           onEnded={() => finish('close')}
           onError={() => finish('close')}
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', backgroundColor: C.bg }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', backgroundColor: video.portrait ? 'transparent' : C.bg }}
         />
       )}
 

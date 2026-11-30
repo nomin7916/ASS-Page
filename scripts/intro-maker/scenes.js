@@ -626,3 +626,241 @@ STYLES.C = {
     },
   ],
 };
+
+// ───────────────────────────── AF · A안 전체본(약 47초, 2026-11-30 사용자 선택) ─────────────────────────────
+const CHAIN6 = ['🐚', '🪙', '📜', '🥇', '💵', '📱'];
+const CREDIT_F = '참고 도서: 홍춘욱 『돈의 역사』 · 사진: Wikimedia Commons(CC0·퍼블릭 도메인) · 음악: 자체 제작';
+const A_SCENE = Object.fromEntries(STYLES.A.scenes.map(s => [s.id, s]));
+// 사진 한 장 + 두 줄 자막 + 보조 글 (inset = 흐린 배경 위에 또렷한 사진 카드 — 해상도가 낮거나 모양이 안 맞는 사진)
+function aPhoto(id, src, { c1, c2, sub, kb = [[1.1, 0, 0], [1.3, 0, -40]], inset = false, swap }) {
+  return {
+    id,
+    build(r) {
+      const st = {};
+      if (inset) {
+        st.bg = img(r, src, 'cover', { filter: 'blur(22px) brightness(.45) saturate(1.1)' });
+        st.card = el(r, 'div', 'abs', null, { left: '70px', top: '300px', width: '940px', height: '760px', borderRadius: '22px', overflow: 'hidden', border: '8px solid #fff', boxShadow: '0 30px 60px rgba(0,0,0,.6)', background: '#111' });
+        st.ci = img(st.card, src, null, { width: '100%', height: '100%', objectFit: 'cover', display: 'block' });
+      } else {
+        st.bg = img(r, src, 'cover');
+      }
+      el(r, 'div', 'full A-shade');
+      st.c1 = words(r, c1, 'A-cap abs center-x', { top: '1120px' });
+      st.c2 = words(r, c2, 'A-cap A-big abs center-x A-y', { top: '1255px' });
+      st.sub = el(r, 'div', 'abs center-x', `<span class="A-sub">${sub}</span>`, { top: '1480px' });
+      if (swap) {
+        st.d1 = words(r, swap.c1, 'A-cap abs center-x', { top: '1120px' });
+        st.d2 = words(r, swap.c2, 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        st.sub2 = el(r, 'div', 'abs center-x', `<span class="A-sub">${swap.sub}</span>`, { top: '1480px' });
+      }
+      return st;
+    },
+    render(lt, dur, s) {
+      if (inset) {
+        kenburns(s.ci, lt, dur, [1.0, 0, 0], [1.12, 0, -10]);
+        tf(s.bg, { s: 1.25 });
+        const k = P(lt, 0, 0.45);
+        tf(s.card, { s: lerp(0.86, 1, E.outBack(k, 1.3)), o: clamp(k * 3), r: (1 - k) * -3 });
+      } else kenburns(s.bg, lt, dur, kb[0], kb[1]);
+      const at = swap ? swap.at : 99;
+      const first = lt < at;
+      const l = first ? lt : lt - at;
+      [s.c1, s.c2, s.sub].forEach(e => (e.style.display = first ? 'block' : 'none'));
+      if (swap) [s.d1, s.d2, s.sub2].forEach(e => (e.style.display = first ? 'none' : 'block'));
+      popWords(first ? s.c1 : s.d1, l, 0.08);
+      popWords(first ? s.c2 : s.d2, l, 0.3, 0.12);
+      const k = P(l, first ? 1.0 : 0.6, 0.35);
+      tf(first ? s.sub : s.sub2, { y: (1 - E.outCubic(k)) * 40, o: k });
+    },
+  };
+}
+STYLES.AF = {
+  stageBg: '#000',
+  css: STYLES.A.css + `
+  .AF-emo { font-family: 'Noto Color Emoji'; line-height: 1; }
+  .AF-num { font-family: BHS; font-size: 190px; color: #FFE14D; text-shadow: ${outline(6)}, 0 0 50px rgba(255,210,63,.45); }
+  .AF-digit { font-family: BHS; font-size: 54px; color: rgba(255,214,90,.5); position: absolute; }
+  `,
+  scenes: [
+    A_SCENE.hook,
+    {
+      id: 'barter',
+      build(r) {
+        el(r, 'div', 'full', null, { background: 'radial-gradient(ellipse at 50% 30%, #24324f 0%, #0a0e18 75%)' });
+        const hen = el(r, 'div', 'abs AF-emo', '🐔', { left: '120px', top: '430px', fontSize: '300px' });
+        const rice = el(r, 'div', 'abs AF-emo', '🌾', { left: '660px', top: '430px', fontSize: '300px' });
+        const arr = el(r, 'div', 'abs center-x', '⇄', { top: '520px', fontFamily: 'BHS', fontSize: '170px', color: '#FFE14D', textShadow: outline(5) });
+        const no = el(r, 'div', 'abs AF-emo', '❌', { left: '150px', top: '470px', fontSize: '240px' });
+        const shrug = el(r, 'div', 'abs AF-emo', '🙅', { left: '680px', top: '780px', fontSize: '170px' });
+        const c1 = words(r, '옛날 옛적엔', 'A-cap abs center-x', { top: '1120px' });
+        const c2 = words(r, '물물교환 🤝', 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        const sub = el(r, 'div', 'abs center-x', '<span class="A-sub">닭 한 마리 = 쌀 한 자루?</span>', { top: '1480px' });
+        const d1 = words(r, '그런데 상대가', 'A-cap abs center-x', { top: '1120px' });
+        const d2 = words(r, '닭이 싫다면?! 😱', 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        const sub2 = el(r, 'div', 'abs center-x', '<span class="A-sub">그래서 누구나 받는 ‘물건’이 필요했다</span>', { top: '1480px' });
+        return { hen, rice, arr, no, shrug, c1, c2, sub, d1, d2, sub2 };
+      },
+      render(lt, dur, s) {
+        const at = dur * 0.5, first = lt < at, l = first ? lt : lt - at;
+        const ki = P(lt, 0, 0.45);
+        const sw = first ? Math.sin(Math.max(0, lt - 0.5) * 5) : 0;
+        tf(s.hen, { s: E.outBack(ki), x: sw * 60, y: -Math.abs(Math.sin(lt * 6)) * 20, r: sw * 8 });
+        tf(s.rice, { s: E.outBack(P(lt, 0.12, 0.45)), x: -sw * 60, y: -Math.abs(Math.sin(lt * 6 + 1)) * 20, r: -sw * 8 });
+        tf(s.arr, { o: first ? P(lt, 0.4, 0.3) : 0, s: 1 + 0.08 * Math.sin(lt * 10) });
+        const kn = P(l, 0.1, 0.25);
+        tf(s.no, { o: first ? 0 : kn, s: first ? 0 : lerp(2.2, 1, E.inCubic(kn)), r: -8 });
+        tf(s.shrug, { o: first ? 0 : P(l, 0.35, 0.3), s: first ? 0 : E.outBack(P(l, 0.35, 0.35)), r: Math.sin(lt * 6) * 6 });
+        [s.c1, s.c2, s.sub].forEach(e => (e.style.display = first ? 'block' : 'none'));
+        [s.d1, s.d2, s.sub2].forEach(e => (e.style.display = first ? 'none' : 'block'));
+        popWords(first ? s.c1 : s.d1, l, 0.08);
+        popWords(first ? s.c2 : s.d2, l, 0.3, 0.12);
+        const k = P(l, first ? 0.9 : 0.6, 0.35);
+        tf(first ? s.sub : s.sub2, { y: (1 - E.outCubic(k)) * 40, o: k });
+      },
+    },
+    A_SCENE.shell,
+    A_SCENE.bei,
+    {
+      id: 'inflation',
+      build(r) {
+        const tile = el(r, 'div', 'full', null, { backgroundImage: `url(${IMG.shellB})`, backgroundPosition: 'center', backgroundRepeat: 'repeat' });
+        el(r, 'div', 'full A-shade');
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 1080 700');
+        Object.assign(svg.style, { position: 'absolute', left: '0', top: '440px', width: '1080px', height: '660px' });
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', 'M120 120 L300 150 L420 130 L560 300 L680 280 L800 470 L960 600');
+        Object.assign(path.style, { fill: 'none', stroke: '#FF3B3B', strokeWidth: '26', strokeLinecap: 'round', strokeLinejoin: 'round', filter: 'drop-shadow(0 6px 0 rgba(0,0,0,.6))' });
+        svg.appendChild(path);
+        r.appendChild(svg);
+        const lab = el(r, 'div', 'abs', '<span class="A-sub">조개 1개의 가치</span>', { left: '90px', top: '480px' });
+        const c1 = words(r, '그런데 조개가', 'A-cap abs center-x', { top: '1120px' });
+        const c2 = words(r, '너무 많아지면?! 📉', 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        const sub = el(r, 'div', 'abs center-x', '<span class="A-sub">18~19세기 서아프리카 · 조개가 넘쳐 가치 폭락</span>', { top: '1480px' });
+        return { tile, path, lab, c1, c2, sub };
+      },
+      render(lt, dur, s) {
+        const k = E.inOutCubic(P(lt, 0.3, dur - 0.5));
+        const size = lerp(2200, 260, k);
+        s.tile.style.backgroundSize = `${size}px auto`;
+        const len = 1400;
+        s.path.style.strokeDasharray = `${len}`;
+        s.path.style.strokeDashoffset = `${len * (1 - E.outCubic(P(lt, 0.6, 1.6)))}`;
+        tf(s.lab, { o: P(lt, 0.5, 0.3) });
+        popWords(s.c1, lt, 0.08);
+        popWords(s.c2, lt, 0.3, 0.12);
+        const ks = P(lt, 1.1, 0.35);
+        tf(s.sub, { y: (1 - E.outCubic(ks)) * 40, o: ks });
+      },
+    },
+    aPhoto('coin', IMG.stater, { c1: '세계 최초의 동전', c2: '리디아 금화 🪙', sub: '기원전 600년경 · 지금의 튀르키예', kb: [[1.0, 0, 120], [1.35, 0, 160]] }),
+    aPhoto('paper', 'dl/jiaozi.jpg', { c1: '세계 최초의 지폐', c2: '송나라 ‘교자’ 📜', sub: '11세기 중국 · 무거운 쇠돈 대신 종이로', kb: [[1.05, 0, -60], [1.22, 0, 40]] }),
+    aPhoto('gold', IMG.gold, { c1: '녹슬지 않는 금 ✨', c2: '세계의 돈이 되다', sub: '1800년대 금본위제 · 지폐 = 금 교환권', kb: [[1.1, -60, 0], [1.3, 60, -40]] }),
+    {
+      id: 'goldfact',
+      build(r) {
+        el(r, 'div', 'full', null, { background: 'radial-gradient(ellipse at 50% 38%, #4a3608 0%, #0c0904 75%)' });
+        const q = words(r, '인류가 캔 금을<br>전부 모으면?', 'A-cap abs center-x', { top: '300px', fontSize: '96px' });
+        const num = el(r, 'div', 'abs center-x AF-num', '', { top: '610px' });
+        const pools = el(r, 'div', 'abs center-x', ['🏊', '🏊', '🏊', '🏊', '🏊'].map((e, i) => `<span class="AF-emo" style="display:inline-block;font-size:150px;margin:0 6px;${i === 4 ? 'clip-path:inset(0 50% 0 0)' : ''}">${e}</span>`).join(''), { top: '900px' });
+        const c1 = words(r, '올림픽 수영장', 'A-cap abs center-x', { top: '1120px' });
+        const c2 = words(r, '약 4개 반! 🏊', 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        const sub = el(r, 'div', 'abs center-x', '<span class="A-sub">약 21만 6천 톤 · 세계금협회(2023년 말)</span>', { top: '1480px' });
+        return { q, num, pools, c1, c2, sub };
+      },
+      render(lt, dur, s) {
+        popWords(s.q, lt, 0.05, 0.1);
+        const k = E.outCubic(P(lt, 0.5, 1.4));
+        s.num.textContent = `${Math.round(216265 * k).toLocaleString('en-US')}톤`;
+        tf(s.num, { o: P(lt, 0.45, 0.2), s: 1 + (k < 1 ? 0.02 * Math.sin(lt * 30) : 0) });
+        Array.from(s.pools.children).forEach((e, i) => { const q = P(lt, 1.7 + i * 0.12, 0.35); tf(e, { s: E.outBack(q, 2.2), o: clamp(q * 3), y: Math.sin(lt * 5 + i) * 8 }); });
+        popWords(s.c1, lt, 2.1, 0.1);
+        popWords(s.c2, lt, 2.35, 0.1);
+        const ks = P(lt, 2.9, 0.35);
+        tf(s.sub, { y: (1 - E.outCubic(ks)) * 40, o: ks });
+      },
+    },
+    aPhoto('bretton', 'dl/morgenthau.jpg', { c1: '1944 브레턴우즈 회의', c2: '달러 = 세계의 돈 💵', sub: '금 1온스 = 35달러로 고정', inset: true }),
+    aPhoto('nixon', 'dl/nixon.jpg', { c1: '1971 닉슨 쇼크', c2: '달러, 금과 작별 👋', sub: '이제 돈은 ‘믿음’으로 움직인다', kb: [[1.05, 0, 60], [1.25, 0, 120]] }),
+    {
+      id: 'now',
+      build(r) {
+        el(r, 'div', 'full', null, { background: 'radial-gradient(ellipse at 50% 40%, #10243a 0%, #04070c 75%)' });
+        const cols = [];
+        for (let i = 0; i < 16; i++) {
+          const c = el(r, 'div', 'AF-digit', Array.from({ length: 14 }, (_, j) => '0123456789₩$'[Math.floor(hash(i * 31 + j) * 12)]).join('<br>'), { left: `${20 + i * 66}px`, top: '0px', lineHeight: '1.25' });
+          cols.push(c);
+        }
+        const phone = el(r, 'div', 'abs center-x AF-emo', '📱', { top: '430px', fontSize: '360px', filter: 'drop-shadow(0 0 40px rgba(80,180,255,.55))' });
+        const c1 = words(r, '그리고 지금', 'A-cap abs center-x', { top: '1120px' });
+        const c2 = words(r, '돈은 숫자가 됐다', 'A-cap A-big abs center-x A-y', { top: '1255px' });
+        const sub = el(r, 'div', 'abs center-x', '<span class="A-sub">카드 · 계좌 · 앱 속의 숫자</span>', { top: '1480px' });
+        return { cols, phone, c1, c2, sub };
+      },
+      render(lt, dur, s) {
+        s.cols.forEach((c, i) => tf(c, { y: ((lt * (140 + hash(i + 5) * 220) + hash(i) * 1900) % 2300) - 1000, o: 0.35 + 0.5 * hash(i + 2) }));
+        const k = P(lt, 0.1, 0.5);
+        tf(s.phone, { s: E.outBack(k), o: clamp(k * 3), y: Math.sin(lt * 4) * 12 });
+        popWords(s.c1, lt, 0.08);
+        popWords(s.c2, lt, 0.3, 0.12);
+        const ks = P(lt, 1.0, 0.35);
+        tf(s.sub, { y: (1 - E.outCubic(ks)) * 40, o: ks });
+      },
+    },
+    {
+      id: 'end',
+      build(r) {
+        el(r, 'div', 'full', null, { background: 'radial-gradient(ellipse at 50% 40%, #33260a 0%, #070707 72%)' });
+        const sweep = el(r, 'div', 'abs', null, { left: '-600px', top: '-200px', width: '400px', height: '2400px', background: 'linear-gradient(90deg, transparent, rgba(255,214,90,.16), transparent)' });
+        const chain = el(r, 'div', 'abs center-x A-chain', CHAIN6.map((e, i) => `<span style="font-size:76px;margin:0 6px">${e}</span>${i < CHAIN6.length - 1 ? '<span style="font-family:BHS;font-size:40px;color:#FFE14D;margin:0">→</span>' : ''}`).join(''), { top: '600px' });
+        const t1 = words(r, '돈은 지금도<br>변신 중!', 'A-cap abs center-x', { top: '790px', fontSize: '112px' });
+        const load = el(r, 'div', 'abs center-x', '', { top: '1110px', fontFamily: 'DoHyeon', fontSize: '62px', color: '#fff' });
+        const bar = el(r, 'div', 'abs', null, { left: '290px', top: '1220px', width: '500px', height: '12px', borderRadius: '6px', background: 'rgba(255,255,255,.15)', overflow: 'hidden' });
+        const fill = el(bar, 'div', null, null, { height: '100%', width: '0%', background: 'linear-gradient(90deg,#FFE14D,#FF9F1C)' });
+        const brand = el(r, 'div', 'abs center-x', 'NOMINFI', { top: '1390px', fontFamily: 'BHS', fontSize: '150px', letterSpacing: '14px', color: '#FFD23F', textShadow: '0 0 40px rgba(255,210,63,.45)' });
+        const credit = el(r, 'div', 'abs center-x', CREDIT_F, { top: '1810px', fontFamily: 'DoHyeon', fontSize: '26px', color: 'rgba(255,255,255,.55)' });
+        return { sweep, chain, t1, load, bar, fill, brand, credit };
+      },
+      render(lt, dur, s) {
+        tf(s.sweep, { x: lerp(0, 2200, E.inOutCubic(P(lt, 0.2, 1.8))), r: 18 });
+        Array.from(s.chain.children).forEach((sp, i) => { const k = P(lt, 0.05 + i * 0.07, 0.3); tf(sp, { s: E.outBack(k), o: clamp(k * 3), y: Math.sin(lt * 6 + i) * 6 }); });
+        popWords(s.t1, lt, 0.6, 0.1);
+        s.load.textContent = `내 자산 불러오는 중${'.'.repeat(1 + (Math.floor(lt * 4) % 3))}`;
+        tf(s.load, { o: P(lt, 1.0, 0.3) });
+        tf(s.bar, { o: P(lt, 1.0, 0.3) });
+        s.fill.style.width = `${Math.round(100 * E.outCubic(P(lt, 1.0, dur - 1.4)))}%`;
+        const kb = P(lt, 1.3, 0.45);
+        tf(s.brand, { s: lerp(0.6, 1, E.outBack(kb)), o: kb });
+        tf(s.credit, { o: P(lt, 1.6, 0.4) * (1 - P(lt, dur - 0.35, 0.35)) });
+        tf(s.brand, { s: lerp(0.6, 1, E.outBack(kb)), o: kb * (1 - P(lt, dur - 0.35, 0.35)) });
+      },
+    },
+  ],
+  globals: [
+    {
+      build(r) {
+        const chip = el(r, 'div', 'abs', '<span class="A-chip">💰 1분 돈의 역사</span>', { left: '60px', top: '250px' });
+        const yr = el(r, 'div', 'abs A-year', '', { left: '60px', top: '330px' });
+        const chain = el(r, 'div', 'abs center-x A-chain', CHAIN6.map(e => `<span style="margin:0 12px">${e}</span>`).join(''), { top: '1650px' });
+        const flash = el(r, 'div', 'full', null, { background: '#fff', opacity: 0 });
+        return { chip, yr, chain, flash };
+      },
+      render(t, s, tl) {
+        const seg = tl.scenes.find(x => t >= x.start && t < x.end) || tl.scenes[tl.scenes.length - 1];
+        const YEARS = { barter: '아주 옛날', shell: 'BC 1600', inflation: '1700년대', coin: 'BC 600', paper: '1024', gold: '1800년대', bretton: '1944', nixon: '1971', now: '2026' };
+        const idx = { shell: 0, inflation: 0, coin: 1, paper: 2, gold: 3, bretton: 4, nixon: 4, now: 5 }[seg.id];
+        const showTop = !['hook', 'bei', 'goldfact', 'end'].includes(seg.id);
+        tf(s.chip, { o: showTop ? 1 : 0 });
+        const yv = showTop ? YEARS[seg.id] : '';
+        s.yr.textContent = yv || '';
+        const ky = P(t - seg.start, 0, 0.3);
+        tf(s.yr, { y: (1 - E.outCubic(ky)) * 50, o: yv ? ky : 0 });
+        tf(s.chain, { o: idx === undefined ? 0 : 1 });
+        Array.from(s.chain.children).forEach((sp, i) => tf(sp, { s: i === idx ? 1.35 + 0.05 * Math.sin(t * 8) : 0.85, o: i === idx ? 1 : i < idx ? 0.75 : 0.3 }));
+        const since = t - seg.start;
+        s.flash.style.opacity = seg.id === 'hook' ? 0 : (0.55 * (1 - clamp(since / 0.14))).toFixed(3);
+      },
+    },
+  ],
+};

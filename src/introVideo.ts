@@ -6,8 +6,10 @@
 // 영상을 바꿀 때는 파일 이름도 바꾼다 — 같은 주소면 브라우저·CDN 캐시가 옛 영상을 계속 틀 수 있다.
 // accent = 진행 막대·글씨·버튼 점 강조색(그 영상의 색에 맞춘다). accentRgb는 같은 색의 'r, g, b'(반투명 테두리·빛번짐용).
 // draft = 관리자가 아직 게시하지 않은 새 영상(설정을 저장한 적이 없을 때만 쓰는 기본값 — 저장한 뒤에는 설정의 live가 정한다).
-export type IntroVideo = { id: string; name: string; added: string; src: string; label: string; accent: string; accentTo: string; accentRgb: string; draft?: boolean };
+// portrait = 세로(9:16) 영상 — 넓은 화면에선 양옆이 비므로 바탕에 강조색 빛을 깐다. 만든 도구: scripts/intro-maker(README).
+export type IntroVideo = { id: string; name: string; added: string; src: string; label: string; accent: string; accentTo: string; accentRgb: string; draft?: boolean; portrait?: boolean };
 export const INTRO_VIDEOS: IntroVideo[] = [
+  { id: 'money', name: '돈의 역사', added: '2026-11-30', src: '/intro/nominfi-intro-money-v1.mp4', label: '노민파이 × 돈의 역사(조개껍데기에서 달러까지) 숏츠 인트로 영상', accent: '#FFE14D', accentTo: '#FF9F1C', accentRgb: '255, 225, 77', draft: true, portrait: true },
   { id: 'flow', name: '네온형광', added: '2026-11-08', src: '/intro/nominfi-intro-flow-v1.mp4', label: '노민파이 × 돈의 흐름에 올라타라 인트로 영상', accent: '#39FF14', accentTo: '#A6FF8C', accentRgb: '57, 255, 20' },
   { id: 'v3', name: '빨간색', added: '2026-11-02', src: '/intro/nominfi-intro-v3.mp4', label: '노민파이 인트로 영상', accent: '#FF494D', accentTo: '#FF7A6B', accentRgb: '255, 73, 77' },
 ];

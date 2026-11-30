@@ -6,8 +6,10 @@
 - `tools/render.js` — Playwright 크로미움으로 1080×1920 한 프레임씩 찍어 ffmpeg로(장면 전환 = 음악 박자)
 - `tools/synth.py` — 배경 음악·효과음을 직접 합성(샘플·외부 음원 없음 → 저작권 문제 없음)
 - `tools/build_draft.sh <A|B|C>` — 영상 + 음악(효과음 큐) → `out/draft_<S>.mp4`(720×1280, −22.3 LUFS = 기존 인트로와 같은 크기)
+- `tools/build_full.sh` — A안 전체본(`AF`, 47초 13장면) → `out/nominfi-intro-money-v1.mp4`(1080×1920 · CRF 26 · −22.3 LUFS · faststart) → `public/intro/`에 복사
 - `./fonts.sh` — 글꼴 받기(저장소에 넣지 않음) · 사진은 `dl/`(출처는 CREDITS.md)
 
 ```
-./fonts.sh && tools/build_draft.sh A
+./fonts.sh && tools/build_draft.sh A     # 시안
+./fonts.sh && tools/build_full.sh         # 전체본(사용자 선택 2026-11-30: A안)
 ```
