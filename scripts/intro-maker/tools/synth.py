@@ -266,7 +266,7 @@ def style_B(secs):
     return L, R, bpm
 
 
-def style_A(secs):
+def style_A(secs, tr=0, arp_from=2):
     """Upbeat electro-funk pop, 120 BPM, Am–F–C–G — punchy news-shorts groove."""
     bpm = 120
     beat = 60 / bpm
@@ -290,14 +290,14 @@ def style_A(secs):
         for k in range(8):
             T.add(hat(open_=(k % 2 == 1 and full)), t0 + k * beat / 2, 0.55 if k % 2 else 0.35, pan=0.3)
         for bt, o in zip(bass_pat, bass_oct):
-            T.add(bass_pluck(n(root) + 12 + o, 0.22, saw=0.6), t0 + bt * beat, 0.30)
+            T.add(bass_pluck(n(root) + 12 + o + tr, 0.22, saw=0.6), t0 + bt * beat, 0.30)
         key = tuple(ch)
         if key not in stab_cache:
-            stab_cache[key] = synth_stab([n(x) + 12 for x in ch], 0.22)
+            stab_cache[key] = synth_stab([n(x) + 12 + tr for x in ch], 0.22)
         for bt in (0.5, 1.5, 2.5, 3.5) if full else (0.5, 2.5):
             T.add(stab_cache[key], t0 + bt * beat, 0.30, pan=-0.2)
-        if b >= 2:
-            arp = [n(x) + 24 for x in ch] + [n(ch[0]) + 36]
+        if b >= arp_from:
+            arp = [n(x) + 24 + tr for x in ch] + [n(ch[0]) + 36 + tr]
             for k in range(16):
                 m = arp[[0, 1, 2, 3, 2, 1, 2, 3][k % 8]]
                 T.add(square_blip(m, 0.1), t0 + k * beat / 4, 0.045, pan=0.35 if k % 2 else -0.35)
@@ -387,7 +387,8 @@ def write_wav(path, L, R):
 
 
 def render(style, secs, cues=(), fade=1.5):
-    fn = {'A': style_A, 'B': style_B, 'C': style_C, 'AF': globals().get('style_AF')}[style]
+    fn = {'A': style_A, 'B': style_B, 'C': style_C, 'AF': globals().get('style_AF'),
+          'P1': lambda x: style_A(x, 0, 2), 'P2': lambda x: style_A(x, 3, 1), 'P3': lambda x: style_A(x, -2, 1)}[style]
     L, R, bpm = fn(secs)
     L, R = L[: int(secs * SR)], R[: int(secs * SR)]
     for (tc, kind, gain) in cues:
