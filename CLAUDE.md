@@ -43,7 +43,8 @@ src/
 ├── photoShrink.ts       # 사진을 기기에서 JPEG로 줄이기(shrinkPhotoToB64 — taxCalcPaste의 PHOTO_TRIES·photoFitSize 사용)
 ├── dividendYear.ts      # 분배금 현황 연도 버튼(2026~작년, 최근 5개 + 드롭다운) (⚠️ import 0 — verify:dividend 직접 import)
 ├── userCategory.ts      # 사용자 구분(항목 userCategory)·보기 전환(자산군|사용자) 묶음 규칙 (⚠️ import 0 — verify:user-category)
-├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 새 영상은 맨 앞 한 줄 = 버튼 하나)·처음 영상 pickIntroVideo(INTRO_PICK_MODE 'latest'·나중에 'random')·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
+├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 새 영상은 맨 앞 한 줄 · `draft: true`면 관리자가 게시해야 보임)·관리자 설정 IntroSettings(켜기·처음 영상·게시 — normalizeIntroSettings·introForBoot)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
+├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings)
 ├── apiAuth.ts           # /api/… fetch 관문(로그인 토큰 탑재·401 재발급 1회·별도 창 토큰 전달) (⚠️ import 0 — verify:api-auth)
 ├── sessionKeepAlive.ts  # 로그인 유지: 비활동 로그아웃(4시간)·조작 목록·토큰 미리 받기(40분) 판정·별도 창 활동/토큰 중계 (⚠️ import 0 — verify:session)
 ├── mobileView.ts        # 휴대폰 화면(폭과 상관없이 기본 · PC는 고를 때만) 순수 로직: 가운데 한 줄 폭·배경 4종(시스템 기본·블랙·밝은 베이지·남색, 이 기기 저장소)·PC 화면 보기(세션)·계좌 배지·숫자 모양·계좌 목록/잔고 표/보유종목 줄(PC 계산값을 받아 모양만) (⚠️ import 0 — verify:mobile-view)
@@ -96,7 +97,8 @@ src/
     ├── CashTransferModal.tsx    # 현금(예수금) 계좌 간 이관 모달(원금 반영 선택, z=1070)
     ├── CustomDatePicker.tsx      # 날짜 선택기
     ├── LoadingOverlay.tsx        # 앱 시작 블로킹 오버레이 (z-1100) — 인트로 재생 중엔 숨김
-    ├── IntroVideoOverlay.tsx     # 로그인 뒤 로딩 중 인트로 영상(페이지당 1회·impersonation 제외) · 처음 = 최신 · 좌상단 막대 아래 영상 고르기 버튼(목록 수만큼, 고르면 처음부터·강조색도 그 영상 것, 저장 안 함) · 막대 클릭=대시보드 · Enter/Esc=영상만 닫기
+    ├── IntroVideoOverlay.tsx     # 로그인 뒤 로딩 중 인트로 영상(페이지당 1회·impersonation 제외) · 처음 = 관리자 설정(introForBoot — 꺼짐·게시 영상 없음이면 바로 닫혀 로딩 팝업) · 좌상단 막대 아래 영상 고르기 버튼(게시한 영상 수만큼, 고르면 처음부터·강조색도 그 영상 것, 저장 안 함) · 막대 클릭=대시보드 · Enter/Esc=영상만 닫기
+    ├── IntroSettingsCard.tsx     # 관리자 페이지 「인트로 영상」 카드(2026-11-30) — 켜짐/꺼짐 · 처음 영상(최신·무작위·영상 하나) · 영상마다 게시/미게시 · ▶ 미리보기 · 저장 = /api/intro-settings(Redis `intro:settings:v1`, 모든 사용자 공통 · POST 관리자만 — `api/_introSettings.ts`)
     ├── ConfirmDialog.tsx         # window.confirm() 대체 모달
     ├── LoginGate.tsx             # 로그인 / PIN 인증 게이트
     ├── WatchlistPopup.tsx        # 관심종목 이동 가능 비차단 팝업(그룹·종목·미니차트·최근조회·분배금 열) · 자동 '보유종목' 가상 그룹(저장 금지 — 정본 portfolios, 같은 종목은 한 줄 + 보유 계좌 칩)
@@ -443,6 +445,7 @@ ETF 구성종목 비중(holdings)과 PER 데이터는 **JavaScript 메모리(Map
 - `localStorage`, `sessionStorage` 모두 API 캐시에 **사용 금지**
 - 예외: 사용자 무관한 공통 데이터 (공휴일 등) — `localStorage` 유지 허용
 - `src/hooks/useMarketCalendar.ts` — `marketCalendarCache_v4`: 공휴일 데이터이므로 예외 허용
+- `src/introSettingsApi.ts` — `introSettingsCache_v1`: 관리자 인트로 설정(모든 사용자 공통 — 켜기·처음 영상·게시 id)이라 예외 허용. 서버가 3초 안에 답하지 않을 때만 쓴다
 
 ---
 

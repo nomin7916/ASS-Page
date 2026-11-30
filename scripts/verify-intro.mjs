@@ -5,6 +5,7 @@
 //   Enter/Esc = 영상 닫기(로딩이 남았으면 로딩 팝업) · 좌측 상단 막대 클릭 = 영상 정지 + 대시보드 · 우측 상단 작은 글씨 = 로딩 현황.
 import { readFileSync, existsSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { register } from 'node:module';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,6 +49,24 @@ if (I) {
   eq('#D9 무작위 방식: 난수 구간대로 고른다', [0, 0.34, 0.67, 0.999].map(r => pick('random', () => r, L3).id), ['a', 'b', 'c', 'c']);
   eq('#D10 무작위 방식: 이상한 난수(1·음수·NaN)도 목록 안에서', [1, -0.2, NaN].map(r => pick('random', () => r, L3).id), ['c', 'a', 'a']);
   eq('#D11 모르는 방식 → 최신 · 영상 1편이면 늘 그 영상', [pick('shuffle', () => 0.9, L3).id, pick('random', () => 0.9, [{ id: 'x' }]).id], ['a', 'x']);
+
+  console.log('\n── 파트⓪-3 관리자 인트로 설정(켜기·처음 영상·게시, 2026-11-30) ──');
+  const { defaultIntroSettings: dflt, normalizeIntroSettings: norm, liveIntroVideos: liveOf, introForBoot: boot } = I;
+  const L = [{ id: 'new', draft: true }, { id: 'a' }, { id: 'b' }, { id: 'c' }];
+  eq('#G1 저장한 적 없음 = 켜짐 · 최신 · draft 아닌 영상 전부 게시', dflt(L), { on: true, pick: 'latest', live: ['a', 'b', 'c'], at: 0 });
+  eq('#G1b 지금 목록의 기본값 = 기존 영상 전부 게시(새 영상은 draft면 빠진다)', dflt().live, VIDS.filter(v => !v.draft).map(v => v.id));
+  eq('#G2 모양이 틀리면 기본값(null·배열·live 없음)', [norm(null, L), norm([1], L), norm({ on: false }, L)].map(x => x.live.join()), ['a,b,c', 'a,b,c', 'a,b,c']);
+  eq('#G3 모르는 id는 버리고 목록 순서로', norm({ on: true, pick: 'latest', live: ['zz', 'c', 'new', 'a'] }, L).live, ['new', 'a', 'c']);
+  eq('#G4 pick: random·목록 id는 그대로 · 모르는 값은 최신', ['random', 'b', 'zz', 7].map(p => norm({ live: [], pick: p }, L).pick), ['random', 'b', 'latest', 'latest']);
+  eq('#G5 on=false만 꺼짐(빠지면 켜짐) · at 숫자만', [norm({ live: [], on: false }, L).on, norm({ live: [] }, L).on, norm({ live: [], at: 'x' }, L).at, norm({ live: [], at: 5 }, L).at], [false, true, 0, 5]);
+  eq('#G6 게시 영상 = 목록 순서', liveOf({ live: ['c', 'a'] }, L).map(v => v.id), ['a', 'c']);
+  const S = (o) => ({ on: true, pick: 'latest', live: ['a', 'b', 'c'], at: 0, ...o });
+  eq('#G7 꺼짐 → null(인트로 없이 로딩 팝업)', boot(S({ on: false }), () => 0, L), null);
+  eq('#G8 게시 영상 없음 → null', boot(S({ live: [] }), () => 0, L), null);
+  eq('#G9 최신 = 게시한 것 중 맨 앞(draft는 게시 전엔 안 나온다)', [boot(S(), () => 0.9, L).id, boot(S({ live: ['new', 'b'] }), () => 0.9, L).id], ['a', 'new']);
+  eq('#G10 영상 하나를 고르면 그 영상 · 미게시면 최신으로', [boot(S({ pick: 'c' }), () => 0, L).id, boot(S({ pick: 'new' }), () => 0, L).id], ['c', 'a']);
+  eq('#G11 무작위 = 게시한 것 안에서만', [0, 0.5, 0.99].map(r => boot(S({ pick: 'random', live: ['b', 'c'] }), () => r, L).id), ['b', 'c', 'c']);
+  ok('#G12 설정 기다림 1~5초', I.INTRO_SETTINGS_WAIT_MS >= 1000 && I.INTRO_SETTINGS_WAIT_MS <= 5000);
 
   console.log('\n── 파트① 진행 막대 비율 ──');
   eq('#P1 계좌 로드 시작 = 0', ratio('loading', { done: 0, total: 0 }, 0), 0);
@@ -130,23 +149,27 @@ ok('#C9 벨 알림·브라우저 저장소 없음(알림 최소화·다중 계�
 ok('#C10 한 번만 닫힌다(closedRef)', /if\s*\(closedRef\.current\)\s*return;/.test(comp));
 ok('#C11 음량(INTRO_VOLUME)을 import해 첫 play() 전에 건다', /import\s*\{[^}]*\bINTRO_VOLUME\b[^}]*\}\s*from\s*'\.\.\/introVideo'/.test(comp)
   && /v\.volume\s*=\s*INTRO_VOLUME;\s*v\.play\(\)/.test(comp));
-ok('#C12 처음 영상 = pickIntroVideo()(기본 최신)로 상태에 둔다 · 주소는 그 상태에서',
-  /import\s*\{[^}]*\bpickIntroVideo\b[^}]*\}\s*from\s*'\.\.\/introVideo'/.test(comp)
-  && /const \[video, setVideo\] = useState\(\(\) => pickIntroVideo\(\)\);/.test(comp) && /src=\{video\.src\}/.test(comp));
-ok('#C13 강조색은 고른 영상 것(코랄 고정값이 남아 있지 않다)', /video\.accent\b/.test(comp) && /video\.accentTo\b/.test(comp) && /video\.accentRgb\b/.test(comp)
+ok('#C12 처음 영상 = 관리자 설정(loadIntroSettings → introForBoot) · 없으면(꺼짐·게시 없음) 바로 닫기 · 주소는 그 상태에서',
+  /import\s*\{[^}]*\bintroForBoot\b[^}]*\bliveIntroVideos\b[^}]*\}\s*from\s*'\.\.\/introVideo'/.test(comp)
+  && /import \{ loadIntroSettings \} from '\.\.\/introSettingsApi';/.test(comp)
+  && /const \[video, setVideo\] = useState\(null\);/.test(comp)
+  && /loadIntroSettings\(\)\.then\(\(\{ settings \}\) => \{\s*if \(!alive \|\| closedRef\.current\) return;\s*const first = introForBoot\(settings\);\s*if \(!first\) \{ finish\('close'\); return; \}\s*setChoices\(liveIntroVideos\(settings\)\);\s*setVideo\(first\);/.test(comp)
+  && /\{video && \(\s*<video[\s\S]*?src=\{video\.src\}/.test(comp) && !/pickIntroVideo|INTRO_VIDEOS/.test(comp));
+ok('#C13 강조색은 고른 영상 것(정해지기 전엔 중립색 · 코랄 고정값이 남아 있지 않다)', /const acc = video \|\| WAIT_ACCENT;/.test(comp) && /acc\.accent\b/.test(comp) && /acc\.accentTo\b/.test(comp) && /acc\.accentRgb\b/.test(comp)
   && !/#FF494D|#FF7A6B|255,\s*73,\s*77/i.test(comp));
-const playFx = comp.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[video\.src\]\);/);
-ok('#C14 영상을 바꾸면(video.src) 그 영상을 처음부터 다시 튼다 — 음량·자동 재생 막힘 처리도 같은 곳', !!playFx
+const playFx = comp.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[video\?\.src\]\);/);
+ok('#C14 영상이 정해지거나 바뀌면(video.src) 그 영상을 처음부터 튼다 — 음량·자동 재생 막힘·시작 제한 시간도 같은 곳', !!playFx
+  && /if \(!video \|\| !v \|\| closedRef\.current\) return;/.test(playFx[1])
   && /v\.volume\s*=\s*INTRO_VOLUME;\s*v\.play\(\)/.test(playFx[1]) && /v\.muted\s*=\s*true/.test(playFx[1])
-  && /return \(\) => \{ alive = false; \};/.test(playFx[1]));
+  && /setTimeout\(\(\) => \{ if \(alive && !startedRef\.current\) finish\('close'\); \}, INTRO_START_TIMEOUT_MS\)/.test(playFx[1])
+  && /return \(\) => \{ alive = false; clearTimeout\(startTimer\); \};/.test(playFx[1]));
 const leftCol = comp.slice(comp.indexOf('top: 16, left: 16'), comp.indexOf('top: 16, right: 16'));
-ok('#C15 영상 고르기 버튼: 좌측 묶음 안 · 진행 막대 아래 · INTRO_VIDEOS 수만큼(2편 이상일 때) · 라디오 + 이름 · 고르면 chooseVideo',
-  /import\s*\{[^}]*\bINTRO_VIDEOS\b[^}]*\}\s*from\s*'\.\.\/introVideo'/.test(comp)
-  && leftCol.indexOf("finish('dashboard')") > -1 && leftCol.indexOf('role="radiogroup"') > leftCol.indexOf("finish('dashboard')")
-  && /\{INTRO_VIDEOS\.length > 1 && \(/.test(leftCol) && /INTRO_VIDEOS\.map\(v => \{/.test(leftCol)
+ok('#C15 영상 고르기 버튼: 좌측 묶음 안 · 진행 막대 아래 · 게시한 영상 수만큼(2편 이상일 때) · 라디오 + 이름 · 고르면 chooseVideo',
+  leftCol.indexOf("finish('dashboard')") > -1 && leftCol.indexOf('role="radiogroup"') > leftCol.indexOf("finish('dashboard')")
+  && /\{video && choices\.length > 1 && \(/.test(leftCol) && /choices\.map\(v => \{/.test(leftCol)
   && /role="radio"/.test(leftCol) && /aria-checked=\{on\}/.test(leftCol) && /onClick=\{\(\) => chooseVideo\(v\)\}/.test(leftCol) && /\{v\.name\}/.test(leftCol));
 const chooseDef = comp.match(/const chooseVideo = \(next\) => \{([\s\S]*?)\n  \};/);
-ok('#C16 chooseVideo: 닫힌 뒤·같은 영상은 무시, 아니면 setVideo', !!chooseDef && /if \(closedRef\.current \|\| next\.id === video\.id\) return;/.test(chooseDef[1]) && /setVideo\(next\)/.test(chooseDef[1]));
+ok('#C16 chooseVideo: 닫힌 뒤·영상 전·같은 영상은 무시, 아니면 setVideo', !!chooseDef && /if \(closedRef\.current \|\| !video \|\| next\.id === video\.id\) return;/.test(chooseDef[1]) && /setVideo\(next\)/.test(chooseDef[1]));
 
 console.log('\n── 파트⑦ App 배선 ──');
 const app = stripComments(read('src/App.tsx'));
@@ -166,6 +189,111 @@ ok('#A7 막대 클릭: 계좌 로드 전이면 빈 대시보드 대신 로드 �
 ok('#A8 로드 직후 닫기 effect', /if \(!introToDashRef\.current \|\| histPhase === 'loading'\) return;\s*introToDashRef\.current = false;\s*dismissInitialLoading\(\);/.test(app));
 ok('#A9 해제는 한 함수(dismissInitialLoading) — 정착 대기 플래그도 함께 내린다', /const dismissInitialLoading = \(\) => \{ awaitingSettleRef\.current = false; setIsInitialLoading\(false\); \};/.test(app) && /onDismiss=\{dismissInitialLoading\}/.test(app));
 ok('#A10 영상은 로딩 정착으로 닫지 않는다(사용자 확정: 끝까지 재생)', !/setIntroPlaying\(false\)[^\n]*settled|settled[^\n]*setIntroPlaying\(false\)/.test(app));
+
+console.log('\n── 파트⑧ 관리자 인트로 설정: 서버(/api/intro-settings — 가짜 구글·Redis로 처리부 끝까지) ──');
+{
+  const ADMIN_TOK = 'ya29.admin-token-0123456789abcdef';
+  const USER_TOK = 'ya29.user-token-0123456789abcdefgh';
+  const CID = (read('api/_auth.ts').match(/export const CLIENT_ID = '([^']+)'/) || [])[1];
+  const ADMIN = (read('api/_auth.ts').match(/export const ADMIN_EMAIL = '([^']+)'/) || [])[1];
+  const store = new Map();
+  let redisDown = false;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://oauth2.googleapis.com/tokeninfo?access_token=')) {
+      const tok = decodeURIComponent(u.split('access_token=')[1]);
+      const email = tok === ADMIN_TOK ? ADMIN : tok === USER_TOK ? 'user@example.com' : '';
+      if (!email) return new Response('{"error":"invalid_token"}', { status: 400 });
+      return Response.json({ aud: CID, email, email_verified: 'true', expires_in: '3599' });
+    }
+    if (u.startsWith('https://script.google.com/')) return Response.json({ status: 'approved' });
+    if (u === 'https://redis.example') {
+      if (redisDown) throw new TypeError('redis down');
+      const [c, ...a] = JSON.parse(init.body);
+      const r = (result) => Response.json({ result });
+      if (c === 'GET') return r(store.has(a[0]) ? store.get(a[0]) : null);
+      if (c === 'SET') { store.set(a[0], String(a[1])); return r('OK'); }
+      throw new Error(`가짜 Redis가 모르는 명령 ${c}`);
+    }
+    throw new Error(`예상 밖 fetch ${u}`);
+  };
+  let R = null, X = null;
+  try {
+    register('data:text/javascript,' + encodeURIComponent(
+      'export async function resolve(s, c, n) { try { return await n(s, c); } catch (e) {' +
+      ' if (s.startsWith(".") && s.endsWith(".js")) return n(s.slice(0, -3) + ".ts", c); throw e; } }'));
+    process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'redis-token-for-test';
+    R = await import(pathToFileURL(join(ROOT, 'api/intro-settings.ts')).href);
+    X = await import(pathToFileURL(join(ROOT, 'api/_introSettings.ts')).href);
+  } catch (e) {
+    const unsupported = e && (e.code === 'ERR_UNKNOWN_FILE_EXTENSION' || /Unknown file extension|register/.test(String(e.message)));
+    if (unsupported) console.log('  ⓘ 이 런타임은 .ts 직접 import를 지원하지 않아 서버 처리부 검사를 건너뜁니다.');
+    else { fail++; console.log(`  ✗ 서버 처리부를 불러오지 못했습니다 — ${e && (e.code || e.message)}`); }
+  }
+  if (R && X) {
+    const call = async (tok, method = 'GET', body) => {
+      const res = await R.default(new Request('https://nominfi1.vercel.app/api/intro-settings', {
+        method, headers: { ...(tok ? { 'x-app-token': tok } : {}), 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
+      }));
+      return { s: res.status, j: await res.json().catch(() => ({})), cc: res.headers.get('cache-control') };
+    };
+    eq('#SV1 토큰 없음 → 401', (await call('')).s, 401);
+    const g0 = await call(USER_TOK);
+    eq('#SV2 승인 사용자 GET · 저장한 적 없음 → settings null · 캐시 금지', [g0.s, g0.j, g0.cc], [200, { settings: null, store: true }, 'no-store']);
+    eq('#SV3 승인 사용자(관리자 아님) POST → 403(저장 안 함)', [(await call(USER_TOK, 'POST', { on: false, pick: 'latest', live: [] })).s, store.has(X.INTRO_KEY)], [403, false]);
+    const bad = [{ on: 'no', pick: 'latest', live: [] }, { on: true, pick: 'Bad Id', live: [] }, { on: true, pick: 'latest', live: 'flow' },
+      { on: true, pick: 'latest', live: ['ok', 'X!'] }, { on: true, pick: 'latest', live: Array.from({ length: 31 }, (_, i) => `v${i}`) }, '{not json', [1]];
+    const badRes = [];
+    for (const b of bad) badRes.push((await call(ADMIN_TOK, 'POST', b)).s);
+    eq('#SV4 관리자 POST 모양 틀림 → 400 (on 글자·id 모양·live 글자·live 31개·JSON 아님·배열)', [badRes, store.has(X.INTRO_KEY)], [[400, 400, 400, 400, 400, 400, 400], false]);
+    const t0 = Date.now();
+    const p1 = await call(ADMIN_TOK, 'POST', { on: false, pick: 'random', live: ['flow', 'flow', 'money'], extra: 'x' });
+    eq('#SV5 관리자 POST → 저장(중복 id 하나로 · 다른 칸 버림)', [p1.s, p1.j.ok, p1.j.settings.on, p1.j.settings.pick, p1.j.settings.live, Object.keys(p1.j.settings).sort()],
+      [200, true, false, 'random', ['flow', 'money'], ['at', 'live', 'on', 'pick']]);
+    ok('#SV5b 저장 시각 = 지금', p1.j.settings.at >= t0 && p1.j.settings.at <= Date.now());
+    const g1 = await call(USER_TOK);
+    eq('#SV6 다른 사용자 GET = 관리자가 저장한 값', g1.j.settings, p1.j.settings);
+    eq('#SV7 PUT → 405', (await call(ADMIN_TOK, 'PUT', {})).s, 405);
+    store.set(X.INTRO_KEY, '{broken');
+    eq('#SV8 저장값이 깨졌으면 저장한 적 없음(null)', (await call(USER_TOK)).j.settings, null);
+    redisDown = true;
+    eq('#SV9 저장소가 안 되면 GET·POST 503', [(await call(USER_TOK)).s, (await call(ADMIN_TOK, 'POST', { on: true, pick: 'latest', live: [] })).s], [503, 503]);
+    redisDown = false;
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    eq('#SV10 저장소 설정이 없으면 GET = settings null · store false', (await call(USER_TOK)).j, { settings: null, store: false });
+    process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example';
+  }
+  globalThis.fetch = realFetch;
+  const route = stripComments(read('api/intro-settings.ts'));
+  ok('#SV11 관리자 확인이 쓰기(SET)보다 앞', route.indexOf("(await callerEmail(request)) !== ADMIN_EMAIL") > -1 && route.indexOf("(await callerEmail(request)) !== ADMIN_EMAIL") < route.indexOf("'SET'"));
+}
+
+console.log('\n── 파트⑨ 관리자 인트로 설정: 화면(읽기·관리자 카드) ──');
+{
+  const api = stripComments(read('src/introSettingsApi.ts'));
+  ok('#U1 로딩 때 읽기: 401(토큰 등록 전)이면 잠깐 뒤 다시 · 다른 실패는 곧장 캐시·기본값 · 시간 제한 INTRO_SETTINGS_WAIT_MS',
+    /export async function loadIntroSettings\(waitMs: number = INTRO_SETTINGS_WAIT_MS\)/.test(api)
+    && /if \(res && res\.status !== 401\) break;/.test(api) && /await sleep\(350\);/.test(api)
+    && /return c \? \{ settings: c, from: 'cache' \} : \{ settings: defaultIntroSettings\(\), from: 'default' \};/.test(api));
+  ok('#U2 서버 값은 normalizeIntroSettings로 다시 맞춘다(목록에 없는 영상 버림)', (api.match(/normalizeIntroSettings\(/g) || []).length >= 3);
+  ok('#U3 이 기기 저장 = 공통 설정 한 칸(introSettingsCache_v1)뿐 · sessionStorage 없음', /INTRO_SETTINGS_CACHE_KEY = 'introSettingsCache_v1'/.test(api)
+    && (api.match(/localStorage\.(getItem|setItem|removeItem)\(INTRO_SETTINGS_CACHE_KEY/g) || []).length === 3 && !/sessionStorage/.test(api)
+    && !/localStorage\.(getItem|setItem|removeItem)\((?!INTRO_SETTINGS_CACHE_KEY)/.test(api));
+  ok('#U4 저장 = POST {on,pick,live}만', /body: JSON\.stringify\(\{ on: s\.on, pick: s\.pick, live: s\.live \}\)/.test(api));
+  const admin = stripComments(read('src/components/AdminPage.tsx'));
+  ok('#U5 관리자 페이지에 「인트로 영상」 카드', /import IntroSettingsCard from '\.\/IntroSettingsCard';/.test(admin) && /<IntroSettingsCard \/>/.test(admin));
+  const card = stripComments(read('src/components/IntroSettingsCard.tsx'));
+  ok('#U6 카드: 읽기·저장은 introSettingsApi · 켜기/끄기 · 처음 영상(최신·무작위·게시 영상) · 영상마다 게시·미리보기',
+    /fetchIntroSettingsAdmin\(\)/.test(card) && /saveIntroSettingsAdmin\(draft\)/.test(card)
+    && /onClick=\{\(\) => change\(\{ on: !draft\.on \}\)\}/.test(card) && /pickBtn\('latest', '최신'\)/.test(card) && /pickBtn\('random', '무작위'\)/.test(card)
+    && /liveVids\.map\(v => pickBtn\(v\.id, v\.name\)\)/.test(card) && /INTRO_VIDEOS\.map\(v => \{/.test(card)
+    && /onClick=\{\(\) => toggleLive\(v\.id\)\}/.test(card) && /onClick=\{\(\) => setPreview\(v\)\}/.test(card));
+  ok('#U7 미리보기 음량도 INTRO_VOLUME', /e\.currentTarget\.volume = INTRO_VOLUME;/.test(card));
+  ok('#U8 카드는 벨 알림·브라우저 저장소를 쓰지 않는다', !/\bnotify\s*\(/.test(card) && !/localStorage|sessionStorage/.test(card));
+}
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

@@ -1,10 +1,20 @@
 # ASS-Page 작업 로그
 
-> 마지막 작업일: 2026-11-28  
+> 마지막 작업일: 2026-11-30  
 > 브랜치: main  
 > 작업 PC: 클라우드 세션(node_modules 없음 — build 실행 불가, TypeScript 문법 파싱만 확인)
 
 ---
+
+## 2026-11-30 — 인트로 영상: 관리자가 켜기·끄기 · 처음 영상 고르기 · 영상마다 게시(관리자 페이지 「인트로 영상」)
+
+- 사용자 요청: 인트로(모션그래픽)를 관리자가 고르거나 켜고 끌 수 있게 · 새 인트로는 관리자가 게시. 확인 결과 그 전 코드엔 없었다(처음 영상 = 늘 최신, 고정).
+- 구현: 서버 `/api/intro-settings`(GET 승인 사용자 · POST 관리자만 · Redis `intro:settings:v1` 한 칸 — 모든 사용자 공통) ·
+  `introVideo.ts` IntroSettings(on·pick·live) — normalizeIntroSettings(모르는 id 버림)·introForBoot(꺼짐/게시 없음 = null) · 영상 `draft: true` = 게시 전 ·
+  `IntroVideoOverlay`가 설정을 최대 3초 기다림(로그인 직후 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 → 기본값) · 꺼져 있으면 바로 닫혀 로딩 팝업 ·
+  고르기 버튼은 게시한 영상만 · 시작 제한 시간은 영상이 정해진 때부터 · 관리자 페이지 `IntroSettingsCard`(켜짐/꺼짐 · 처음 영상 최신/무작위/영상 · 게시/미게시 · ▶ 미리보기).
+- 검증: verify:intro 106건(#G1~#G12 설정 · #SV1~#SV11 서버 처리부 가짜 구글·Redis · #U1~#U8 화면) · verify:api-auth(새 경로 첫 줄 requireAuth) ·
+  build는 저장소 밖 복사본에서 실행해 통과(vite 9초).
 
 ## 2026-11-28 — AI 검색 = 관리자만 · 다른 사용자는 관리자 페이지에서 허용/미허용(미허용이면 단추 숨김)
 

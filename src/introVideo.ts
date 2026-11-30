@@ -5,7 +5,8 @@
 // 새 영상은 맨 앞에 한 줄 넣으면 버튼이 하나 늘어난다. name = 버튼 글씨(색 이름), added = 넣은 날(최신 순서 확인용).
 // 영상을 바꿀 때는 파일 이름도 바꾼다 — 같은 주소면 브라우저·CDN 캐시가 옛 영상을 계속 틀 수 있다.
 // accent = 진행 막대·글씨·버튼 점 강조색(그 영상의 색에 맞춘다). accentRgb는 같은 색의 'r, g, b'(반투명 테두리·빛번짐용).
-export type IntroVideo = { id: string; name: string; added: string; src: string; label: string; accent: string; accentTo: string; accentRgb: string };
+// draft = 관리자가 아직 게시하지 않은 새 영상(설정을 저장한 적이 없을 때만 쓰는 기본값 — 저장한 뒤에는 설정의 live가 정한다).
+export type IntroVideo = { id: string; name: string; added: string; src: string; label: string; accent: string; accentTo: string; accentRgb: string; draft?: boolean };
 export const INTRO_VIDEOS: IntroVideo[] = [
   { id: 'flow', name: '네온형광', added: '2026-11-08', src: '/intro/nominfi-intro-flow-v1.mp4', label: '노민파이 × 돈의 흐름에 올라타라 인트로 영상', accent: '#39FF14', accentTo: '#A6FF8C', accentRgb: '57, 255, 20' },
   { id: 'v3', name: '빨간색', added: '2026-11-02', src: '/intro/nominfi-intro-v3.mp4', label: '노민파이 인트로 영상', accent: '#FF494D', accentTo: '#FF7A6B', accentRgb: '255, 73, 77' },
@@ -21,6 +22,47 @@ export function pickIntroVideo(mode: string = INTRO_PICK_MODE, rnd: () => number
   const i = Number.isFinite(r) ? Math.floor(r * list.length) : 0;
   return list[Math.min(list.length - 1, Math.max(0, i))];
 }
+
+// ── 관리자 인트로 설정(사용자 요청 2026-11-30: 관리자가 켜고 끄기·처음 영상 고르기·새 영상 게시) ──
+// 모든 사용자 공통 한 칸 — 서버 Redis(/api/intro-settings · GET = 승인 사용자 · POST = 관리자만).
+// on = 인트로를 튼다 · pick = 처음 영상('latest' 게시한 것 중 최신 · 'random' · 영상 id) · live = 게시한 영상 id.
+// ⚠️ 저장한 적이 없으면 draft가 아닌 영상 전부 게시 · 저장한 뒤에는 live 그대로 — 새로 넣은 영상은 관리자가 게시해야 사용자에게 보인다.
+export type IntroSettings = { on: boolean; pick: string; live: string[]; at: number };
+export const INTRO_ID_RE = /^[a-z0-9-]{1,40}$/;
+export const INTRO_LIVE_MAX = 30;
+
+export function defaultIntroSettings(list: IntroVideo[] = INTRO_VIDEOS): IntroSettings {
+  return { on: true, pick: 'latest', live: list.filter(v => !v.draft).map(v => v.id), at: 0 };
+}
+
+// 서버·캐시에서 온 값을 믿지 않고 다시 맞춘다 — 모르는 id는 버리고(목록에서 지운 영상), 모양이 틀리면 기본값.
+export function normalizeIntroSettings(raw: any, list: IntroVideo[] = INTRO_VIDEOS): IntroSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.live)) return defaultIntroSettings(list);
+  const ids = new Set(list.map(v => v.id));
+  const live = list.map(v => v.id).filter(id => raw.live.includes(id));
+  const p = typeof raw.pick === 'string' ? raw.pick : '';
+  const pick = p === 'random' || ids.has(p) ? p : 'latest';
+  const at = Number(raw.at);
+  return { on: raw.on !== false, pick, live, at: Number.isFinite(at) && at > 0 ? at : 0 };
+}
+
+// 사용자에게 보이는 영상(게시한 것, INTRO_VIDEOS 순서 = 최신이 맨 앞).
+export function liveIntroVideos(s: IntroSettings, list: IntroVideo[] = INTRO_VIDEOS): IntroVideo[] {
+  return list.filter(v => s.live.includes(v.id));
+}
+
+// 로딩 때 처음 틀 영상 — 꺼져 있거나 게시한 영상이 없으면 null(인트로 없이 로딩 팝업).
+export function introForBoot(s: IntroSettings, rnd: () => number = Math.random, list: IntroVideo[] = INTRO_VIDEOS): IntroVideo | null {
+  if (!s || !s.on) return null;
+  const live = liveIntroVideos(s, list);
+  if (live.length === 0) return null;
+  const chosen = live.find(v => v.id === s.pick);
+  if (chosen) return chosen;
+  return pickIntroVideo(s.pick === 'random' ? 'random' : 'latest', rnd, live);
+}
+
+// 설정을 기다리는 시간 — 넘으면 이 기기에 남긴 마지막 설정(없으면 기본값)으로 튼다.
+export const INTRO_SETTINGS_WAIT_MS = 3000;
 
 // 재생 음량 — 사용자 지시 '20% 이하'(2026-11-02). v3 원본은 v2보다 약 9.4dB 작아(−22.3 vs −12.9 LUFS)
 // 20%로 틀어도 v2를 10%로 틀던 것보다 조용하다. 두 영상 모두 원본을 −22.3 LUFS로 맞춰 두었다(flow-v1은 인코딩 때 정규화) —

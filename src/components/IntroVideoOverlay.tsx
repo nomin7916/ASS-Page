@@ -1,11 +1,14 @@
 // @ts-nocheck
 // 인트로 영상 — 로그인·PIN 뒤 계좌 로딩 중 전체 화면 재생. 로딩 표시는 가운데 팝업 대신
 // 좌측 상단 진행 막대(클릭 = 영상 정지 + 대시보드)와 우측 상단 작은 글씨로 한다. 바탕은 검정 · 고정폭 글씨, 강조색은 지금 영상의 색.
-// 처음 영상 = pickIntroVideo(기본 최신). 막대 아래 작은 버튼(INTRO_VIDEOS 수만큼)으로 다른 영상을 고르면 처음부터 튼다.
+// 처음 영상 = 관리자 인트로 설정(/api/intro-settings — 켜기·처음 영상·게시한 영상, 2026-11-30)의 introForBoot.
+// 설정을 받는 동안(최대 INTRO_SETTINGS_WAIT_MS)은 막대만 보이고, 꺼져 있거나 게시한 영상이 없으면 바로 닫는다(로딩 팝업이 이어받음).
+// 막대 아래 작은 버튼(게시한 영상 수만큼)으로 다른 영상을 고르면 처음부터 튼다.
 // Enter·Esc·영상 끝 → onClose(로딩이 남았으면 App이 기존 로딩 팝업을 띄운다), 막대 클릭 → onSkipToDashboard.
 import React, { useEffect, useRef, useState } from 'react';
 import { Z } from '../design';
-import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, pickIntroVideo, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
+import { INTRO_VOLUME, INTRO_START_TIMEOUT_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
+import { loadIntroSettings } from '../introSettingsApi';
 
 const C = {
   bg: '#060606',
@@ -17,6 +20,9 @@ const C = {
   track: 'rgba(243, 241, 239, 0.10)',
 };
 
+// 설정을 받기 전 막대 색(영상이 정해지면 그 영상 색)
+const WAIT_ACCENT = { accent: '#F3F1EF', accentTo: '#BDBBC0', accentRgb: '243, 241, 239' };
+
 const KEYFRAMES = `
 @keyframes introFadeIn { from { opacity: 0 } to { opacity: 1 } }
 @keyframes introShimmer { 0% { transform: translateX(-120%) } 100% { transform: translateX(320%) } }
@@ -24,7 +30,8 @@ const KEYFRAMES = `
 `;
 
 export default function IntroVideoOverlay({ histPhase = 'loading', histProgress = { done: 0, total: 0 }, histPartial = false, onClose, onSkipToDashboard }) {
-  const [video, setVideo] = useState(() => pickIntroVideo());
+  const [video, setVideo] = useState(null);
+  const [choices, setChoices] = useState([]);
   const videoRef = useRef(null);
   const mountAtRef = useRef(Date.now());
   const startedRef = useRef(false);
@@ -48,32 +55,44 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
     if (videoRef.current) videoRef.current.muted = muted;
   }, [muted]);
 
-  // 처음 뜰 때 + 버튼으로 다른 영상을 고를 때마다 그 영상을 처음부터 튼다. 주소가 바뀌면 앞 영상의 play()는
+  // 관리자 설정을 받아 처음 영상을 정한다 — 꺼짐·게시 영상 없음이면 바로 닫는다.
+  useEffect(() => {
+    let alive = true;
+    loadIntroSettings().then(({ settings }) => {
+      if (!alive || closedRef.current) return;
+      const first = introForBoot(settings);
+      if (!first) { finish('close'); return; }
+      setChoices(liveIntroVideos(settings));
+      setVideo(first);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  // 영상이 정해질 때 + 버튼으로 다른 영상을 고를 때마다 그 영상을 처음부터 튼다. 주소가 바뀌면 앞 영상의 play()는
   // 중단 오류로 끝나므로 alive로 무시한다(그걸 자동 재생 차단으로 보고 닫으면 안 된다).
+  // 시작 제한 시간은 영상이 정해진 때부터 센다(설정을 기다린 시간은 빼고).
   useEffect(() => {
     const v = videoRef.current;
     let alive = true;
-    if (v && !closedRef.current) {
-      v.volume = INTRO_VOLUME;
-      v.play().catch(() => {
-        if (!alive || closedRef.current) return;
-        v.muted = true;
-        setMuted(true);
-        v.play().catch(() => { if (alive) finish('close'); });
-      });
-    }
-    return () => { alive = false; };
-  }, [video.src]);
+    if (!video || !v || closedRef.current) return;
+    v.volume = INTRO_VOLUME;
+    v.play().catch(() => {
+      if (!alive || closedRef.current) return;
+      v.muted = true;
+      setMuted(true);
+      v.play().catch(() => { if (alive) finish('close'); });
+    });
+    const startTimer = setTimeout(() => { if (alive && !startedRef.current) finish('close'); }, INTRO_START_TIMEOUT_MS);
+    return () => { alive = false; clearTimeout(startTimer); };
+  }, [video?.src]);
 
   const chooseVideo = (next) => {
-    if (closedRef.current || next.id === video.id) return;
+    if (closedRef.current || !video || next.id === video.id) return;
     setVideo(next);
   };
 
   useEffect(() => {
     const v = videoRef.current;
-    let alive = true;
-    const startTimer = setTimeout(() => { if (alive && !startedRef.current) finish('close'); }, INTRO_START_TIMEOUT_MS);
     const tick = setInterval(() => setElapsed((Date.now() - mountAtRef.current) / 1000), 250);
     const onKey = (e) => {
       if (introKeyAction(e, Date.now() - mountAtRef.current) !== 'skip') return;
@@ -83,8 +102,6 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
-      alive = false;
-      clearTimeout(startTimer);
       clearInterval(tick);
       window.removeEventListener('keydown', onKey, true);
       try { v?.pause(); } catch {}
@@ -95,6 +112,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
   const pct = Math.round(ratioRef.current * 100);
   const ready = histPhase === 'settled';
   const status = introStatusText(histPhase, histProgress, histPartial);
+  const acc = video || WAIT_ACCENT;
 
   return (
     <div
@@ -104,17 +122,19 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
       onClick={e => e.stopPropagation()}
     >
       <style dangerouslySetInnerHTML={{ __html: KEYFRAMES }} />
-      <video
-        ref={videoRef}
-        src={video.src}
-        playsInline
-        preload="auto"
-        aria-label={video.label}
-        onPlaying={() => { startedRef.current = true; }}
-        onEnded={() => finish('close')}
-        onError={() => finish('close')}
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', backgroundColor: C.bg }}
-      />
+      {video && (
+        <video
+          ref={videoRef}
+          src={video.src}
+          playsInline
+          preload="auto"
+          aria-label={video.label}
+          onPlaying={() => { startedRef.current = true; }}
+          onEnded={() => finish('close')}
+          onError={() => finish('close')}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', backgroundColor: C.bg }}
+        />
+      )}
 
       <div className="absolute flex flex-col items-start gap-1.5" style={{ top: 16, left: 16, width: 'min(280px, calc(58vw - 16px))' }}>
         <button
@@ -126,13 +146,13 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
           className="text-left font-mono"
           style={{
             width: '100%', padding: '9px 12px 10px',
-            background: C.panel, border: `1px solid ${hover ? `rgba(${video.accentRgb}, 0.5)` : C.edge}`, borderRadius: 6,
+            background: C.panel, border: `1px solid ${hover ? `rgba(${acc.accentRgb}, 0.5)` : C.edge}`, borderRadius: 6,
             backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', cursor: 'pointer', transition: 'border-color .2s',
           }}
         >
           <div className="flex items-baseline justify-between gap-2" style={{ fontSize: 10, letterSpacing: '0.18em' }}>
             <span className="truncate">
-              <span style={{ color: video.accent }}>{ready ? 'READY' : 'LOADING'}</span>
+              <span style={{ color: acc.accent }}>{ready ? 'READY' : 'LOADING'}</span>
               <span className="hidden sm:inline"><span style={{ color: C.dim }}> / </span><span style={{ color: C.mute }}>ASSET DATA</span></span>
             </span>
             <span style={{ color: C.ink, letterSpacing: '0.06em' }}>{pct}%</span>
@@ -141,7 +161,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
             <div
               style={{
                 position: 'relative', width: `${pct}%`, height: '100%', overflow: 'hidden', borderRadius: 2,
-                background: `linear-gradient(90deg, ${video.accent}, ${video.accentTo})`, boxShadow: `0 0 8px rgba(${video.accentRgb}, 0.55)`,
+                background: `linear-gradient(90deg, ${acc.accent}, ${acc.accentTo})`, boxShadow: `0 0 8px rgba(${acc.accentRgb}, 0.55)`,
                 transition: 'width .45s ease-out', animation: ready ? 'introReady 1.6s ease-in-out infinite' : 'none',
               }}
             >
@@ -155,14 +175,14 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
           </div>
         </button>
 
-        {INTRO_VIDEOS.length > 1 && (
+        {video && choices.length > 1 && (
           <div
             role="radiogroup"
             aria-label="인트로 영상 고르기"
             className="font-mono flex flex-col"
             style={{ padding: '5px 8px', gap: 1, background: C.panel, border: `1px solid ${C.edge}`, borderRadius: 6, backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
           >
-            {INTRO_VIDEOS.map(v => {
+            {choices.map(v => {
               const on = v.id === video.id;
               return (
                 <button

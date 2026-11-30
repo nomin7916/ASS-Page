@@ -5,6 +5,7 @@ import { APPROVED_SHEET_ID, ADMIN_EMAIL } from '../config';
 import { RULED_BG_STYLE, NOTIFY_HEX } from '../design';
 import { notebookNoticeMessage } from '../utils';
 import { callScript } from '../appsScript';
+import IntroSettingsCard from './IntroSettingsCard';
 
 const COLAB_URL = 'https://colab.research.google.com/drive/1hjCwtVjyKzooWly4AU_ufrMSV87FApzi#scrollTo=fe7b764e';
 const COLAB_PASSWORD = '0000';
@@ -1372,6 +1373,9 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
             })()}
           </div>
         </div>
+
+        {/* 인트로 영상 — 켜기·처음 영상·게시(모든 사용자 공통, /api/intro-settings) */}
+        <IntroSettingsCard />
 
         {/* YouTube 채널 링크 설정 */}
         {onSetYoutubeUrl && (
