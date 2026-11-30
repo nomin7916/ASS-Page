@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: 'BHS'; src: url('fonts/Black_Han_Sans.ttf'); }
+@font-face { font-family: 'Jua'; src: url('fonts/Jua.ttf'); }
+@font-face { font-family: 'DoHyeon'; src: url('fonts/Do_Hyeon.ttf'); }
+@font-face { font-family: 'SerifKR'; src: url('fonts/Noto_Serif_KR_wght_900.ttf'); font-weight: 900; }
+@font-face { font-family: 'SansKR'; src: url('fonts/Noto_Sans_KR_wght_900.ttf'); font-weight: 900; }
+@font-face { font-family: 'Gowun'; src: url('fonts/Gowun_Batang_wght_700.ttf'); font-weight: 700; }
+@font-face { font-family: 'Gaegu'; src: url('fonts/Gaegu_wght_700.ttf'); font-weight: 700; }
+html, body { margin: 0; padding: 0; background: #000; }
+#stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #000; }
+.scene { position: absolute; inset: 0; overflow: hidden; display: none; }
+.abs { position: absolute; }
+.full { position: absolute; inset: 0; }
+.cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.center-x { left: 0; right: 0; text-align: center; }
+.emoji { font-family: 'Noto Color Emoji'; }
+.hj { font-family: 'SerifKR'; font-weight: 900; }
+</style>
+<style id="styleCss"></style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="engine.js"></script>
+<script src="scenes.js"></script>
+</body>
+</html>

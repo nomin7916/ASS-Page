@@ -1,0 +1,13 @@
+# 인트로 만들기(돈의 역사 숏츠, 2026-11-30)
+
+로딩 인트로 영상(public/intro)을 만드는 도구 — 앱 빌드와 무관(사이트에 배포되지 않는다).
+
+- `stage.html` + `engine.js`(시간 t의 순수 함수로 화면을 그림) + `scenes.js`(시안 A 숏츠 다큐 · B 팝 스티커 · C 레트로 타임머신)
+- `tools/render.js` — Playwright 크로미움으로 1080×1920 한 프레임씩 찍어 ffmpeg로(장면 전환 = 음악 박자)
+- `tools/synth.py` — 배경 음악·효과음을 직접 합성(샘플·외부 음원 없음 → 저작권 문제 없음)
+- `tools/build_draft.sh <A|B|C>` — 영상 + 음악(효과음 큐) → `out/draft_<S>.mp4`(720×1280, −22.3 LUFS = 기존 인트로와 같은 크기)
+- `./fonts.sh` — 글꼴 받기(저장소에 넣지 않음) · 사진은 `dl/`(출처는 CREDITS.md)
+
+```
+./fonts.sh && tools/build_draft.sh A
+```
