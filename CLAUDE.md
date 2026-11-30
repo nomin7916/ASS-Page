@@ -43,8 +43,8 @@ src/
 ├── photoShrink.ts       # 사진을 기기에서 JPEG로 줄이기(shrinkPhotoToB64 — taxCalcPaste의 PHOTO_TRIES·photoFitSize 사용)
 ├── dividendYear.ts      # 분배금 현황 연도 버튼(2026~작년, 최근 5개 + 드롭다운) (⚠️ import 0 — verify:dividend 직접 import)
 ├── userCategory.ts      # 사용자 구분(항목 userCategory)·보기 전환(자산군|사용자) 묶음 규칙 (⚠️ import 0 — verify:user-category)
-├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 새 영상은 맨 앞 한 줄 · `draft: true`면 관리자가 게시해야 보임 · 세로 9:16은 `portrait` — 「돈의 역사」 숏츠(2026-11-30)는 `scripts/intro-maker`로 만듦)·관리자 설정 IntroSettings(켜기·처음 영상·게시 — normalizeIntroSettings·introForBoot)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
-├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings)
+├── introVideo.ts        # 인트로 영상(public/intro) 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 「돈의 역사」 3부작 1부→2부→3부가 맨 앞(2026-11-30, `scripts/intro-maker`로 만듦) · `draft: true`면 처음엔 미게시 · 세로 9:16은 `portrait`)·관리자 설정 IntroSettings(켜기·처음 영상 최신/무작위/**순서대로**/영상·게시 — normalizeIntroSettings·introForBoot · ⚠️ `known`(저장 때 목록) 밖의 새 영상은 draft가 아니면 바로 게시 — 관리자 카드는 change마다 known을 지금 목록으로 채운다, 빼면 끈 영상이 다시 켜진다)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
+├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings · known 함께)·「순서대로」용 지난번 튼 영상 `introLastPlayed_v1`
 ├── apiAuth.ts           # /api/… fetch 관문(로그인 토큰 탑재·401 재발급 1회·별도 창 토큰 전달) (⚠️ import 0 — verify:api-auth)
 ├── sessionKeepAlive.ts  # 로그인 유지: 비활동 로그아웃(4시간)·조작 목록·토큰 미리 받기(40분) 판정·별도 창 활동/토큰 중계 (⚠️ import 0 — verify:session)
 ├── mobileView.ts        # 휴대폰 화면(폭과 상관없이 기본 · PC는 고를 때만) 순수 로직: 가운데 한 줄 폭·배경 4종(시스템 기본·블랙·밝은 베이지·남색, 이 기기 저장소)·PC 화면 보기(세션)·계좌 배지·숫자 모양·계좌 목록/잔고 표/보유종목 줄(PC 계산값을 받아 모양만) (⚠️ import 0 — verify:mobile-view)
@@ -445,7 +445,7 @@ ETF 구성종목 비중(holdings)과 PER 데이터는 **JavaScript 메모리(Map
 - `localStorage`, `sessionStorage` 모두 API 캐시에 **사용 금지**
 - 예외: 사용자 무관한 공통 데이터 (공휴일 등) — `localStorage` 유지 허용
 - `src/hooks/useMarketCalendar.ts` — `marketCalendarCache_v4`: 공휴일 데이터이므로 예외 허용
-- `src/introSettingsApi.ts` — `introSettingsCache_v1`: 관리자 인트로 설정(모든 사용자 공통 — 켜기·처음 영상·게시 id)이라 예외 허용. 서버가 3초 안에 답하지 않을 때만 쓴다
+- `src/introSettingsApi.ts` — `introSettingsCache_v1`: 관리자 인트로 설정(모든 사용자 공통 — 켜기·처음 영상·게시 id)이라 예외 허용. 서버가 3초 안에 답하지 않을 때만 쓴다 · `introLastPlayed_v1`: 이 기기에서 지난번 튼 인트로 id(「순서대로」 차례 — 영상 id뿐, 사용자 데이터 아님)
 
 ---
 

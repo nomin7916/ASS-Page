@@ -1,9 +1,19 @@
-// 관리자 인트로 설정 읽기·쓰기(/api/intro-settings, 2026-11-30) + 이 기기에 남긴 마지막 설정.
-// ⚠️ localStorage 한 칸(INTRO_SETTINGS_CACHE_KEY)은 모든 사용자 공통 설정뿐 — 사용자 데이터가 아니다(휴장일 캐시와 같은 예외).
-//   서버가 늦거나 안 될 때만 쓴다(관리자가 끈 인트로가 다시 켜지지 않게).
-import { normalizeIntroSettings, defaultIntroSettings, INTRO_SETTINGS_WAIT_MS, type IntroSettings } from './introVideo';
+// 관리자 인트로 설정 읽기·쓰기(/api/intro-settings, 2026-11-30) + 이 기기에 남긴 마지막 설정 · 「순서대로」용 지난번 튼 영상.
+// ⚠️ localStorage 두 칸은 모든 사용자 공통 값뿐 — 사용자 데이터가 아니다(휴장일 캐시와 같은 예외):
+//   INTRO_SETTINGS_CACHE_KEY = 설정(서버가 늦거나 안 될 때만 씀 — 관리자가 끈 인트로가 다시 켜지지 않게) · INTRO_LAST_KEY = 이 기기에서 지난번 튼 영상 id.
+import { normalizeIntroSettings, defaultIntroSettings, INTRO_SETTINGS_WAIT_MS, INTRO_VIDEOS, type IntroSettings } from './introVideo';
 
 export const INTRO_SETTINGS_CACHE_KEY = 'introSettingsCache_v1';
+export const INTRO_LAST_KEY = 'introLastPlayed_v1';
+
+export function readLastIntro(): string {
+  try { return localStorage.getItem(INTRO_LAST_KEY) || ''; } catch { return ''; }
+}
+
+export function writeLastIntro(id: string): void {
+  try { localStorage.setItem(INTRO_LAST_KEY, id); } catch {}
+}
+
 const URL_ = '/api/intro-settings';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -74,7 +84,7 @@ export async function saveIntroSettingsAdmin(s: IntroSettings): Promise<{ settin
     const res = await fetch(URL_, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ on: s.on, pick: s.pick, live: s.live }),
+      body: JSON.stringify({ on: s.on, pick: s.pick, live: s.live, known: INTRO_VIDEOS.map(v => v.id) }),
       signal: ac.signal,
     });
     const j = await res.json().catch(() => null);

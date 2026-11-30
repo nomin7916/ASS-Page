@@ -1,14 +1,15 @@
 // @ts-nocheck
 // 인트로 영상 — 로그인·PIN 뒤 계좌 로딩 중 전체 화면 재생. 로딩 표시는 가운데 팝업 대신
 // 좌측 상단 진행 막대(클릭 = 영상 정지 + 대시보드)와 우측 상단 작은 글씨로 한다. 바탕은 검정 · 고정폭 글씨, 강조색은 지금 영상의 색.
-// 처음 영상 = 관리자 인트로 설정(/api/intro-settings — 켜기·처음 영상·게시한 영상, 2026-11-30)의 introForBoot.
+// 처음 영상 = 관리자 인트로 설정(/api/intro-settings — 켜기·처음 영상·게시한 영상, 2026-11-30)의 introForBoot
+// (「순서대로」면 이 기기에서 지난번 튼 영상의 다음 — 튼 영상 id를 writeLastIntro로 남긴다).
 // 설정을 받는 동안(최대 INTRO_SETTINGS_WAIT_MS)은 막대만 보이고, 꺼져 있거나 게시한 영상이 없으면 바로 닫는다(로딩 팝업이 이어받음).
 // 막대 아래 작은 버튼(게시한 영상 수만큼)으로 다른 영상을 고르면 처음부터 튼다.
 // Enter·Esc·영상 끝 → onClose(로딩이 남았으면 App이 기존 로딩 팝업을 띄운다), 막대 클릭 → onSkipToDashboard.
 import React, { useEffect, useRef, useState } from 'react';
 import { Z } from '../design';
-import { INTRO_VOLUME, INTRO_START_TIMEOUT_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
-import { loadIntroSettings } from '../introSettingsApi';
+import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
+import { loadIntroSettings, readLastIntro, writeLastIntro } from '../introSettingsApi';
 
 const C = {
   bg: '#060606',
@@ -60,8 +61,9 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
     let alive = true;
     loadIntroSettings().then(({ settings }) => {
       if (!alive || closedRef.current) return;
-      const first = introForBoot(settings);
+      const first = introForBoot(settings, Math.random, INTRO_VIDEOS, readLastIntro());
       if (!first) { finish('close'); return; }
+      writeLastIntro(first.id);
       setChoices(liveIntroVideos(settings));
       setVideo(first);
     });

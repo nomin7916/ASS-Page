@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 관리자 페이지 「인트로 영상」 카드(2026-11-30 사용자 요청) — 인트로 켜기·끄기 · 처음 영상(최신·무작위·영상 하나) · 영상마다 게시 · 미리보기.
+// 관리자 페이지 「인트로 영상」 카드(2026-11-30 사용자 요청) — 인트로 켜기·끄기 · 처음 영상(최신·무작위·순서대로·영상 하나) · 영상마다 게시 · 미리보기.
 // 저장 = /api/intro-settings(모든 사용자 공통 한 칸). 모양·기본값은 src/introVideo.ts(IntroSettings).
 import React, { useEffect, useState } from 'react';
 import { Play, X } from 'lucide-react';
@@ -29,7 +29,8 @@ export default function IntroSettingsCard() {
 
   const change = (patch) => {
     setMsg(null);
-    setDraft(d => normalizeIntroSettings({ ...d, ...patch }));
+    // known = 지금 목록 전부 — 빼면 새 영상(3부작)이 '아직 모르는 영상'으로 보여 미게시로 꺼도 다시 켜진다
+    setDraft(d => normalizeIntroSettings({ ...d, ...patch, known: INTRO_VIDEOS.map(v => v.id) }));
   };
   const toggleLive = (id) => {
     const live = draft.live.includes(id) ? draft.live.filter(x => x !== id) : [...draft.live, id];
@@ -86,6 +87,7 @@ export default function IntroSettingsCard() {
             <span className="text-gray-400 text-xs mr-1">처음 영상</span>
             {pickBtn('latest', '최신')}
             {pickBtn('random', '무작위')}
+            {pickBtn('sequence', '순서대로')}
             {liveVids.map(v => pickBtn(v.id, v.name))}
           </div>
 

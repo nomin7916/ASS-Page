@@ -388,7 +388,8 @@ def write_wav(path, L, R):
 
 def render(style, secs, cues=(), fade=1.5):
     fn = {'A': style_A, 'B': style_B, 'C': style_C, 'AF': globals().get('style_AF'),
-          'P1': lambda x: style_A(x, 0, 2), 'P2': lambda x: style_A(x, 3, 1), 'P3': lambda x: style_A(x, -2, 1)}[style]
+          'P1': lambda x: style_A(x, 0, 2), 'P2': lambda x: style_A(x, 3, 1), 'P3': lambda x: style_A(x, -2, 1),
+          'S1': lambda x: style_series(x, 0), 'S2': lambda x: style_series(x, 3), 'S3': lambda x: style_series(x, -2)}[style]
     L, R, bpm = fn(secs)
     L, R = L[: int(secs * SR)], R[: int(secs * SR)]
     for (tc, kind, gain) in cues:
@@ -495,6 +496,72 @@ def style_AF(secs):
             for (bt, nm, ln) in melody[b % 4]:
                 T.add(lead(n(nm), ln * beat + 0.05), t0 + bt * beat, 0.11, pan=0.1)
     # last hit
+    end_t = secs - 1.2
+    T.add(crash(2.0), end_t, 0.4)
+    T.add(kick(0.6), end_t, 0.7)
+    L, R = reverb(T.L, T.R, 0.13)
+    return L, R, bpm
+
+
+def style_series(secs, tr=0):
+    """3부작 전체본: 120 BPM 일렉트로 펑크(A안). 길이에 맞춰 0 인트로 · 그루브 · 4마디부터 아르페지오 ·
+    55% 지점 2마디 브레이크(라이저) · 그 뒤 리드 멜로디(드롭) · 마지막 2마디 아웃트로."""
+    bpm = 120
+    beat = 60 / bpm
+    bar = 4 * beat
+    T = Track(secs)
+    prog = [(['A3', 'C4', 'E4'], 'A1'), (['F3', 'A3', 'C4'], 'F1'), (['C4', 'E4', 'G4'], 'C2'), (['G3', 'B3', 'D4'], 'G1')]
+    bass_pat = [0, 0.75, 1.5, 2, 2.5, 3.25, 3.5]
+    bass_oct = [0, 12, 0, 0, 12, 0, 12]
+    melody = [
+        [(0, 'E5', .5), (.5, 'A5', .5), (1, 'C6', .75), (1.75, 'B5', .25), (2, 'A5', .5), (2.5, 'G5', .5), (3, 'A5', 1)],
+        [(0, 'A5', .5), (.5, 'C6', .5), (1, 'F5', .5), (1.5, 'A5', .5), (2, 'C6', .75), (2.75, 'D6', .25), (3, 'C6', 1)],
+        [(0, 'G5', .5), (.5, 'C6', .5), (1, 'E6', .75), (1.75, 'D6', .25), (2, 'C6', .5), (2.5, 'B5', .5), (3, 'G5', 1)],
+        [(0, 'B5', .5), (.5, 'D6', .5), (1, 'G6', .75), (1.75, 'F#6', .25), (2, 'D6', .5), (2.5, 'B5', .5), (3, 'D6', .5), (3.5, 'E6', .5)],
+    ]
+    total_bars = int(np.ceil(secs / bar))
+    brk = max(6, int(total_bars * 0.55))
+    brk = brk - (brk % 2)
+    lead_from, outro_from = brk + 2, total_bars - 2
+    nbars = total_bars + 1
+    stab_cache = {}
+    for b in range(nbars):
+        t0 = b * bar
+        ch, root = prog[b % 4]
+        intro = b == 0
+        is_brk = b in (brk, brk + 1)
+        if b in (1, 4, lead_from):
+            T.add(crash(), t0, 0.45)
+        if b == brk + 1:
+            T.add(riser(2.0), t0, 0.6)
+        if not is_brk:
+            for bt in range(4):
+                if intro and bt % 2:
+                    continue
+                T.add(kick(), t0 + bt * beat, 0.62)
+            if not intro:
+                for bt in (1, 3):
+                    T.add(clap(), t0 + bt * beat, 0.30)
+                    T.add(snare(), t0 + bt * beat, 0.22)
+                for k in range(8):
+                    T.add(hat(open_=(k % 2 == 1)), t0 + k * beat / 2, 0.55 if k % 2 else 0.35, pan=0.3)
+        pat, octs = (bass_pat, bass_oct) if not is_brk else ([0, 2], [0, 0])
+        if not (is_brk and b == brk):
+            for bt, o in zip(pat, octs):
+                T.add(bass_pluck(n(root) + 12 + o + tr, 0.22, saw=0.6), t0 + bt * beat, 0.30)
+        key = tuple(ch)
+        if key not in stab_cache:
+            stab_cache[key] = synth_stab([n(x) + 12 + tr for x in ch], 0.22)
+        for bt in ((0.5, 2.5) if intro or is_brk else (0.5, 1.5, 2.5, 3.5)):
+            T.add(stab_cache[key], t0 + bt * beat, 0.30 if not is_brk else 0.36, pan=-0.2)
+        if (4 <= b < brk) or (lead_from <= b < outro_from):
+            arp = [n(x) + 24 + tr for x in ch] + [n(ch[0]) + 36 + tr]
+            for k in range(16):
+                m = arp[[0, 1, 2, 3, 2, 1, 2, 3][k % 8]]
+                T.add(square_blip(m, 0.1), t0 + k * beat / 4, 0.04, pan=0.35 if k % 2 else -0.35)
+        if lead_from <= b < outro_from:
+            for (bt, nm, ln) in melody[b % 4]:
+                T.add(lead(n(nm) + tr, ln * beat + 0.05), t0 + bt * beat, 0.11, pan=0.1)
     end_t = secs - 1.2
     T.add(crash(2.0), end_t, 0.4)
     T.add(kick(0.6), end_t, 0.7)

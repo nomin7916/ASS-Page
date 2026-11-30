@@ -146,10 +146,11 @@ function seriesGlobals(part, years) {
       const seg = tl.scenes.find(x => t >= x.start && t < x.end) || tl.scenes[tl.scenes.length - 1];
       const yv = years[seg.id] || '';
       const plain = ['title', 'next', 'end', 'question'].includes(seg.id);
-      tf(s.chip, { o: plain ? 0 : 1 });
+      const noTop = plain || ['bei', 'goldfact'].includes(seg.id);
+      tf(s.chip, { o: noTop ? 0 : 1 });
       s.yr.textContent = yv;
       const ky = P(t - seg.start, 0, 0.3);
-      tf(s.yr, { y: (1 - E.outCubic(ky)) * 50, o: yv && !plain ? ky : 0 });
+      tf(s.yr, { y: (1 - E.outCubic(ky)) * 50, o: yv && !noTop ? ky : 0 });
       tf(s.track, { o: plain ? 0 : 1 });
       s.fill.style.width = `${(100 * clamp(t / tl.total)).toFixed(2)}%`;
       const since = t - seg.start;
@@ -279,4 +280,82 @@ STYLES.P3 = {
     sNext('end', '정답은 아무도 몰라요', '흐름을 읽자 👀', '돈의 역사 끝 🎬'),
   ],
   globals: seriesGlobals(3, { crisis: '2008', bitcoin: '2009', ecny: '2020', brics: '2024', gold: '2022~2024' }),
+};
+
+// ═════ 전체본(사용자 확정 2026-11-30 「적용해줘」) — S1·S2·S3, 부마다 약 36~40초 ═════
+const P1S = Object.fromEntries(STYLES.P1.scenes.map(s => [s.id, s]));
+const P2S = Object.fromEntries(STYLES.P2.scenes.map(s => [s.id, s]));
+const P3S = Object.fromEntries(STYLES.P3.scenes.map(s => [s.id, s]));
+function loopArt(r) {
+  const nodes = [
+    { e: '🌍', t: '석유 사려는 나라', x: 540, y: 470 },
+    { e: '🇸🇦', t: '사우디 석유', x: 790, y: 700 },
+    { e: '🇺🇸', t: '미국 국채', x: 540, y: 930 },
+    { e: '💵', t: '달러 필요!', x: 290, y: 700 },
+  ];
+  const ring = el(r, 'div', 'abs', null, { left: '310px', top: '470px', width: '460px', height: '460px', borderRadius: '50%', border: '14px dashed rgba(255,225,77,.55)' });
+  const ns = nodes.map(n => el(r, 'div', 'abs', `<div class="AF-emo" style="font-size:130px;line-height:1">${n.e}</div><div style="font-family:DoHyeon;font-size:40px;color:#fff;text-shadow:${outline(3)};white-space:nowrap">${n.t}</div>`,
+    { left: `${n.x - 150}px`, top: `${n.y - 80}px`, width: '300px', textAlign: 'center' }));
+  const coin = el(r, 'div', 'abs AF-emo', '💵', { left: '0', top: '0', fontSize: '84px' });
+  return { ring, ns, coin };
+}
+function loopRender(lt, dur, a) {
+  tf(a.ring, { r: lt * 40, o: P(lt, 0, 0.3) });
+  a.ns.forEach((n, i) => { const q = P(lt, 0.1 + i * 0.25, 0.35); tf(n, { s: E.outBack(q, 2.2), o: clamp(q * 3) }); });
+  const ang = -Math.PI / 2 + Math.max(0, lt - 1.1) * 2.4;
+  tf(a.coin, { x: 540 - 42 + Math.cos(ang) * 230, y: 700 - 50 + Math.sin(ang) * 230, o: P(lt, 1.1, 0.2), s: 1 + 0.1 * Math.sin(lt * 10) });
+}
+function etfArt(r) {
+  const chart = el(r, 'div', 'abs center-x AF-emo', '📈', { top: '330px', fontSize: '330px' });
+  const coin = el(r, 'div', 'S-coin', 'B', { left: '640px', top: '560px', width: '220px', height: '220px', background: 'radial-gradient(circle at 35% 30%, #ffc266, #f7931a 55%, #b8650c)', color: '#fff', fontFamily: 'SansKR', fontWeight: 900, fontSize: '150px', boxShadow: '0 0 40px rgba(247,147,26,.6)' });
+  const tag = el(r, 'div', 'abs center-x', '<span class="S-tag" style="background:#1f6feb">ETF</span>', { top: '870px' });
+  return { chart, coin, tag };
+}
+function etfRender(lt, dur, a) {
+  const k = P(lt, 0, 0.45);
+  tf(a.chart, { s: E.outBack(k), o: clamp(k * 3) });
+  const q = P(lt, 0.35, 0.4);
+  tf(a.coin, { s: E.outBack(q, 2.4), o: clamp(q * 3), r: (1 - q) * -120, y: Math.sin(lt * 4) * 8 });
+  tf(a.tag, { s: E.outBack(P(lt, 0.7, 0.35), 2.2), o: P(lt, 0.7, 0.2) });
+}
+function btcArtOnly(r) { const a = btcArt(r); a.piz.style.display = 'none'; return a; }
+
+STYLES.S1 = {
+  stageBg: '#000',
+  css: STYLES.AF.css + SERIES_CSS,
+  scenes: [
+    P1S.title, AF_SCENE.barter, A_SCENE.shell, A_SCENE.bei, AF_SCENE.inflation,
+    P1S.coin, P1S.paper, P1S.gold, AF_SCENE.goldfact, P1S.next,
+  ],
+  globals: seriesGlobals(1, { barter: '아주 옛날', shell: 'BC 1600', inflation: '1700년대', coin: 'BC 600', paper: '1024', gold: '1821' }),
+};
+STYLES.S2 = {
+  stageBg: '#000',
+  css: STYLES.AF.css + SERIES_CSS,
+  scenes: [
+    P2S.title,
+    aPhoto('pound', 'dl/boe.jpg', { c1: '세계의 돈은', c2: '영국 파운드 💷', sub: '1914년 전까지 · 런던이 세계 금융의 중심', kb: [[1.05, 0, -40], [1.2, 0, 30]] }),
+    P2S.war, P2S.bretton, P2S.degaulle, P2S.nixon, P2S.petro,
+    sFact('loop', { art: loopArt, artRender: loopRender, c1: '석유 → 달러 → 국채', c2: '달러 고리 완성 🔁', sub: '석유를 사려면 누구나 달러부터 구해야 한다', capAt: 1.6 }),
+    P2S.now, P2S.next,
+  ],
+  globals: seriesGlobals(2, { pound: '1900년대 초', war: '1914~1945', bretton: '1944', degaulle: '1965', nixon: '1971', petro: '1974', loop: '1974~', now: '2026' }),
+};
+STYLES.S3 = {
+  stageBg: '#000',
+  css: STYLES.AF.css + SERIES_CSS,
+  scenes: [
+    P3S.title, P3S.crisis,
+    sFact('bitcoin', { art: btcArtOnly, artRender: btcRender, c1: '2009 비트코인 등장', c2: '중앙은행 없는 돈', sub: '발행 한도 2,100만 개 · 누구도 더 못 찍는다', capAt: 0.5 }),
+    sChat('genesis', null, [
+      { who: '⛓️ 비트코인 첫 블록 · 2009.1.3', side: 'L', text: '“은행 2차 구제금융 임박”<br>— 그날 신문 제목을 새겨 넣었다' },
+    ], '만든 사람은 정체불명', '사토시 나카모토 🕵️', '은행을 구하려 돈을 찍는 세상에 던진 질문', { top: 560, capAt: 1.1 }),
+    sChat('pizza', null, [
+      { who: '🍕 2010년 5월 22일 · 미국', side: 'L', text: '피자 2판 갖다주면<br>1만 비트코인 줄게요!' },
+      { who: '🍕 피자 가게', side: 'R', text: '콜! 😋' },
+    ], '비트코인 첫 실물 거래', '피자 2판 = 1만 개', '지금 가치로는 상상도 못 할 금액', { top: 520, capAt: 1.5 }),
+    sFact('etf', { art: etfArt, artRender: etfRender, c1: '2024 월가에 입성', c2: '별명은 ‘디지털 금’', sub: '미국 비트코인 현물 ETF 승인', capAt: 0.9 }),
+    P3S.ecny, P3S.brics, P3S.gold, P3S.question, P3S.end,
+  ],
+  globals: seriesGlobals(3, { crisis: '2008', bitcoin: '2009', genesis: '2009', pizza: '2010', etf: '2024', ecny: '2020', brics: '2024', gold: '2022~2024' }),
 };

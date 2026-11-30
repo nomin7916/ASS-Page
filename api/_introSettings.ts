@@ -5,7 +5,7 @@ export const INTRO_KEY = 'intro:settings:v1';
 export const INTRO_ID_RE = /^[a-z0-9-]{1,40}$/;
 export const INTRO_LIVE_MAX = 30;
 
-export type IntroBody = { on: boolean; pick: string; live: string[] };
+export type IntroBody = { on: boolean; pick: string; live: string[]; known?: string[] };
 
 // 관리자가 보낸 본문 → 저장할 값(틀리면 null = 400)
 export function cleanIntroBody(b: any): IntroBody | null {
@@ -15,7 +15,14 @@ export function cleanIntroBody(b: any): IntroBody | null {
   if (!INTRO_ID_RE.test(pick)) return null;
   if (!Array.isArray(b.live) || b.live.length > INTRO_LIVE_MAX) return null;
   if (!b.live.every((id: unknown) => typeof id === 'string' && INTRO_ID_RE.test(id))) return null;
-  return { on: b.on, pick, live: [...new Set(b.live as string[])] };
+  const out: IntroBody = { on: b.on, pick, live: [...new Set(b.live as string[])] };
+  // known = 저장할 때 화면 목록에 있던 영상(그 뒤 새로 넣은 영상을 화면이 가려 낸다) — 없으면 옛 저장값처럼 둔다
+  if (b.known !== undefined) {
+    if (!Array.isArray(b.known) || b.known.length > INTRO_LIVE_MAX) return null;
+    if (!b.known.every((id: unknown) => typeof id === 'string' && INTRO_ID_RE.test(id))) return null;
+    out.known = [...new Set(b.known as string[])];
+  }
+  return out;
 }
 
 // Redis 글 → 화면에 줄 값(없거나 깨졌으면 null = 저장한 적 없음 · 화면이 기본값을 쓴다)

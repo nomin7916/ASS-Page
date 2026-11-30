@@ -7,7 +7,7 @@ const fs = require('fs');
 const { once } = require('events');
 
 const ROOT = path.join(__dirname, '..');
-const BPM = { A: 120, B: 112, C: 104, AF: 120, P1: 120, P2: 120, P3: 120 };
+const BPM = { A: 120, B: 112, C: 104, AF: 120, P1: 120, P2: 120, P3: 120, S1: 120, S2: 120, S3: 120 };
 const DRAFT_BEATS = [['hook', 5], ['shell', 7], ['bei', 7], ['coin', 6], ['gold', 6], ['dollar', 6], ['end', 5]];
 // A안 전체본: 금 이야기(goldfact)가 끝나는 32초 = 음악 브레이크 뒤 다시 터지는 자리 → 브레턴우즈
 const FULL_BEATS = [['hook', 5], ['barter', 8], ['shell', 7], ['bei', 8], ['inflation', 7], ['coin', 7], ['paper', 7], ['gold', 7], ['goldfact', 8], ['bretton', 7], ['nixon', 7], ['now', 6], ['end', 10]];
@@ -16,6 +16,10 @@ const SERIES_BEATS = {
   P1: [['title', 5], ['barter', 7], ['shell', 7], ['coin', 6], ['paper', 6], ['gold', 7], ['next', 6]],
   P2: [['title', 5], ['war', 6], ['bretton', 8], ['degaulle', 7], ['nixon', 7], ['petro', 9], ['now', 6], ['next', 6]],
   P3: [['title', 5], ['crisis', 6], ['bitcoin', 8], ['ecny', 7], ['brics', 8], ['gold', 6], ['question', 5], ['end', 7]],
+  // 전체본(사용자 확정 2026-11-30)
+  S1: [['title', 5], ['barter', 8], ['shell', 7], ['bei', 8], ['inflation', 7], ['coin', 7], ['paper', 7], ['gold', 7], ['goldfact', 8], ['next', 7]],
+  S2: [['title', 5], ['pound', 7], ['war', 7], ['bretton', 10], ['degaulle', 9], ['nixon', 9], ['petro', 11], ['loop', 8], ['now', 7], ['next', 7]],
+  S3: [['title', 5], ['crisis', 7], ['bitcoin', 7], ['genesis', 8], ['pizza', 7], ['etf', 6], ['ecny', 8], ['brics', 9], ['gold', 7], ['question', 5], ['end', 8]],
 };
 const beatsOf = (style) => JSON.parse(process.env.BEATS || 'null') || SERIES_BEATS[style] || (style === 'AF' ? FULL_BEATS : DRAFT_BEATS);
 

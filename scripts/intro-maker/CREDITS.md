@@ -16,5 +16,6 @@
 | dl/yuan_money.jpg | Yuan Paper Money 01.jpg (Gary Lee Todd) | CC0 |
 | dl/morgenthau.jpg | Morgenthau Bretton Woods opening 1944.jpg (브레턴우즈 회의 개막, 미국 정부) | 퍼블릭 도메인 |
 | dl/nixon.jpg | Nixon Official Presidential Portrait, 07-08-1971.jpg (미국 정부) | 퍼블릭 도메인 |
+| dl/boe.jpg | Bank of England (14167257336).jpg (Harry Payne, 「The Bank Guard」 엽서 그림) | 퍼블릭 도메인 |
 
-음악·효과음: tools/synth.py로 직접 합성. 글꼴: Google Fonts(OFL). 내용 참고: 홍춘욱 『돈의 역사』(문장 인용 없음 — 일반 역사 사실만). 금 총량 216,265톤 = 세계금협회 2023년 말 추정(올림픽 수영장 2,500㎥ 기준 약 4.5개).
+음악·효과음: tools/synth.py로 직접 합성. 글꼴: Google Fonts(OFL). 내용 참고: 홍춘욱 『돈의 역사』(문장 인용 없음 — 일반 역사 사실만). 2부·3부 숫자: 세계대전 뒤 세계 금의 약 3분의 2가 미국(1940년대 말) · 외환 거래의 약 90%에 달러(BIS 3년 주기 조사) · 세계 외환보유액 절반 이상 달러(IMF COFER) · 중앙은행 금 매입 2022~2024년 해마다 1,000톤 넘게(세계금협회). 금 총량 216,265톤 = 세계금협회 2023년 말 추정(올림픽 수영장 2,500㎥ 기준 약 4.5개).

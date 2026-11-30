@@ -5,13 +5,18 @@
 // 새 영상은 맨 앞에 한 줄 넣으면 버튼이 하나 늘어난다. name = 버튼 글씨(색 이름), added = 넣은 날(최신 순서 확인용).
 // 영상을 바꿀 때는 파일 이름도 바꾼다 — 같은 주소면 브라우저·CDN 캐시가 옛 영상을 계속 틀 수 있다.
 // accent = 진행 막대·글씨·버튼 점 강조색(그 영상의 색에 맞춘다). accentRgb는 같은 색의 'r, g, b'(반투명 테두리·빛번짐용).
-// draft = 관리자가 아직 게시하지 않은 새 영상(설정을 저장한 적이 없을 때만 쓰는 기본값 — 저장한 뒤에는 설정의 live가 정한다).
+// draft = 처음엔 미게시(관리자가 게시해야 보임) — 설정을 저장한 적이 없을 때, 그리고 저장 뒤 새로 넣은 영상(known에 없음)에만 쓰는 기본값.
+//   draft가 아닌 새 영상은 저장한 설정이 있어도 바로 게시된다(사용자 확정 2026-11-30 「적용해줘」 — 3부작은 곧바로 나와야 한다).
 // portrait = 세로(9:16) 영상 — 넓은 화면에선 양옆이 비므로 바탕에 강조색 빛을 깐다. 만든 도구: scripts/intro-maker(README).
 export type IntroVideo = { id: string; name: string; added: string; src: string; label: string; accent: string; accentTo: string; accentRgb: string; draft?: boolean; portrait?: boolean };
+// 「돈의 역사」 3부작(2026-11-30) = 1부 → 2부 → 3부 차례로 맨 앞 — 「순서대로」가 이 차례로 돈다.
 export const INTRO_VIDEOS: IntroVideo[] = [
+  { id: 'money-p1', name: '돈의 역사 1부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p1.mp4', label: '노민파이 × 돈의 역사 1부 — 조개껍데기에서 금까지', accent: '#FFE14D', accentTo: '#FF9F1C', accentRgb: '255, 225, 77', portrait: true },
+  { id: 'money-p2', name: '돈의 역사 2부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p2.mp4', label: '노민파이 × 돈의 역사 2부 — 달러는 어떻게 왕이 됐나', accent: '#FFC233', accentTo: '#FF8A00', accentRgb: '255, 194, 51', portrait: true },
+  { id: 'money-p3', name: '돈의 역사 3부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p3.mp4', label: '노민파이 × 돈의 역사 3부 — 달러에 도전하는 자들', accent: '#FF9F1C', accentTo: '#FF6B00', accentRgb: '255, 159, 28', portrait: true },
   { id: 'money', name: '돈의 역사', added: '2026-11-30', src: '/intro/nominfi-intro-money-v1.mp4', label: '노민파이 × 돈의 역사(조개껍데기에서 달러까지) 숏츠 인트로 영상', accent: '#FFE14D', accentTo: '#FF9F1C', accentRgb: '255, 225, 77', draft: true, portrait: true },
-  { id: 'flow', name: '네온형광', added: '2026-11-08', src: '/intro/nominfi-intro-flow-v1.mp4', label: '노민파이 × 돈의 흐름에 올라타라 인트로 영상', accent: '#39FF14', accentTo: '#A6FF8C', accentRgb: '57, 255, 20' },
-  { id: 'v3', name: '빨간색', added: '2026-11-02', src: '/intro/nominfi-intro-v3.mp4', label: '노민파이 인트로 영상', accent: '#FF494D', accentTo: '#FF7A6B', accentRgb: '255, 73, 77' },
+  { id: 'flow', name: '네온형광', added: '2026-11-08', src: '/intro/nominfi-intro-flow-v1.mp4', label: '노민파이 × 돈의 흐름에 올라타라 인트로 영상', accent: '#39FF14', accentTo: '#A6FF8C', accentRgb: '57, 255, 20', draft: true },
+  { id: 'v3', name: '빨간색', added: '2026-11-02', src: '/intro/nominfi-intro-v3.mp4', label: '노민파이 인트로 영상', accent: '#FF494D', accentTo: '#FF7A6B', accentRgb: '255, 73, 77', draft: true },
 ];
 
 // 로딩 때 처음 트는 영상: 'latest' = 최신(맨 앞) · 'random' = 무작위(영상이 많아지면 쓸 예정 — 사용자 계획 2026-11-08).
@@ -27,23 +32,27 @@ export function pickIntroVideo(mode: string = INTRO_PICK_MODE, rnd: () => number
 
 // ── 관리자 인트로 설정(사용자 요청 2026-11-30: 관리자가 켜고 끄기·처음 영상 고르기·새 영상 게시) ──
 // 모든 사용자 공통 한 칸 — 서버 Redis(/api/intro-settings · GET = 승인 사용자 · POST = 관리자만).
-// on = 인트로를 튼다 · pick = 처음 영상('latest' 게시한 것 중 최신 · 'random' · 영상 id) · live = 게시한 영상 id.
-// ⚠️ 저장한 적이 없으면 draft가 아닌 영상 전부 게시 · 저장한 뒤에는 live 그대로 — 새로 넣은 영상은 관리자가 게시해야 사용자에게 보인다.
+// on = 인트로를 튼다 · pick = 처음 영상('latest' 게시한 것 중 최신 · 'random' · 'sequence' 접속마다 다음 영상 · 영상 id) · live = 게시한 영상 id
+// · known = 저장할 때 목록에 있던 영상 id(그 뒤 새로 넣은 영상을 가려 draft가 아니면 바로 게시).
+// ⚠️ 저장한 적이 없으면 draft가 아닌 영상 전부 게시 + 「순서대로」(3부작 차례) · 저장한 뒤에는 live 그대로 + 새 영상만 draft 여부로.
 export type IntroSettings = { on: boolean; pick: string; live: string[]; at: number };
 export const INTRO_ID_RE = /^[a-z0-9-]{1,40}$/;
 export const INTRO_LIVE_MAX = 30;
+// known이 없는 옛 저장값(2026-11-30 3부작 전)이 알던 영상 — 그 밖의 영상은 '새 영상'으로 본다.
+export const INTRO_LEGACY_KNOWN = ['money', 'flow', 'v3'];
 
 export function defaultIntroSettings(list: IntroVideo[] = INTRO_VIDEOS): IntroSettings {
-  return { on: true, pick: 'latest', live: list.filter(v => !v.draft).map(v => v.id), at: 0 };
+  return { on: true, pick: 'sequence', live: list.filter(v => !v.draft).map(v => v.id), at: 0 };
 }
 
 // 서버·캐시에서 온 값을 믿지 않고 다시 맞춘다 — 모르는 id는 버리고(목록에서 지운 영상), 모양이 틀리면 기본값.
 export function normalizeIntroSettings(raw: any, list: IntroVideo[] = INTRO_VIDEOS): IntroSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.live)) return defaultIntroSettings(list);
   const ids = new Set(list.map(v => v.id));
-  const live = list.map(v => v.id).filter(id => raw.live.includes(id));
+  const known: string[] = Array.isArray(raw.known) && raw.known.length ? raw.known : INTRO_LEGACY_KNOWN;
+  const live = list.filter(v => raw.live.includes(v.id) || (!known.includes(v.id) && !v.draft)).map(v => v.id);
   const p = typeof raw.pick === 'string' ? raw.pick : '';
-  const pick = p === 'random' || ids.has(p) ? p : 'latest';
+  const pick = p === 'random' || p === 'sequence' || ids.has(p) ? p : 'latest';
   const at = Number(raw.at);
   return { on: raw.on !== false, pick, live, at: Number.isFinite(at) && at > 0 ? at : 0 };
 }
@@ -54,12 +63,14 @@ export function liveIntroVideos(s: IntroSettings, list: IntroVideo[] = INTRO_VID
 }
 
 // 로딩 때 처음 틀 영상 — 꺼져 있거나 게시한 영상이 없으면 null(인트로 없이 로딩 팝업).
-export function introForBoot(s: IntroSettings, rnd: () => number = Math.random, list: IntroVideo[] = INTRO_VIDEOS): IntroVideo | null {
+// 'sequence' = 이 기기에서 지난번 튼 영상(lastId)의 다음 게시 영상(목록 차례 · 끝이면 처음 · 모르면 처음).
+export function introForBoot(s: IntroSettings, rnd: () => number = Math.random, list: IntroVideo[] = INTRO_VIDEOS, lastId: string = ''): IntroVideo | null {
   if (!s || !s.on) return null;
   const live = liveIntroVideos(s, list);
   if (live.length === 0) return null;
   const chosen = live.find(v => v.id === s.pick);
   if (chosen) return chosen;
+  if (s.pick === 'sequence') return live[(live.findIndex(v => v.id === lastId) + 1) % live.length];
   return pickIntroVideo(s.pick === 'random' ? 'random' : 'latest', rnd, live);
 }
 
