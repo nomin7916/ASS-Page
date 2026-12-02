@@ -688,11 +688,21 @@ export function mergeHoldUndo(a: HoldUndo | null, b: HoldUndo | null): HoldUndo 
 }
 
 // ── 예수금(해외 계좌 — 키움 「예수금」 화면: 미국달러 외화예수금 → 예수금 행 달러 칸 depositAmount · 원화예수금 → 원화 칸 depositAmountKrw) ──
-// 사진에 없는 쪽(달러만·원화만)은 그대로 둔다. 예수금 행이 없으면 null(새로 만들지 않는다).
-export interface CashPlan { itemId: string; before: { usd: number; krw: number }; after: { usd: number; krw: number }; same: boolean }
-export function planCashSync(cash: { usd: number | null; krw: number | null } | null, items: any[]): CashPlan | null {
+// 사진에 없는 쪽(달러만·원화만)은 그대로 둔다. 해외 계좌는 예수금 행이 없으면 null(새로 만들지 않는다).
+// 국내 계좌(opts.kr — 사용자 요청 2026-12-02: 미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액 사진):
+//   원화 금액 → 예수금 행의 원화 칸 depositAmount(국내 예수금 행은 이 칸 하나다 — PortfolioTable). 예수금 행이 없으면
+//   새 행을 만든다(create — 되돌리기는 그 행을 뺀다). label = 사진에서 고른 이름표(「매수가능금액」 등 — 화면 글).
+export interface CashPlan { itemId: string; before: { usd: number; krw: number }; after: { usd: number; krw: number }; same: boolean; kr?: boolean; create?: boolean; label?: string }
+export function planCashSync(cash: { usd: number | null; krw: number | null; label?: string } | null, items: any[], opts: { kr?: boolean; newId?: string } = {}): CashPlan | null {
   if (!cash) return null;
   const dep = (Array.isArray(items) ? items : []).find(it => it && it.type === 'deposit');
+  if (opts.kr) {
+    if (cash.krw == null || !Number.isFinite(cash.krw) || cash.krw < 0) return null;
+    const label = cash.label ? { label: cash.label } : {};
+    if (!dep) return { itemId: String(opts.newId || `dep${Date.now().toString(36)}`), before: { usd: 0, krw: 0 }, after: { usd: 0, krw: cash.krw }, same: false, kr: true, create: true, ...label };
+    const b = num(dep.depositAmount);
+    return { itemId: String(dep.id), before: { usd: 0, krw: b }, after: { usd: 0, krw: cash.krw }, same: Math.round(b) === Math.round(cash.krw), kr: true, ...label };
+  }
   if (!dep) return null;
   const before = { usd: num(dep.depositAmount), krw: num(dep.depositAmountKrw) };
   const after = { usd: cash.usd != null ? cash.usd : before.usd, krw: cash.krw != null ? cash.krw : before.krw };
@@ -701,11 +711,21 @@ export function planCashSync(cash: { usd: number | null; krw: number | null } | 
 }
 export function applyCashPlan(items: any[], plan: CashPlan | null): any[] {
   if (!plan || plan.same) return items;
-  return (Array.isArray(items) ? items : []).map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.after.usd, depositAmountKrw: plan.after.krw } : it));
+  const list = Array.isArray(items) ? items : [];
+  if (plan.kr) {
+    if (plan.create) return list.some(it => it && it.id === plan.itemId) ? list : [...list, { id: plan.itemId, type: 'deposit', depositAmount: plan.after.krw }];
+    return list.map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.after.krw } : it));
+  }
+  return list.map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.after.usd, depositAmountKrw: plan.after.krw } : it));
 }
 export function undoCashPlan(items: any[], plan: CashPlan | null): any[] {
   if (!plan || plan.same) return items;
-  return (Array.isArray(items) ? items : []).map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.before.usd, depositAmountKrw: plan.before.krw } : it));
+  const list = Array.isArray(items) ? items : [];
+  if (plan.kr) {
+    if (plan.create) return list.filter(it => !(it && it.id === plan.itemId));
+    return list.map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.before.krw } : it));
+  }
+  return list.map(it => (it && it.id === plan.itemId ? { ...it, depositAmount: plan.before.usd, depositAmountKrw: plan.before.krw } : it));
 }
 
 // ── 화면 글 ──

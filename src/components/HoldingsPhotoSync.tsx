@@ -374,20 +374,23 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const holds = [];
     let unknown = 0;
     let cash = null;
+    let cashInHold = null;
     for (let i = 0; i < n; i++) {
       if (!live()) return;
       setRun({ phase: 'ocr', stage: 'read', n, i: i + 1, f: 0 });
       let lines = [];
       try { lines = await ocrFile(add[i], f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'read' ? { ...r, f } : r)); }); }
       catch { unknown++; continue; }
-      if (classifyOcr(lines) === 'holdings') holds.push(...parseOcrHoldings(lines, cands).holds);
-      else {
-        // 해외 계좌의 예수금 화면(키움 「예수금」) — 예수금 행 달러·원화 칸
-        const c = usd ? parseOcrCash(lines) : null;
-        if (c && !cash) cash = c;
-        else unknown++;
-      }
+      // 예수금 화면 — 해외(키움 「예수금」: 예수금 행 달러·원화 칸) · 국내(미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액·주문 화면:
+      // 예수금 행 원화 칸, 사용자 요청 2026-12-02). 「예수금 상세」 창 뒤에 흐리게 깔린 잔고 표는 보유 종목으로 읽지 않는다(popup).
+      const c = parseOcrCash(lines);
+      if (classifyOcr(lines) === 'holdings' && !(c && c.popup)) {
+        holds.push(...parseOcrHoldings(lines, cands).holds);
+        if (c && !cashInHold) cashInHold = c;
+      } else if (c) { if (!cash) cash = c; }
+      else unknown++;
     }
+    if (!cash) cash = cashInHold;
     if (!live()) return;
     // 해외 계좌 = 외화(USD) 화면만 — 원화 화면의 매입금액은 원화라 달러 원가로 쓸 수 없다(키움: 잔고 화면 「원화」 버튼을 눌러 「외화」로 바꿔 찍기)
     let krwShots = 0;
@@ -401,7 +404,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       if (!keep.some(h => !h.cut) && krwShots > 0 && !cash) { setRun({ phase: 'error', n, code: 'ocr', msg: `원화 화면입니다 — 사진 속 종목(${krwNames.join('·')})은 찾았지만 넣지 않았습니다. 원화 매입금액은 환율에 따라 바뀌어 달러 원가로 쓸 수 없습니다 — 키움 해외잔고에서 「원화」 버튼을 눌러 「외화」로 바꾼 화면을 찍어 올려 주세요.` }); return; }
     }
     // 프로그램이 잔고 표를 못 찾았으면 AI(2순위)로 — 쓸 수 있을 때만(관리자 · 내 Gemini 키). 사용자 확정 2026-11-26: 사진은 OCR 1순위 · AI 2순위.
-    const cashPlan = planCashSync(cash, itemsRef.current);
+    const cashPlan = planCashSync(cash, itemsRef.current, usd ? {} : { kr: true, newId: generateId() });
     if (holds.length === 0 && cashPlan) {
       if (!cashPlan.same && applyItems) applyItems(prev => applyCashPlan(prev, cashPlan));
       setRun({ phase: 'done', n, plan: null, cashPlan, model: '프로그램 글자 인식(AI 없이)', ocr: { bad: [], unknown, krwShots } });
@@ -600,8 +603,8 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           {(run.phase === 'done' || run.phase === 'undone') && run.cashPlan && (
             <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[12px]">
               <p className={run.cashPlan.same ? 'text-gray-300' : run.phase === 'undone' ? 'text-gray-400' : 'text-emerald-300 font-semibold'}>
-                {run.cashPlan.same ? '예수금은 이미 사진과 같습니다' : run.phase === 'undone' ? '예수금도 되돌렸습니다' : '예수금을 맞췄습니다'} — 달러 {'$'}{run.cashPlan.after.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · 원화 {formatNumber(Math.round(run.cashPlan.after.krw))}원
-                {!run.cashPlan.same && <span className="text-gray-500 font-normal"> (이전 {'$'}{run.cashPlan.before.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {formatNumber(Math.round(run.cashPlan.before.krw))}원)</span>}
+                {run.cashPlan.same ? '예수금은 이미 사진과 같습니다' : run.phase === 'undone' ? '예수금도 되돌렸습니다' : '예수금을 맞췄습니다'} — {run.cashPlan.kr ? <>{formatNumber(Math.round(run.cashPlan.after.krw))}원{run.cashPlan.label ? ` (${run.cashPlan.label})` : ''}</> : <>달러 {'$'}{run.cashPlan.after.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · 원화 {formatNumber(Math.round(run.cashPlan.after.krw))}원</>}
+                {!run.cashPlan.same && <span className="text-gray-500 font-normal"> (이전 {run.cashPlan.kr ? `${formatNumber(Math.round(run.cashPlan.before.krw))}원` : <>{'$'}{run.cashPlan.before.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {formatNumber(Math.round(run.cashPlan.before.krw))}원</>})</span>}
               </p>
               {!run.plan && run.phase === 'done' && !run.cashPlan.same && (
                 <button onClick={undoApply} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gray-700 hover:bg-gray-600 text-gray-100 text-[12px] font-bold"><RotateCcw size={12} />되돌리기</button>

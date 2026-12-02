@@ -693,9 +693,28 @@ export function ocrTaxRead(perPhoto: OcrLineIn[][], stock: { code: string; name:
 
 // ── 예수금 화면(키움 해외 「예수금」: 「원화예수금 12원」 줄 · 통화 | 외화예수금 | 인출가능금 표의 미국달러 줄) ──
 // 원화 = 「원화예수금」 낱말 오른쪽 숫자 · 달러 = 미국달러 줄에서 「외화예수금」 머리줄에 가장 가까운 숫자(인출가능금이 아니다).
-export interface OcrCash { krw: number | null; usd: number | null; conf: number }
+// 미래에셋(사용자 사진 2026-12-02): 「계좌 예수금 상세」 창(출금가능금액 · D현금성자산 · +예수금 · D+1/D+2 추정현금성자산) ·
+//   퇴직연금 창(현금성자산 · 매수가능금액) · 주문 화면(매수가능금액 · 디폴트증거금). 값 = 이름표와 같은 줄 오른쪽 숫자.
+//   ⚠️ 남은 예수금 차례(CASH_RANK) — 사용자 확정: 「퇴직연금은 매수가능금액이 총 남아 있는 예수금」.
+//   연금저축처럼 매수가능금액이 없는 창은 D+2 추정현금성자산(오늘 산 주식의 결제까지 뺀 돈 — 사진의 보유 수량은 이미
+//   산 뒤라 +예수금을 쓰면 같은 돈을 두 번 센다) → D+1 → 출금가능금액 → 예수금 → 현금성자산.
+//   ⚠️ 「미래에셋증권현금성자산」 카드(연금계좌현황)는 이름표가 다르다 — 예수금으로 쓰지 않는다(퇴직연금 규칙).
+const CASH_RANK: [RegExp, string][] = [
+  [/^매수가능(금액)?$/, '매수가능금액'],
+  [/^주문가능금액$/, '주문가능금액'],
+  [/^D\+2추정현금성자산$/, 'D+2 추정현금성자산'],
+  [/^D\+1추정현금성자산$/, 'D+1 추정현금성자산'],
+  [/^출금가능(금액)?$/, '출금가능금액'],
+  [/^예수금$/, '예수금'],
+  [/^D?현금성자산$/, '현금성자산'],
+];
+const cashLabel = (t: string) => t.replace(/[\s·:]/g, '').replace(/^[+＋]/, '');
+export interface OcrCash { krw: number | null; usd: number | null; conf: number; label?: string; popup?: boolean }
 export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
   let krw: number | null = null, usd: number | null = null, conf = 1, usdX = -1;
+  // 「계좌 예수금 상세」 창 — 뒤에 흐리게 깔린 잔고 표를 보유 종목으로 읽지 않게 알린다(퇴직연금 사진)
+  const popup = (lines || []).some(l => /예수금상세/.test(String(l.text).replace(/\s/g, '')));
+  let best: { r: number; v: number; conf: number; label: string } | null = null;
   const isN = (t: string) => NUM_RE.test(t.replace(/[원$]/g, ''));
   for (const row of ocrRows(lines || [])) {
     const toks = row.flatMap(toksOf);
@@ -706,6 +725,14 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
       if (n && krw == null) { krw = num(n.t.replace(/[원$]/g, '')); conf = Math.min(conf, n.conf); }
       continue;
     }
+    // 미래에셋 — 이름표 오른쪽 숫자(같은 줄). 차례가 앞선 이름표가 이긴다.
+    for (let i = 0; i < toks.length; i++) {
+      const lab = cashLabel(toks[i].t);
+      const r = CASH_RANK.findIndex(([re]) => re.test(lab));
+      if (r < 0 || (best && best.r <= r)) continue;
+      const n = toks.slice(i + 1).find(k => isN(k.t));
+      if (n) best = { r, v: num(n.t.replace(/[원$]/g, '')), conf: n.conf, label: CASH_RANK[r][1] };
+    }
     const hx = toks.find(k => w(k) === '외화예수금');
     if (hx && !toks.some(k => isN(k.t))) { usdX = hx.xc; continue; }
     if (usdX >= 0 && usd == null && toks.some(k => /^(미국달러|USD|달러)$/.test(w(k)))) {
@@ -713,5 +740,130 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
       if (n) { usd = num(n.t.replace(/[원$]/g, '')); conf = Math.min(conf, n.conf); }
     }
   }
-  return krw == null && usd == null ? null : { krw, usd, conf };
+  let label = krw != null ? '원화예수금' : '';
+  if (krw == null && best && Number.isFinite(best.v) && best.v >= 0) { krw = best.v; conf = Math.min(conf, best.conf); label = best.label; }
+  return krw == null && usd == null ? null : { krw, usd, conf, ...(label ? { label } : {}), ...(popup ? { popup } : {}) };
+}
+
+// ── 거래내역 「분배금 입금」 줄(사용자 요청 2026-12-02 — 「거래내역에서 분배금 입금 문구가 있으면 그 종목에 입금 날짜·세금·세후 금액」) ──
+// 미래에셋 거래내역(두 줄 머리줄): 거래일자/거래종류 · 종목명/세금+수수료 · 거래금액/예수금잔액(옆으로 넘기면 거래수량/단가 · 입출금액).
+//   한 거래 = 날짜 줄 + 그 아래 거래종류 줄(「ETF/상장클래스 분배금입」). 종목명은 두 줄로 잘려 날짜보다 위에서 시작한다
+//   (「삼성 KODEX 반도」/「체타겟위클리커…」) → 다른 글줄은 **가장 가까운 거래(날짜·종류 줄 가운데)**에 붙인다.
+//   거래금액 = 세전(예: 61,800) · 세금+수수료 = 세금(빈칸 = 0원 — 비과세) · 세후 = 거래금액 − 세금(= 그 줄 입출금액 60,060).
+//   ⚠️ 종목명 칸이 없는 화면(옆으로 넘긴 둘째·셋째 화면)은 종목을 알 수 없다 → rows 없이 nameCol:false.
+export interface OcrDivRow { date: string; name: string; gross: number | null; tax: number; net: number | null; conf: number; kind: string }
+const DIV_KIND = /분배|배당/;
+const DIV_NOT = /출금|취소|정정|재투자/;
+export function parseOcrDividends(lines: OcrLineIn[]): { rows: OcrDivRow[]; header: boolean; nameCol: boolean } {
+  const ls = (lines || []).filter(l => l && typeof l.text === 'string' && l.text.trim());
+  const nz = (t: string) => t.replace(/\s/g, '');
+  const xc = (l: OcrLineIn) => (l.x0 + l.x1) / 2, yc = (l: OcrLineIn) => (l.y0 + l.y1) / 2, hh = (l: OcrLineIn) => l.y1 - l.y0;
+  const find = (re: RegExp) => ls.find(l => re.test(nz(l.text)));
+  const hDate = find(/^거래(일자|일)$/), hKind = find(/^거래종류$|^적요(명)?$/);
+  const hName = find(/^종목(명)?$/), hTax = find(/^(세금\+?수수료|제세금|세금|세금\/수수료)$/);
+  const hAmt = find(/^거래금액$/), hIo = find(/^입출금액$/);
+  const heads = [hDate, hKind, hName, hTax, hAmt, hIo].filter(Boolean) as OcrLineIn[];
+  if (!(hDate || hKind) || !(hAmt || hIo)) return { rows: [], header: false, nameCol: false };
+  const top = Math.max(...heads.map(l => l.y1));
+  const nameL = hName || hTax;
+  if (!nameL) return { rows: [], header: true, nameCol: false };
+  const x1c = xc((hDate || hKind) as OcrLineIn), x2c = xc(nameL), x3c = xc((hAmt || hIo) as OcrLineIn);
+  const b1 = (x1c + x2c) / 2, b2 = (x2c + x3c) / 2;
+  const body = ls.filter(l => l.y0 > top - 0.002 && !heads.includes(l));
+  const DATE = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/;
+  const dates = body.filter(l => xc(l) < b1 && DATE.test(nz(l.text))).sort((a, b) => yc(a) - yc(b));
+  const recs = dates.map(d => {
+    const kind = body.find(l => l !== d && xc(l) < b1 && !DATE.test(nz(l.text)) && yc(l) > yc(d) && yc(l) - yc(d) < 2.2 * hh(d));
+    const m = nz(d.text).match(DATE) as RegExpMatchArray;
+    const date = `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+    return { d, kind, date, y: kind ? (yc(d) + yc(kind)) / 2 : yc(d) + 0.6 * hh(d), cells: [] as OcrLineIn[] };
+  });
+  if (!recs.length) return { rows: [], header: true, nameCol: true };
+  const used = new Set<OcrLineIn>(recs.flatMap(r => (r.kind ? [r.d, r.kind] : [r.d])));
+  for (const l of body) {
+    if (used.has(l) || xc(l) < b1) continue;
+    let best: typeof recs[number] | null = null;
+    for (const r of recs) if (!best || Math.abs(yc(l) - r.y) < Math.abs(yc(l) - best.y)) best = r;
+    if (best && Math.abs(yc(l) - best.y) < 3.2 * hh(best.d)) best.cells.push(l);
+  }
+  const isN = (t: string) => NUM_RE.test(nz(t).replace(/원$/, ''));
+  const rows: OcrDivRow[] = [];
+  for (const r of recs) {
+    const kind = r.kind ? r.kind.text.trim() : '';
+    if (!DIV_KIND.test(kind) || DIV_NOT.test(kind)) continue;
+    const c2 = r.cells.filter(l => xc(l) < b2).sort((a, b) => yc(a) - yc(b));
+    const c3 = r.cells.filter(l => xc(l) >= b2 && isN(l.text)).sort((a, b) => yc(a) - yc(b));
+    const name = c2.filter(l => !isN(l.text)).map(l => l.text.trim()).join('').replace(/(…|\.{2,})$/, '').trim();
+    const taxL = c2.find(l => isN(l.text));
+    const tax = taxL ? num(nz(taxL.text)) : 0;
+    const first = c3.length ? num(nz(c3[0].text)) : null;
+    const gross = hAmt ? first : null;
+    const net = hAmt ? (gross != null ? gross - tax : null) : first;
+    const conf = Math.min(r.d.conf, r.kind ? r.kind.conf : 1, ...r.cells.map(l => l.conf));
+    rows.push({ date: r.date, name, gross, tax: Number.isFinite(tax) ? tax : 0, net, conf, kind });
+  }
+  return { rows, header: true, nameCol: !!hName };
+}
+
+// 거래내역 종목명 → 이 계좌 종목. 증권사 화면은 운용사 이름을 앞에 붙인다(「삼성 KODEX …」「미래에셋 TIGER …」) — 떼고 맞춘다.
+//   ⚠️ 붙어 읽힌 「KB」+「STAR」처럼 상표 자체가 운용사 이름으로 시작하는 경우를 망치지 않게, 떼는 것은 빈칸 뒤 또는 알려진 상표 앞일 때뿐 ·
+//   떼고 못 찾으면 원래 글로 한 번 더.
+const ISSUER = '삼성|미래에셋|케이비|KB|한화|한국투자|한투|키움|신한|NH-?Amundi|NH아문디|엔에이치아문디|하나|우리|교보|대신|유리|흥국|마이다스|타임폴리오|트러스톤|브이아이|IBK|BNK|DB|디비|현대|에셋플러스|코레이트|HDC|이스트스프링|피델리티|KCGI|우리자산';
+const ETF_BRAND = 'KODEX|TIGER|RISE|KBSTAR|ACE|SOL|HANARO|PLUS|KOSEF|ARIRANG|TIMEFOLIO|KIWOOM|WON|1Q|UNICORN|TRUSTON|FOCUS|VITA|ITF|KoAct|TREX|HEROES|BNK|DAISHIN|마이다스|파워|에셋플러스|KCGI';
+const ISSUER_SP = new RegExp(`^(${ISSUER})\\s+`, 'i');
+const ISSUER_GLUE = new RegExp(`^(${ISSUER})(?=(${ETF_BRAND}))`, 'i');
+export function stripIssuer(name: string): string {
+  const s = String(name || '').trim();
+  return s.replace(ISSUER_SP, '').replace(ISSUER_GLUE, '').trim();
+}
+//   거래내역 칸이 좁아 이름이 잘린다(「KODEX 반도체타겟위클리커…」) → 잘린 이름으로 **시작하는** 종목이 하나면 그것이 먼저
+//   (「이름이 들어 있음」만 보면 더 짧은 「KODEX 반도체」가 이긴다).
+export function matchDivName<T extends { code: string; name: string }>(name: string, cands: T[]): T | null {
+  const s = stripIssuer(name);
+  for (const x of s !== String(name || '').trim() ? [s, name] : [name]) {
+    const t = normName(x);
+    if (t.length < 4) continue;
+    const eq = cands.filter(c => normName(c.name) === t);
+    if (eq.length === 1) return eq[0];
+    const head = cands.filter(c => normName(c.name).startsWith(t));
+    if (head.length === 1) return head[0];
+  }
+  return ((s !== String(name || '').trim() ? matchCand(s, cands) : null) || matchCand(name, cands)) as T | null;
+}
+
+// 사진 줄 → 넣을 계획. exYmOf(pid, code, date) = 표가 그 지급일 칸에 쓰는 저장 키(배당락월 — DividendSummaryTable의 지급월 칸과 같은 셈).
+// cur(pid, code, exYm) = 지금 저장값(세후 · 세금 — 없으면 null). year = 보고 있는 해(다른 해 지급분은 넣지 않는다 — 지난 해는 읽기 전용).
+// 같은 날·같은 종목·같은 세전 금액은 한 번(겹쳐 찍은 사진) · 같은 칸에 두 줄이면 더한다.
+export interface DivPlanRow { date: string; name: string; gross: number | null; tax: number; net: number | null; status: 'set' | 'same' | 'nomatch' | 'year' | 'bad'; pid?: string; code?: string; holdName?: string; exYm?: string; before?: { amt: number | null; tax: number | null } }
+export function planDivPhoto(
+  rows: OcrDivRow[],
+  cands: { pid: string; code: string; name: string }[],
+  opts: { year: number; exYmOf: (pid: string, code: string, date: string) => string | null; cur: (pid: string, code: string, exYm: string) => { amt: number | null; tax: number | null } },
+): DivPlanRow[] {
+  const seen = new Set<string>();
+  const out: DivPlanRow[] = [];
+  const bySlot = new Map<string, DivPlanRow>();
+  for (const r of rows || []) {
+    const key = `${r.date}|${normName(stripIssuer(r.name))}|${r.gross}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const base = { date: r.date, name: r.name, gross: r.gross, tax: r.tax, net: r.net };
+    if (r.net == null || !(r.net >= 0) || !r.name) { out.push({ ...base, status: 'bad' }); continue; }
+    const m = matchDivName(r.name, cands);
+    if (!m) { out.push({ ...base, status: 'nomatch' }); continue; }
+    if (Number(r.date.slice(0, 4)) !== opts.year) { out.push({ ...base, status: 'year', pid: m.pid, code: m.code, holdName: m.name }); continue; }
+    const exYm = opts.exYmOf(m.pid, m.code, r.date);
+    if (!exYm) { out.push({ ...base, status: 'bad', pid: m.pid, code: m.code, holdName: m.name }); continue; }
+    const sk = `${m.pid}|${m.code}|${exYm}`;
+    const prev = bySlot.get(sk);
+    if (prev) { prev.gross = (prev.gross || 0) + (r.gross || 0); prev.tax += r.tax; prev.net = (prev.net || 0) + r.net; continue; }
+    const row: DivPlanRow = { ...base, status: 'set', pid: m.pid, code: m.code, holdName: m.name, exYm, before: opts.cur(m.pid, m.code, exYm) };
+    bySlot.set(sk, row);
+    out.push(row);
+  }
+  for (const r of bySlot.values()) {
+    const b = r.before || { amt: null, tax: null };
+    if (b.amt != null && Math.round(b.amt) === Math.round(r.net as number) && b.tax != null && Math.round(b.tax) === Math.round(r.tax)) r.status = 'same';
+  }
+  return out;
 }

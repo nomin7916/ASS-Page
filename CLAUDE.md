@@ -23,7 +23,7 @@ src/
 ├── backdatedTrade.ts    # 자산검증(추이 표 날짜 클릭)에서 지난 날짜 수량 변경 = 그날의 매매: 투자금액 식(매수 + 늘어난 수량×단가 · 매도 × 남은÷원래)·그 뒤 기록과 계좌 표에 같은 차이·예수금은 고를 때만·표에서 먼저 고쳤으면 '옮기기' (⚠️ import 0 · 마지막 기록과 계좌 표에 같은 차이를 더할 것 — 갈리면 App 구성 변경 효과가 오늘 날짜로 되돌림 기록을 만든다 — verify:backdated-trade)
 ├── tradePhoto.ts        # 추이 머리줄 📷 「주문내역 사진으로 매매 넣기」: AI 답 줄(`매매 | 날짜 | 코드 | 종목명 | 구분 | 체결수량 | 체결단가`)·연도 없는 날짜·같은 날 체결 합치기(가중평균)·날짜순(매도 먼저) backdatedTrade로 넣기·두 번 막기(그날 기록 trades·그날 표 수정)·표가 이미 맞으면 옮기기·되돌리기 (⚠️ utils·backdatedTrade·holdingsPhoto만 .ts import — verify:trade-photo)
 ├── screenOcr.ts         # 사진 글자 인식(AI 없이·무료·사진은 기기 밖으로 안 나감) — 학습 사이트(pe-study) 「글자 입히기」의 PP-OCRv5 + ONNX Runtime Web을 `public/ocr/pp5/`로 옮겨 씀(처음 한 번 약 17MB) · 어두운 화면·색 글자용 회색(grayForOcr) (⚠️ 엔진 파일은 고치지 말고 새 폴더로 · 사진을 서버로 보내지 않는다)
-├── tradeOcr.ts          # 글자 인식 결과 → 표 구조: 주문내역(머리줄 칸 자리 → 날짜·구분·체결수량·평균체결가, 종목명은 행 칸 또는 화면 제목) · 잔고(종목마다 두 줄 — 위아래 머리줄 차례로 칸 구분, 붙어 읽힌 쉼표 숫자 나눔) · 프로그램 검수(확신·머리줄·그날 종가 ±15%·수량×평균단가≈매입금액) · 과세 화면(과표기준가격·전일배당전과표기준가격 → 그날 과표·그 달 배당 과표 `parseOcrTaxBase` — 이어진 날짜 검사로 잘려 읽힌 날짜 복구)·과표 계산기 한 종목 `ocrTaxRead` · 키움 해외(잔고 외화/원화 — 이름 여러 줄+티커 줄, 거래내역 두 줄 머리줄 + 수량×단가=거래금액(외) 검수) · 이름 없는 체결 = 그날 종가 2% 안 종목이 하나뿐일 때 `guessOcrCodes` · 잔고 표 밖 글(지수 막대·아래 단추 줄 `isChromeName`, 앞 종목과 머리줄 높이 2배 넘게 떨어진 글)은 종목 아님 — 그래도 앞 종목 숫자 범위의 끝 (⚠️ verify:trade-ocr — 실제 PP-OCR 출력 고정본)
+├── tradeOcr.ts          # 글자 인식 결과 → 표 구조: 주문내역(머리줄 칸 자리 → 날짜·구분·체결수량·평균체결가, 종목명은 행 칸 또는 화면 제목) · 잔고(종목마다 두 줄 — 위아래 머리줄 차례로 칸 구분, 붙어 읽힌 쉼표 숫자 나눔) · 프로그램 검수(확신·머리줄·그날 종가 ±15%·수량×평균단가≈매입금액) · 과세 화면(과표기준가격·전일배당전과표기준가격 → 그날 과표·그 달 배당 과표 `parseOcrTaxBase` — 이어진 날짜 검사로 잘려 읽힌 날짜 복구)·과표 계산기 한 종목 `ocrTaxRead` · 키움 해외(잔고 외화/원화 — 이름 여러 줄+티커 줄, 거래내역 두 줄 머리줄 + 수량×단가=거래금액(외) 검수) · 이름 없는 체결 = 그날 종가 2% 안 종목이 하나뿐일 때 `guessOcrCodes` · 잔고 표 밖 글(지수 막대·아래 단추 줄 `isChromeName`, 앞 종목과 머리줄 높이 2배 넘게 떨어진 글)은 종목 아님 — 그래도 앞 종목 숫자 범위의 끝 · 미래에셋 예수금(`parseOcrCash` — 퇴직연금 = 매수가능금액, 연금저축 상세 = D+2 추정현금성자산, 예수금 상세 창 popup = 뒤 잔고 표 안 읽음) · 거래내역 「분배금입」(`parseOcrDividends` — 두 줄 종목명은 가장 가까운 거래에, 세금 빈칸 = 0, 세후 = 거래금액 − 세금 · `planDivPhoto` 운용사 이름 떼고 잘린 이름은 그 이름으로 시작하는 종목) (⚠️ verify:trade-ocr — 실제 PP-OCR 출력 고정본)
 ├── rateMetrics.ts       # 금리 지표 계산: 현재값·1개월 변화·52주 위치·3년 백분위·꺾임 (⚠️ import 0)
 ├── rateSignals.ts       # 금리 판정: RATE_RULES(기준치 단일 소스) + 자산군 7개 evaluate* (⚠️ import 0)
 ├── rateAssets.ts        # 자산군별 종목 목록·MANUAL_INPUTS(주당 장부가/순자산)·배당률 계산 (⚠️ import 0)
@@ -66,7 +66,7 @@ src/
 │                        # useFlowMapData, usePhotoCodeFill(사진으로 넣은 새 종목의 코드 찾기)
 └── components/
     ├── IntegratedDashboard.tsx   # 통합 대시보드 (멀티 계좌 합산 뷰)
-    ├── DividendSummaryTable.tsx  # 분배금 현황 테이블 (compact/개별 모드) · 연도 보기(⚠️ 지난 연도는 읽기 전용 — 쓰기는 전부 whenEditable 경유, 보유 = 그 해 말일 스냅샷)
+    ├── DividendSummaryTable.tsx  # 분배금 현황 테이블 (compact/개별 모드) · 연도 보기(⚠️ 지난 연도는 읽기 전용 — 쓰기는 전부 whenEditable 경유, 보유 = 그 해 말일 스냅샷) · 머리 카메라 = 거래내역 분배금 입금 사진 → 세후(actualDividend)·세금(dividendTaxAmounts) · 저장 키 = 지급일의 배당락월 · 되돌리기
     ├── DividendVerifyModal.tsx   # 분배금 검증 모달 (올해 1월~최근월 종목×월 매트릭스)
     ├── KrEtfTaxModal.tsx         # 한국 ETF 과표 계산기 (매입/매도/배당락 과표 → 세금 산출)
     ├── PortfolioTable.tsx        # 종목 테이블

@@ -9,6 +9,10 @@ import { resolveAvgAdjState, avgAdjTooltip } from '../krEtfTaxHelpers';
 import { dividendYearChoices, resolveDividendViewYear } from '../dividendYear';
 import { dividendRecordQty } from '../dividendQty';
 import { getTodayKST } from '../hooks/useMarketCalendar';
+import { Camera, RotateCcw, X } from 'lucide-react';
+import { loadOcrEngine, ocrFile } from '../screenOcr';
+import { parseOcrDividends, planDivPhoto } from '../tradeOcr';
+import { PASTE_PHOTO_ACCEPT } from '../taxCalcPaste';
 
 const MONTHS = ['1월','2월','3월','4월','5월','6월','7월','8월','9월','10월','11월','12월'];
 const formatUsd = (v) => v > 0 ? `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null;
@@ -701,6 +705,146 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     });
     return result;
   }, [nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear, todayKST]);
+
+  // ── 거래내역 「분배금 입금」 사진(사용자 요청 2026-12-02 — 입금 날짜에 그 종목의 분배금·세금·세후 금액) ──
+  // 프로그램 읽기(PP-OCRv5 · 사진은 기기 밖으로 나가지 않음) → parseOcrDividends → planDivPhoto → 바로 넣기 + 「되돌리기」.
+  // 저장 = 월 입금 내역의 세후(actualDividend)·과세(dividendTaxAmounts — 세금 빈칸이면 0원 = 비과세) · 과표 계산 탭의 실제 과세도 이 값을 읽는다.
+  // ⚠️ 저장 키는 그 지급일의 **배당락월**이다(표의 지급월 칸과 같은 셈 — buildPaySlots·buildFallbackExYms). 지급월로 쓰면 옆 달 칸에 들어간다.
+  // ⚠️ 국내 계좌만 · 보는 해의 지급분만(지난 해는 whenEditable 잠금) · 넣기 전 값을 쥐고 있다가 되돌린다.
+  const [divPhoto, setDivPhoto] = useState(null);
+  const divPhotoRun = useRef(0);
+  const divPhotoKr = nonGoldPortfolios.some(p => p.accountType !== 'overseas');
+  const divExYmOf = (pid, code, date) => {
+    const pf = nonGoldPortfolios.find(p => p.id === pid);
+    if (!pf) return null;
+    const exH = (pf.dividendExDate || {})[code] || {}, hol = holidays?.kr || [];
+    const slots = buildPaySlots(pf.dividendHistory?.[code], exH, hol, viewYear);
+    const fb = buildFallbackExYms(slots, viewYear);
+    const idx = Number(String(date).slice(5, 7)) - 1;
+    if (!(idx >= 0 && idx < 12)) return null;
+    const day = (d) => Date.parse(`${d}T00:00:00Z`) / 864e5;
+    const all = slots.flat().filter(s => /^\d{4}-\d{2}-\d{2}$/.test(String(s.payDateRaw)));
+    const exact = all.find(s => s.payDateRaw === date);
+    if (exact) return exact.exYm;
+    const near = all.map(s => ({ s, d: Math.abs(day(s.payDateRaw) - day(date)) })).filter(x => x.d <= 7).sort((a, b) => a.d - b.d)[0];
+    if (near) return near.s.exYm;
+    if (slots[idx].length) return slots[idx][0].exYm;
+    return fb[idx];
+  };
+  const readDivPhotos = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const run = ++divPhotoRun.current;
+    const live = () => divPhotoRun.current === run;
+    setDivPhoto({ phase: 'read', n: files.length, i: 0 });
+    try { await loadOcrEngine(); } catch { if (live()) setDivPhoto({ phase: 'err', msg: '글자 읽기 도구를 불러오지 못했습니다' }); return; }
+    const rows = [];
+    let noName = 0, none = 0;
+    for (let i = 0; i < files.length; i++) {
+      if (!live()) return;
+      setDivPhoto({ phase: 'read', n: files.length, i: i + 1 });
+      let lines;
+      try { lines = await ocrFile(files[i]); } catch { none++; continue; }
+      const r = parseOcrDividends(lines);
+      if (r.rows.length) rows.push(...r.rows);
+      else if (r.header && !r.nameCol) noName++;
+      else none++;
+    }
+    if (!live()) return;
+    const cands = actualRows.filter(r => !r.isOverseas).map(r => ({ pid: r.portfolioId, code: r.code, name: r.name || r.code }));
+    const curOf = (pid, code, exYm) => {
+      const pf = nonGoldPortfolios.find(p => p.id === pid) || {};
+      const a = (pf.actualDividend || {})[code] || {}, t = (pf.dividendTaxAmounts || {})[code] || {};
+      return { amt: exYm in a ? a[exYm] : null, tax: exYm in t ? t[exYm] : null };
+    };
+    const plan = planDivPhoto(rows, cands, { year: viewYear, exYmOf: divExYmOf, cur: curOf });
+    const todo = plan.filter(r => r.status === 'set');
+    setDivPhoto({ phase: 'done', plan, noName, none, applied: false, year: viewYear });
+    if (!todo.length) return;
+    whenEditable(() => {
+      if (!live()) return;
+      todo.forEach(r => {
+        updatePortfolioActualDividend(r.pid, r.code, r.exYm, r.net);
+        updatePortfolioDividendTaxAmount(r.pid, r.code, r.exYm, r.tax);
+      });
+      setDivPhoto(d => (d && d.plan === plan ? { ...d, applied: true } : d));
+      if (activeTab === 'expected') setActiveTab('actual');
+    })();
+  };
+  const undoDivPhoto = () => {
+    const d = divPhoto;
+    if (!d || !d.applied) return;
+    whenEditable(() => {
+      d.plan.filter(r => r.status === 'set').forEach(r => {
+        updatePortfolioActualDividend(r.pid, r.code, r.exYm, r.before?.amt ?? null);
+        updatePortfolioDividendTaxAmount(r.pid, r.code, r.exYm, r.before?.tax ?? null);
+      });
+      setDivPhoto(null);
+    })();
+  };
+  const divPhotoBox = () => {
+    const d = divPhoto;
+    if (!d) return null;
+    const close = () => { divPhotoRun.current++; setDivPhoto(null); };
+    const stat = (r) => r.status === 'set' ? (d.applied ? ['넣음', 'text-emerald-400'] : ['넣지 않음', 'text-gray-500'])
+      : r.status === 'same' ? ['이미 같음', 'text-gray-400']
+      : r.status === 'nomatch' ? ['이 계좌에 없는 종목', 'text-amber-400']
+      : r.status === 'year' ? [`${String(r.date).slice(0, 4)}년 보기에서`, 'text-amber-400']
+      : ['금액을 읽지 못함', 'text-red-400'];
+    return (
+      <div className="px-3 py-2 bg-[#0b1324] border-b border-gray-700 text-[11px]">
+        <div className="flex items-center gap-2">
+          <Camera className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="font-bold text-gray-300">분배금 입금 사진</span>
+          {d.phase === 'read' && <span className="text-sky-300 animate-pulse">읽는 중… {d.i}/{d.n}</span>}
+          {d.phase === 'err' && <span className="text-red-400">{d.msg}</span>}
+          <span className="ml-auto flex items-center gap-1">
+            {d.applied && (
+              <button onClick={undoDivPhoto} className="flex items-center gap-1 px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-700/50">
+                <RotateCcw className="w-3 h-3" />되돌리기
+              </button>
+            )}
+            <button onClick={close} title="닫기" aria-label="닫기" className="w-6 h-6 flex items-center justify-center rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700/50"><X className="w-3.5 h-3.5" /></button>
+          </span>
+        </div>
+        {d.phase === 'done' && (
+          <>
+            {d.plan.length > 0 ? (
+              <table className="mt-1.5 text-[11px] tabular-nums">
+                <thead className="text-gray-500">
+                  <tr><th className="text-left font-normal pr-3">입금일</th><th className="text-left font-normal pr-3">종목</th><th className="text-right font-normal pr-3">세전</th><th className="text-right font-normal pr-3">세금</th><th className="text-right font-normal pr-3">세후</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {d.plan.map((r, i) => {
+                    const [t, c] = stat(r);
+                    return (
+                      <tr key={i}>
+                        <td className="pr-3 text-gray-400">{String(r.date).replace(/-/g, '.')}</td>
+                        <td className="pr-3 text-gray-200" title={r.name}>{r.holdName || r.name}</td>
+                        <td className="pr-3 text-right text-blue-300">{r.gross != null ? formatCurrency(r.gross) : '-'}</td>
+                        <td className="pr-3 text-right text-orange-300/80">{r.tax > 0 ? formatCurrency(r.tax) : '0원'}</td>
+                        <td className="pr-3 text-right text-emerald-400 font-bold">{r.net != null ? formatCurrency(r.net) : '-'}</td>
+                        <td className={c}>{t}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <div className="mt-1 text-amber-400">분배금 입금 줄 없음</div>
+            )}
+            {(d.noName > 0 || d.none > 0) && (
+              <div className="mt-1 text-gray-500">
+                {d.noName > 0 && <span className="mr-3">종목명 칸이 안 보이는 사진 {d.noName}장</span>}
+                {d.none > 0 && <span>분배금 입금 줄을 찾지 못한 사진 {d.none}장</span>}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
 
   // 수동 추가 행 (포트폴리오에서 제거된 종목의 과거 배당금 기록용)
   const extraActualRows = useMemo(() => {
@@ -1799,6 +1943,16 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
               </svg>
             </button>
           )}
+          {divPhotoKr && updatePortfolioActualDividend && updatePortfolioDividendTaxAmount && (
+            <label
+              title="분배금 입금 사진(거래내역)"
+              aria-label="분배금 입금 사진(거래내역)"
+              className={`w-7 h-7 flex items-center justify-center rounded border border-sky-700/50 text-sky-400/80 hover:bg-sky-900/30 hover:text-sky-300 hover:border-sky-600 active:scale-95 transition-all cursor-pointer ${divPhoto?.phase === 'read' ? 'opacity-40 pointer-events-none' : ''}`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <input type="file" accept={PASTE_PHOTO_ACCEPT} multiple disabled={divPhoto?.phase === 'read'} onChange={readDivPhotos} className="sr-only" />
+            </label>
+          )}
           <button
             onClick={handleRefreshAll}
             disabled={loading}
@@ -1812,6 +1966,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
           </button>
         </div>
       </div>
+      {divPhotoBox()}
 
       {/* 월 예상 분배금 탭 */}
       {activeTab === 'expected' && (() => {
