@@ -128,7 +128,7 @@ import {
 
 import { INT_CATEGORIES, ACCOUNT_TYPE_CONFIG, CATEGORY_DISPLAY_ORDER } from './constants';
 import { DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize } from './watchlistGroups';
-import { buildHoldings } from './watchlistChart';
+import { buildHoldings, buildTradeMarks } from './watchlistChart';
 import { groupCategoryOf, sharedCategoryOf } from './userCategory';
 import { registerApiAuth } from './apiAuth';
 import { ACTIVITY_EVENTS, LOGIN_SCOPE, TOKEN_WANTED_MSG, isActivityMessage, freshTokenOf } from './sessionKeepAlive';
@@ -3833,6 +3833,12 @@ export default function App() {
     [portfolios, ledgerDataState],
   );
   const watchHoldings = useMemo(() => (watchHoldingsJson ? JSON.parse(watchHoldingsJson) : null), [watchHoldingsJson]);
+  // 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — 종목 차트 창의 ▲ 매수 · ▼ 매도). 매입가와 같은 길·같은 규칙(로드 전 null · 문자열로 거름).
+  const watchTradesJson = useMemo(
+    () => (ledgerDataState === 'ready' ? JSON.stringify(buildTradeMarks(portfolios)) : ''),
+    [portfolios, ledgerDataState],
+  );
+  const watchTrades = useMemo(() => (watchTradesJson ? JSON.parse(watchTradesJson) : null), [watchTradesJson]);
   // 계좌 수익률 차트 — 비교 종목 중 **이 계좌가** 보유한 종목의 매입가 점선(사용자 요청 2026-11-13).
   // 같은 buildHoldings 한 곳(표의 '구매단가'와 같은 식) · 이 계좌 자신의 차트라 TEST 계좌도 긋는다.
   const activeHoldings = useMemo(
@@ -3860,9 +3866,9 @@ export default function App() {
      */
     // 보기 상태(view)도 함께 싣는다 — 창은 dataState가 'ready'가 된 첫 메시지에서 한 번만 채택한다.
     // 보유 종목 매입가(holdings)도 싣는다 — 창의 미니차트·그 창에서 연 종목 차트 창이 읽기만 한다.
-    postToWatchlistWin({ type: 'watchlist:live', groups: watchlistGroups, view: watchlistView, readOnly: !!adminViewingAs, dataState: ledgerDataState, holdings: watchHoldings });
+    postToWatchlistWin({ type: 'watchlist:live', groups: watchlistGroups, view: watchlistView, readOnly: !!adminViewingAs, dataState: ledgerDataState, holdings: watchHoldings, trades: watchTrades });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [watchlistGroups, watchlistView, adminViewingAs, ledgerDataState, watchlistWinNonce, watchHoldings]);
+  }, [watchlistGroups, watchlistView, adminViewingAs, ledgerDataState, watchlistWinNonce, watchHoldings, watchTrades]);
 
   useEffect(() => {
     const onMsg = (e) => {
@@ -6115,6 +6121,7 @@ export default function App() {
         onSizeChange={adminViewingAs ? null : setWatchlistSize}
         onOpenWindow={openWatchlistWindow}
         holdings={watchHoldings}
+        trades={watchTrades}
         readOnly={!!adminViewingAs}
         notice={
           adminViewingAs ? '관리자 접속 중이라 읽기 전용입니다.'

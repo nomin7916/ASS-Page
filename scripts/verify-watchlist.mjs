@@ -966,7 +966,7 @@ ok('#G17 main.tsx 가 URL 파라미터로 App 대신 창을 렌더한다',
 //    한 번 덮으면 백업으로도 되돌릴 수 없다(가계부 2026-08-30 사고와 같은 부류).
 ok('#G18 앱이 dataState를 함께 보내고 deps에도 넣는다',
   /type: 'watchlist:live'[^}]*dataState: ledgerDataState/.test(APP)
-  && /\}, \[watchlistGroups, watchlistView, adminViewingAs, ledgerDataState, watchlistWinNonce, watchHoldings\]\);/.test(APP));
+  && /\}, \[watchlistGroups, watchlistView, adminViewingAs, ledgerDataState, watchlistWinNonce, watchHoldings, watchTrades\]\);/.test(APP));
 ok('#G19 창은 dataState==="ready" 일 때만 쓰기를 연다(gotData·linked·readOnly 포함)',
   /const\s+writable\s*=\s*linked\s*&&\s*gotData\s*&&\s*!appReadOnly\s*&&\s*appDataState === 'ready'\s*;/.test(WIN));
 ok('#G20 창의 dataState 채택은 화이트리스트(fail-closed — 모르는 값은 loading)',
@@ -1309,14 +1309,14 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   const WN = stripComments(WIN);
   // ⚠️ 매입가 계산은 buildHoldings 한 곳 — 화면마다 따로 나누면 표의 구매단가와 선이 갈린다.
   ok('#G96 앱은 portfolios 로 buildHoldings 를 한 번 계산하고, STATE 로드 전에는 null(모름)',
-    /import \{ buildHoldings \} from '\.\/watchlistChart';/.test(APP)
+    /import \{ buildHoldings, buildTradeMarks \} from '\.\/watchlistChart';/.test(APP)
     && /\(ledgerDataState === 'ready' \? JSON\.stringify\(buildHoldings\(portfolios\)\) : ''\)/.test(A)
     && /\[portfolios, ledgerDataState\]/.test(A));
   ok('#G96b 인앱 팝업에 holdings 를 넘기고, 관심종목 창 live 메시지에도 싣는다',
-    /holdings=\{watchHoldings\}/.test(A) && /type: 'watchlist:live'[^}]*holdings: watchHoldings \}\);/.test(A));
+    /holdings=\{watchHoldings\}/.test(A) && /type: 'watchlist:live'[^}]*holdings: watchHoldings, trades: watchTrades \}\);/.test(A));
   ok('#G96c 관심종목 창은 받은 holdings 를 정규화해 팝업에 넘기고, null 이면 기존 값을 지킨다',
     /const h = normalizeHoldings\(d\.holdings\);\s*\n\s*if \(h\) setHoldings\(h\);/.test(WN) && /holdings=\{holdings\}/.test(WN)
-    && /import \{ normalizeHoldings \} from '\.\.\/watchlistChart';/.test(WIN));
+    && /import \{ normalizeHoldings, normalizeTradeMarks \} from '\.\.\/watchlistChart';/.test(WIN));
   // ⚠️ 응답자는 팝업 컴포넌트 하나 — 앱 탭(인앱 팝업)과 관심종목 창 어느 쪽에서 연 차트 창이든 그 opener가 답한다.
   //    if (!open) return null 보다 **앞**의 effect라 팝업을 닫아도 살아 있어야 한다.
   {
@@ -1325,7 +1325,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
     // 찾기용 카탈로그(holdingCatalog — 매입가·수량 없음, 2026-11-01)는 함께 싣되, 매입가는 여전히 물어본 종목 몫만.
     ok('#G97 팝업이 stockchart:ping 에 같은 출처 검사 후 물어본 종목 몫만(pickHoldings) + 찾기용 카탈로그로 답한다 · 모르면 null',
       iResp > 0 && iNull > iResp
-      && /e\.source\.postMessage\(\{ type: 'stockchart:holdings', holdings: h \? pickHoldings\(h, d\.codes\) : null, catalog: h \? holdingCatalog\(h\) : null \}, window\.location\.origin\);/.test(P)
+      && /e\.source\.postMessage\(\{ type: 'stockchart:holdings', holdings: h \? pickHoldings\(h, d\.codes\) : null, catalog: h \? holdingCatalog\(h\) : null, trades: t \? pickTradeMarks\(t, d\.codes\) : null \}, window\.location\.origin\);/.test(P)
       && /const onMsg = \(e\) => \{\s*\n\s*if \(e\.origin !== window\.location\.origin\) return;\s*\n\s*const d = e\.data;\s*\n\s*if \(!d \|\| typeof d !== 'object' \|\| d\.type !== 'stockchart:ping'/.test(P));
   }
   // ⚠️ 계좌마다 한 선(사용자 요청 2026-10-30) — 합산 매입가 하나로 긋던 옛 방식(avg=)으로 되돌리지 말 것.
@@ -1404,7 +1404,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   ok('#G107 차트 창 — 매입가 기본은 계좌마다(무늬 다름) · [통합]은 holdingAvg 한 줄 · 선·머리글·칩이 모두 holdShown',
     /const \[avgMode, setAvgMode\] = useState\('acct'\);/.test(CW)
     && /if \(avgMode !== 'sum' \|\| hold\.length < 2\) return hold;\s*\n\s*const a = holdingAvg\(hold\);/.test(CW)
-    && /\.map\(\(s\) => \(\{ \.\.\.s, holdShown: holdLines\(s\.hold, avgMode\) \}\)\), \[[^\]]*\bavgMode\]\);/.test(CW)
+    && /\.map\(\(s\) => \(\{ \.\.\.s, holdShown: holdLines\(s\.hold, avgMode\) \}\)\), \[[^\]]*\bavgMode, trades\]\);/.test(CW)
     && /return s\.holdShown\.map\(\(h, j\) => \{/.test(CW) && !/return s\.hold\.map\(/.test(CW)
     && /\{mainS\.holdShown\.map\(\(h, j\) => \{/.test(CW) && !/\{mainS\.hold\.map\(/.test(CW)
     && /s\.holdShown\.slice\(0, 3\)\.map\(\(h\) => fmtAvg\(s\.market, h\.avg\)\)\.join\(' \/ '\)/.test(CW)
@@ -1437,7 +1437,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   const CW = stripComments(CHART);
   const SDc = stripComments(SD);
   ok('#G100 관심종목: 조회 실패 시 krCodeWithZeros 후보를 국내로 다시 묻고 맞으면 행을 고친다(해외 판정은 후보 먼저)',
-    /krCodeWithZeros, holdingWatchStocks,\r?\n\} from '\.\.\/watchlistChart';/.test(POPUP)
+    /krCodeWithZeros, holdingWatchStocks, pickTradeMarks,\r?\n\} from '\.\.\/watchlistChart';/.test(POPUP)
     && /const zero = readOnly \|\| stock\.virtual \? '' : krCodeWithZeros\(stock\.code\);/.test(P)
     && /if \(zero && stock\.market === 'us'\) \{\s*\n\s*const dz = await fetchWatchQuote\('kr', zero\);\s*\n\s*if \(dz\) \{ repairStockCode\(stock, zero, dz\); return; \}/.test(P)
     && /if \(!d && zero && stock\.market !== 'us'\) \{\s*\n\s*const dz = await fetchWatchQuote\('kr', zero\);\s*\n\s*if \(dz\) \{ repairStockCode\(stock, zero, dz\); return; \}/.test(P));
@@ -1515,6 +1515,47 @@ if (C && W) {
   }
   eq('#M14 보기 상태의 이평선 정리 = 차트 창의 정리(무작위 300건)', bad, 0);
   eq('#M14b 저장 상한 = 차트 창 상한', W.normalizeWatchView({ ma: [2, 3, 4, 5, 6, 7, 8, 9] }).ma.length, C.MAX_MA_LINES);
+}
+
+
+// ── 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — M-STOCK 차트처럼 ▲ 매수 · ▼ 매도, 누르면 일자·수량·가격) ──
+if (C) {
+  const PF = [{ name: '연금저축', accountType: 'pension', portfolio: [{ type: 'stock', code: '0190G0', quantity: 400, investAmount: 2400000 }],
+    taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 120, purchasePrice: 11512 }, { date: '2026-11-20', change: -50, sellPrice: 12000 }, { date: 'x', change: 9 }] } },
+    holdingSnapshots: [
+      { date: '2026-10-01', kind: 'baseline', items: [{ type: 'stock', code: '0190G0', quantity: 100, investAmount: 1000000 }] },
+      { date: '2026-11-04', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 220, investAmount: 2381440 }] },
+      { date: '2026-11-10', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 300, investAmount: 3181440 }] },
+      { date: '2026-11-15', kind: 'manual', items: [{ type: 'stock', code: '0190G0', quantity: 330, investAmount: 3481440 }], trades: [{ k: 'stock|c:0190G0', side: 'buy', qty: 30, price: 10000 }] },
+      { date: '2026-11-21', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 280, investAmount: 2950000 }] },
+    ] },
+    { name: '해외', accountType: 'overseas', portfolio: [], holdingSnapshots: [{ date: '2026-11-01', items: [] }, { date: '2026-11-03', items: [{ type: 'stock', code: 'GPIQ', quantity: 3, investAmountUsd: 150 }] }] },
+    { name: '삭제', deletedAt: '2026-11-01', portfolio: [], taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 5, purchasePrice: 1 }] } } },
+    { name: '금', accountType: 'gold', portfolio: [], taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 5, purchasePrice: 1 }] } } }];
+  const M = C.buildTradeMarks(PF);
+  eq('#T1 매매 표시 — 과표 계산기 매수 120주@11,512 · 기록 사이 수량 변화 +80주(늘어난 투자금액 ÷ 늘어난 수량 = 10,000 · 기록일) · 자산검증 매매 기록 30주 · 과표 계산기 매도 50주(기록 사이 −50은 덮여서 한 번)',
+    JSON.stringify(M['0190G0'].map(m => [m.d, m.side, m.qty, Math.round(m.px), !!m.est])),
+    JSON.stringify([['2026-11-04', 'b', 120, 11512, false], ['2026-11-10', 'b', 80, 10000, true], ['2026-11-15', 'b', 30, 10000, false], ['2026-11-20', 's', 50, 12000, false]]));
+  eq('#T2 첫 기록·baseline·manual(정정)은 수량 변화로 치지 않고 · 삭제 계좌·금현물 계좌는 빼고 · 해외는 USD', JSON.stringify([M['0190G0'].length, M.GPIQ.map(m => [m.cur, m.qty, m.px])]), JSON.stringify([4, [['USD', 3, 50]]]));
+  eq('#T3 시장과 통화가 다르면 표시 안 함(원화 매매를 달러 차트에) · 같으면 표시', JSON.stringify([C.tradeMarksFor(M, 'GPIQ', 'kr').length, C.tradeMarksFor(M, 'gpiq', 'us').length, C.tradeMarksFor(M, '0190G0', 'kr').length]), JSON.stringify([0, 1, 4]));
+  ok('#T4 normalizeTradeMarks 왕복 그대로 · 모양이 틀린 항목 버림 · null·배열 → null', JSON.stringify(C.normalizeTradeMarks(JSON.parse(JSON.stringify(M)))) === JSON.stringify(M)
+    && JSON.stringify(C.normalizeTradeMarks({ A: [{ d: '2026-1-1', side: 'b', qty: 1, cur: 'KRW' }, { d: '2026-11-01', side: 'x', qty: 1, cur: 'KRW' }, { d: '2026-11-01', side: 's', qty: -1, cur: 'KRW' }, { d: '2026-11-01', side: 's', qty: 2, cur: 'KRW', px: 'a' }] })) === JSON.stringify({ A: [{ d: '2026-11-01', side: 's', qty: 2, px: 0, acct: '계좌', cur: 'KRW' }] })
+    && C.normalizeTradeMarks(null) === null && C.normalizeTradeMarks([]) === null);
+  eq('#T5 pickTradeMarks — 물어본 종목만', JSON.stringify(Object.keys(C.pickTradeMarks(M, ['GPIQ', 'ZZZ']))), JSON.stringify(['GPIQ']));
+  const P = C.placeTradeMarks([...C.tradeMarksFor(M, '0190G0', 'kr'), { d: '2026-11-04', side: 'b', qty: 10, px: 0, acct: '다른 계좌', cur: 'KRW' }, { d: '2026-12-31', side: 'b', qty: 1, px: 0, acct: 'x', cur: 'KRW' }],
+    ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-11', '2026-11-17', '2026-11-20', '2026-11-21']);
+  eq('#T6 차트 날짜에 놓기 — 같은 날·같은 방향은 한 점(수량 합 · 가격은 가격 있는 것만 가중평균 · 계좌 목록) · 휴장일 기록은 다음 거래일 · 구간 밖 제외',
+    JSON.stringify(P.map(m => [m.date, m.side, m.qty, Math.round(m.px), m.accts.join('+')])),
+    JSON.stringify([['2026-11-04', 'b', 130, 11512, '연금저축+다른 계좌'], ['2026-11-11', 'b', 80, 10000, '연금저축'], ['2026-11-17', 'b', 30, 10000, '연금저축'], ['2026-11-20', 's', 50, 12000, '연금저축']]));
+  const APP = src('src/App.tsx'), POP = src('src/components/WatchlistPopup.tsx'), WIN = src('src/components/WatchlistWindow.tsx'), CH = src('src/components/StockChartWindow.tsx');
+  ok('#T7 배선 — 앱 탭 buildTradeMarks(로드 전 null) → 관심종목 팝업·창(watchlist:live trades) → 차트 창 물음 답(pickTradeMarks) → 차트 창(normalizeTradeMarks · 메모리 전용 · 보내는 메시지 그대로)',
+    /import \{ buildHoldings, buildTradeMarks \} from '\.\/watchlistChart'/.test(APP) && /ledgerDataState === 'ready' \? JSON\.stringify\(buildTradeMarks\(portfolios\)\) : ''/.test(APP)
+    && /holdings: watchHoldings, trades: watchTrades \}/.test(APP) && /trades=\{watchTrades\}/.test(APP)
+    && /pickTradeMarks,/.test(POP) && /trades: t \? pickTradeMarks\(t, d\.codes\) : null/.test(POP)
+    && /normalizeTradeMarks\(d\.trades\)/.test(WIN) && /trades=\{trades\}/.test(WIN)
+    && /normalizeTradeMarks, tradeMarksFor, placeTradeMarks/.test(CH) && /const tm = normalizeTradeMarks\(d\.trades\);/.test(CH)
+    && /marks: tradeMarksFor\(trades, s\.code, s\.market\)/.test(CH) && /<TradeMarkShape /.test(CH) && /<TradeMarkPop /.test(CH)
+    && !/localStorage|sessionStorage/.test(CH.slice(CH.indexOf('function TradeMarkShape'))));
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} verify:watchlist — ${pass} passed, ${fail} failed\n`);

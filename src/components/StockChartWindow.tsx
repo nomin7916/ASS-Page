@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip } from 'recharts';
-import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, Activity } from 'lucide-react';
+import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, Activity, ArrowUpDown } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import CustomDatePicker from './CustomDatePicker';
 import { formatChangeRate, selectionDimBands } from '../utils';
@@ -13,7 +13,7 @@ import {
   periodCutoff, watchPeriodWindow, windowRate, buildChartRows, closeOnOrBefore, rangeRate, chartDateLabel,
   normalizeChartCode, normalizeChartComps, normalizeChartView, stockDetailUrl, stockChartUrl,
   EMPTY_CHART_SEL, chartSelStep,
-  holdingsFor, holdingAvg, holdingPct, holdingLayout, normalizeHoldings,
+  holdingsFor, holdingAvg, holdingPct, holdingLayout, normalizeHoldings, normalizeTradeMarks, tradeMarksFor, placeTradeMarks,
   MA_PRESETS, MA_MIN, MA_MAX, MAX_MA_LINES, MA_DEFAULT, maSelFromPeriods, maSlots, toggleMaSel, maColor, maFetchFrom, movingAverage, withMaRows,
   holdingKey, normalizeHoldingCatalog, searchHoldingCatalog, catalogAccounts, krCodeWithZeros,
 } from '../watchlistChart';
@@ -31,6 +31,8 @@ import {
  *    이평선 설정(`stockchart:ma` — 아래) 둘뿐이다(그 밖의 쓰기 메시지를 늘리면 '두 번째 writer'가 된다 — 이평선도 저장은
  *    관심종목이 자기 보기 상태 경로로 한다). 매입가를 주소에 싣지 말 것 — 주소창·방문 기록에 남는다.
  *    catalog = 비교 종목 찾기용 보유 종목 목록(계좌·코드·종목명뿐 — 사용자 요청 2026-11-01, 아래 CompPicker).
+ *    trades = 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — 증권사 차트처럼 매수 ▲ 빨강 · 매도 ▼ 파랑, 누르면 일자·수량·가격 ·
+ *    watchlistChart.buildTradeMarks). 같은 답에 실려 오고 같은 규칙(메모리 전용 · 주소에 싣지 않음 · 이 창은 보내는 것 없음).
  * ⚠️ 구간 자르기·기간 수익률은 관심종목 팝업과 **같은 함수**(watchlistChart.watchPeriodWindow·windowRate)를
  *    쓰고 종가도 같은 소스(fetchWatchDaily)라, 같은 기간이면 팝업 등락율과 차트 끝점이 한 글자도 다르지 않다.
  * ⚠️ 조회 결과를 공유 stockHistoryMap에 병합하지 말 것 — 이 창은 그 맵에 닿을 수조차 없고(App 미마운트),
@@ -287,6 +289,10 @@ function StockChartPage() {
   const [catalog, setCatalog] = useState(null);
   const [showAvg, setShowAvg] = useState(true);       // 매입가 선 보이기(이 창 안에서만 — 저장하지 않는다)
   const [avgMode, setAvgMode] = useState('acct');     // 매입가 보기 'acct' = 계좌별 · 'sum' = 통합(평균) — 저장하지 않는다
+  // 매수·매도 표시 `{ [holdingKey]: [{ d, side, qty, px, acct, cur, est }] }` — opener가 답해 준 값(메모리 전용) · 보이기 · 누른 표시의 창
+  const [trades, setTrades] = useState({});
+  const [showTrades, setShowTrades] = useState(true);
+  const [markPop, setMarkPop] = useState(null);
   // 이동평균선 `[{ n, c }]`(n = 일수 · c = 색 칸) · 보이기 · 대상 종목('' = 기준 종목) — 주소에만 남긴다.
   const [maSel, setMaSel] = useState(init.ma);
   const [showMa, setShowMa] = useState(init.maOn);
@@ -386,6 +392,8 @@ function StockChartPage() {
       if (!window.opener || e.source !== window.opener) return;   // opener의 답만
       const d = e.data;
       if (!d || typeof d !== 'object' || d.type !== 'stockchart:holdings') return;
+      const tm = normalizeTradeMarks(d.trades);
+      if (tm) setTrades((prev) => (JSON.stringify(prev) === JSON.stringify(tm) ? prev : tm));
       const h = normalizeHoldings(d.holdings);
       if (!h) return;   // null = opener가 아직 계좌를 다 읽지 못했다 → 기존 선을 지우지 않는다
       setHoldings((prev) => (JSON.stringify(prev) === JSON.stringify(h) ? prev : h));
@@ -425,8 +433,9 @@ function StockChartPage() {
       color: CHART_SERIES_COLORS[i % CHART_SERIES_COLORS.length],
       stat: windowRate(win),
       hold: holdingsFor(holdings, s.code, s.market),   // 포트폴리오 테이블에 있는 종목이면 계좌별 매입가
+      marks: tradeMarksFor(trades, s.code, s.market),  // 보유 종목의 매수·매도 기록(계좌 통화가 시장과 같은 것만)
     };
-  }).map((s) => ({ ...s, holdShown: holdLines(s.hold, avgMode) })), [all, quotes, dailyMap, view, cutoff, today, holdings, avgMode]);
+  }).map((s) => ({ ...s, holdShown: holdLines(s.hold, avgMode) })), [all, quotes, dailyMap, view, cutoff, today, holdings, avgMode, trades]);
 
   const baseRows = useMemo(() => buildChartRows(series.map((s) => ({ key: s.key, win: s.win }))), [series]);
   // ── 이동평균선: 대상 종목 하나 · 고른 기간마다 한 줄(짧은 기간부터) — 키 'ma5'…(시리즈 키 s0…와 겹치지 않는다) ──
@@ -481,6 +490,21 @@ function StockChartPage() {
     return { pins };
   })();
   const holdAny = series.some((s) => s.hold.length > 0);
+  // ── 매수·매도 표시: 그 종목 선 위 그날 점에 ▲(매수 · 선 아래) / ▼(매도 · 선 위). 같은 날·같은 방향은 한 점(수량 합) ──
+  //   휴장일 기록은 그 뒤 첫 거래일 · 차트 구간 밖은 뺀다(placeTradeMarks). 가격이 없는 기록(매도·수량 변화)은 그날 종가를 「종가」로 보인다 —
+  //   수량 변화로 잡은 매수 가격이 그날 종가에서 30% 넘게 벗어나면(이관·정정일 수 있다) 그 가격 대신 종가.
+  const tradeAny = series.some((s) => s.marks.length > 0);
+  const tradeDots = !showTrades ? [] : shown.flatMap((s) => {
+    if (!s.marks.length) return [];
+    const vk = mode === 'pct' ? s.key : `px:${s.key}`;
+    const byDate = new Map(rows.filter((r) => r[vk] != null && Number.isFinite(r[vk])).map((r) => [r.date, r]));
+    return placeTradeMarks(s.marks, [...byDate.keys()]).map((m, j) => {
+      const r = byDate.get(m.date);
+      const close = Number(r[`px:${s.key}`]) || 0;
+      const odd = m.est && m.px > 0 && close > 0 && Math.abs(m.px / close - 1) > 0.3;
+      return { key: `tm-${s.key}-${j}`, s, m, y: r[vk], px: m.px > 0 && !odd ? m.px : close, byClose: !(m.px > 0) || odd };
+    });
+  });
   const holdMulti = series.some((s) => s.hold.length > 1);   // 여러 계좌에 보유한 종목이 있을 때만 계좌별/통합 전환
   const chartBoxRef = useRef(null);
   useEffect(() => {
@@ -770,6 +794,15 @@ function StockChartPage() {
           </span>
         )}
         <span className="flex-1" />
+        {tradeAny && (
+          <button
+            onClick={() => { setShowTrades((v) => !v); setMarkPop(null); }}
+            title={showTrades ? '매수·매도 표시 숨기기' : '매수·매도 표시 보이기'}
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] transition-colors ${
+              showTrades ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-gray-700 text-gray-500 hover:text-rose-300'
+            }`}
+          ><ArrowUpDown size={11} /> 매매</button>
+        )}
         {holdAny && (
           <span className={`flex items-center rounded border overflow-hidden text-[11px] ${showAvg ? 'border-amber-500/40' : 'border-gray-700'}`}>
             <button
@@ -981,6 +1014,15 @@ function StockChartPage() {
                 <ReferenceLine key={l.key} y={l.v} yAxisId={l.s.axisId} stroke={l.s.color} strokeOpacity={0.9} strokeWidth={1.2} strokeDasharray={l.dash} ifOverflow="extendDomain"
                   label={({ viewBox }) => <AvgTag viewBox={viewBox} text={avgText(l)} color={l.s.color} />} />
               ))}
+              {tradeDots.map((t) => (
+                <ReferenceDot key={t.key} x={t.m.date} y={t.y} yAxisId={t.s.axisId} r={9} ifOverflow="visible"
+                  shape={(p) => <TradeMarkShape cx={p.cx} cy={p.cy} side={t.m.side}
+                    onPick={(el) => {
+                      const box = chartBoxRef.current?.getBoundingClientRect();
+                      const r = el.getBoundingClientRect();
+                      setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0 });
+                    }} />} />
+              ))}
               {hoverLevels.map((h) => (
                 <ReferenceLine key={`hl-${h.key}`} y={h.v} yAxisId={h.axisId} stroke={h.color} strokeOpacity={0.55} strokeWidth={1} ifOverflow="hidden"
                   label={{ value: h.text, position: h.axisId === RIGHT_AXIS ? 'right' : 'left', fill: h.color, fontSize: 10, fontWeight: 700 }} />
@@ -1008,6 +1050,7 @@ function StockChartPage() {
             </ComposedChart>
           </ResponsiveContainer>
         )}
+        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} />}
         {/* 매입가가 차트 범위 밖(눈금을 넓히면 시세 선이 납작해지는 거리) — 그 방향 가장자리에 값만 표시 */}
         {rows.length > 1 && ['top', 'bottom'].map((pin) => avgLines.some((l, i) => avgLayout.pins[i] === pin) && (
           <div key={pin} className={`absolute ${rightS ? 'right-24' : 'right-6'} ${pin === 'top' ? 'top-4' : 'bottom-12'} flex flex-col items-end gap-1 pointer-events-none`}>
@@ -1035,5 +1078,62 @@ export default function StockChartWindow() {
     <ErrorBoundary label="종목 차트">
       <StockChartPage />
     </ErrorBoundary>
+  );
+}
+
+// ── 매수·매도 표시 모양(증권사 차트처럼 오각형 깃발) — 매수 = 빨강 ▲(선 아래, 끝이 점을 가리킴) · 매도 = 파랑 ▼(선 위) ──
+// ⚠️ 마우스 누름은 여기서 멈춘다(stopPropagation) — 차트의 구간 선택(드래그)이 같이 시작되지 않게.
+const MARK_COLOR = { b: '#ef4444', s: '#3b82f6' };
+function TradeMarkShape({ cx, cy, side, onPick }) {
+  if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+  const up = side === 'b';
+  const d = up ? 1 : -1;
+  const y = (v) => cy + d * v;
+  const pts = [[cx, y(4)], [cx + 7, y(10)], [cx + 7, y(22)], [cx - 7, y(22)], [cx - 7, y(10)]].map((q) => q.join(',')).join(' ');
+  const tri = `${cx},${y(11)} ${cx + 3.6},${y(17)} ${cx - 3.6},${y(17)}`;   // 끝이 점 쪽 — 매수 ▲ · 매도 ▼
+  const stop = (e) => { e.stopPropagation(); };
+  return (
+    <g style={{ cursor: 'pointer' }} onMouseDown={stop} onMouseUp={stop}
+      onClick={(e) => { e.stopPropagation(); onPick(e.currentTarget); }}
+      role="button" aria-label={up ? '매수' : '매도'}>
+      <polygon points={pts} fill={MARK_COLOR[side]} stroke="#0b1120" strokeWidth={1} />
+      <polygon points={tri} fill="#ffffff" />
+    </g>
+  );
+}
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const fmtMarkDate = (d) => {
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return `${String(d).replace(/-/g, '.')}${Number.isFinite(t) ? ` (${WEEK[new Date(t).getUTCDay()]})` : ''}`;
+};
+const fmtMarkQty = (q) => `${Number(q).toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주`;
+function TradeMarkPop({ pop, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const down = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
+    const key = (e) => { if (e.key === 'Escape') onClose(); };
+    const id = setTimeout(() => window.addEventListener('mousedown', down), 0);
+    window.addEventListener('keydown', key);
+    return () => { clearTimeout(id); window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+  }, [onClose]);
+  const { t, x, y } = pop;
+  const m = t.m;
+  const buy = m.side === 'b';
+  const row = (label, value, extra) => (
+    <div className="flex items-baseline justify-between gap-4"><span className="text-gray-400">{label}</span><span className="font-semibold text-gray-100 tabular-nums">{value}{extra ? <span className="ml-1 text-[10px] font-normal text-gray-500">{extra}</span> : null}</span></div>
+  );
+  return (
+    <div ref={ref} className="absolute z-20 min-w-[170px] rounded-lg border border-gray-600 bg-[#0f172a]/95 px-3 py-2 text-[12px] shadow-xl"
+      style={{ left: Math.max(4, x - 85), top: buy ? y + 6 : Math.max(4, y - 118) }}
+      onMouseDown={(e) => e.stopPropagation()}>
+      <div className="mb-1 flex items-center justify-between">
+        <span className={`font-bold ${buy ? 'text-red-400' : 'text-blue-400'}`}>{buy ? '매수' : '매도'}</span>
+        <button onClick={onClose} aria-label="닫기" title="닫기" className="text-gray-500 hover:text-gray-200"><X size={12} /></button>
+      </div>
+      {row(m.est ? '기록일' : '일자', fmtMarkDate(m.d))}
+      {row('수량', fmtMarkQty(m.qty))}
+      {t.px > 0 && row('가격', fmtWatchPrice(t.s.market, t.px), t.byClose ? '종가' : '')}
+      {row('계좌', m.accts.join(', '))}
+    </div>
   );
 }

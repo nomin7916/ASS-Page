@@ -970,3 +970,196 @@ export function pickYahooDividend(json: any): any {
   const recent = divs.slice(0, 3).map((d: any) => ({ ...d, rate: rateOf(d) }));
   return { status: 'ok', kind: 'last', amount: recent[0].amount, exDate: recent[0].exDate, rate: recent[0].rate, rateBasis: 'close', recent };
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — 증권사(M-STOCK) 차트처럼 매수 ▲(빨강)·매도 ▼(파랑), 누르면 일자·수량·가격).
+// 정본은 portfolios(단일 소스) — 여기서 한 번 계산해 차트 창에는 물어본 종목 몫만 보낸다(pickTradeMarks · 매입가와 같은 길).
+// 출처와 차례(같은 계좌·같은 종목·같은 날·같은 방향이면 위가 이긴다 — 같은 매매를 두 번 세지 않게):
+//   ① 과표 계산기 매매(taxBaseHistory[code].events — change +매수/−매도 · purchasePrice/sellPrice)
+//   ② 지난 날짜 매매 기록(holdingSnapshots[].trades — 자산검증·주문내역 사진 · k = 'stock|c:CODE')
+//      ①과 ②가 같은 날·같은 방향이면 수량이 큰 쪽 하나(같은 매매를 두 곳에 넣는 경우가 흔하다).
+//   ③ 기록 사이 수량 변화(holdingSnapshots 인접 diff — utils.buildQtyChangesByDate와 같은 배제 규칙: 첫 기록·baseline·
+//      baselineDate 이전·삭제일 이후·manual(자산검증 정정) 제외). ①②가 그 사이(앞 기록일 초과 ~ 이번 기록일)에 같은 방향으로
+//      덮는 수량만큼 뺀 나머지만 표시한다. 날짜 = 수량이 바뀐 기록일(est) · 매수 가격 = 늘어난 투자금액 ÷ 늘어난 수량(없으면 0 —
+//      창이 그날 종가로 보인다). 매도 가격은 기록에 없어 0.
+// ⚠️ 통화: 해외 = USD · 그 외 = KRW(holdingsFor와 같은 시장 판정 — tradeMarksFor). 이 파일은 import 0.
+export type TradeMark = { d: string; side: 'b' | 's'; qty: number; px: number; acct: string; cur: 'KRW' | 'USD'; est?: 1 };
+const MAX_MARK_PER_KEY = 400;
+const ISO_D = /^\d{4}-\d{2}-\d{2}$/;
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
+  const out: Record<string, TradeMark[]> = {};
+  const list = Array.isArray(portfolios) ? portfolios : [];
+  for (const p of list) {
+    if (!p || typeof p !== 'object' || p.deletedAt || p.isTest) continue;
+    const type = p.accountType || 'portfolio';
+    if (HOLD_SKIP_ACCOUNTS.includes(type)) continue;
+    const overseas = type === 'overseas';
+    const cur: 'KRW' | 'USD' = overseas ? 'USD' : 'KRW';
+    const acct = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : '계좌';
+    // ①② 기록된 매매 — 출처별로 모은 뒤 같은 날·같은 방향은 큰 쪽 하나
+    const bySrc: Map<string, { qty: number; pq: number; pw: number }>[] = [new Map(), new Map()];
+    const put = (si: number, key: string, d: string, side: 'b' | 's', qty: number, px: number) => {
+      if (!key || !ISO_D.test(d) || !(qty > 0)) return;
+      const m = bySrc[si];
+      const k = `${key}|${d}|${side}`;
+      const e = m.get(k) || { qty: 0, pq: 0, pw: 0 };
+      e.qty += qty;
+      if (px > 0) { e.pq += qty; e.pw += px * qty; }
+      m.set(k, e);
+    };
+    const tbh = p.taxBaseHistory && typeof p.taxBaseHistory === 'object' ? p.taxBaseHistory : {};
+    for (const code of Object.keys(tbh)) {
+      const key = holdingKey(code);
+      const evs = tbh[code] && Array.isArray(tbh[code].events) ? tbh[code].events : [];
+      for (const e of evs) {
+        if (!e) continue;
+        const ch = holdNum(e.change);
+        if (!ch) continue;
+        put(0, key, String(e.date || ''), ch > 0 ? 'b' : 's', Math.abs(ch), holdNum(ch > 0 ? e.purchasePrice : e.sellPrice));
+      }
+    }
+    const snapsAll = (Array.isArray(p.holdingSnapshots) ? p.holdingSnapshots : []).filter((s: any) => s && ISO_D.test(String(s.date)));
+    for (const s of snapsAll) {
+      for (const t of Array.isArray(s.trades) ? s.trades : []) {
+        if (!t) continue;
+        const m = /^(stock|fund)\|c:(.+)$/.exec(String(t.k || ''));
+        if (!m) continue;
+        const side = t.side === 'buy' ? 'b' : t.side === 'sell' ? 's' : null;
+        if (side) put(1, holdingKey(m[2]), s.date, side, Math.abs(holdNum(t.qty)), holdNum(t.price));
+      }
+    }
+    const rec = new Map<string, { qty: number; px: number }>();
+    for (const k of new Set([...bySrc[0].keys(), ...bySrc[1].keys()])) {
+      const a = bySrc[0].get(k), b = bySrc[1].get(k);
+      const e = !a ? b! : !b ? a : (b.qty > a.qty ? b : a);
+      const other = e === a ? b : a;
+      const pw = e.pq > 0 ? e.pw / e.pq : other && other.pq > 0 ? other.pw / other.pq : 0;
+      rec.set(k, { qty: r6(e.qty), px: pw });
+    }
+    const marks: Record<string, TradeMark[]> = {};
+    const push = (key: string, m: TradeMark) => { (marks[key] = marks[key] || []).push(m); };
+    for (const [k, v] of rec) {
+      const [key, d, side] = k.split('|');
+      push(key, { d, side: side as 'b' | 's', qty: v.qty, px: v.px > 0 ? v.px : 0, acct, cur });
+    }
+    // ③ 기록 사이 수량 변화
+    const sorted = [...snapsAll].filter((s: any) => Array.isArray(s.items)).sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)));
+    const baselineDate = p.baselineDate || '';
+    const sumOf = (items: any[]) => {
+      const m = new Map<string, { qty: number; cost: number }>();
+      for (const it of items || []) {
+        if (!it || (it.type !== 'stock' && it.type !== 'fund')) continue;
+        const key = holdingKey(it.code);
+        if (!key) continue;
+        const qty = holdNum(it.quantity);
+        let cost: number;
+        if (it.type === 'fund') cost = holdNum(it.investAmount);
+        else if (overseas) { const usd = it.investAmountUsd; cost = usd === null || usd === undefined || usd === '' ? holdNum(it.purchasePrice) * qty : holdNum(usd); }
+        else { const inv = holdNum(it.investAmount); cost = inv > 0 ? inv : holdNum(it.purchasePrice) * qty; }
+        const e = m.get(key) || { qty: 0, cost: 0 };
+        e.qty += qty; e.cost += cost;
+        m.set(key, e);
+      }
+      return m;
+    };
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1], s = sorted[i];
+      if (s.kind === 'baseline' || s.kind === 'manual') continue;
+      if (baselineDate && s.date <= baselineDate) continue;
+      const a = sumOf(prev.items), b = sumOf(s.items);
+      for (const key of new Set([...a.keys(), ...b.keys()])) {
+        const x = a.get(key) || { qty: 0, cost: 0 }, y = b.get(key) || { qty: 0, cost: 0 };
+        const dq = r6(y.qty - x.qty);
+        if (!dq) continue;
+        const side: 'b' | 's' = dq > 0 ? 'b' : 's';
+        let covered = 0;
+        for (const m of marks[key] || []) if (!m.est && m.side === side && m.d > prev.date && m.d <= s.date) covered += m.qty;
+        const left = r6(Math.abs(dq) - covered);
+        if (!(left > 0)) continue;
+        const dc = y.cost - x.cost;
+        const px = side === 'b' && !covered && dc > 0 ? dc / dq : 0;
+        push(key, { d: s.date, side, qty: left, px: Number.isFinite(px) && px > 0 ? px : 0, acct, cur, est: 1 });
+      }
+    }
+    for (const key of Object.keys(marks)) {
+      const arr = marks[key].sort((m, n) => m.d.localeCompare(n.d) || (m.side === n.side ? 0 : m.side === 'b' ? -1 : 1));
+      out[key] = [...(out[key] || []), ...arr].slice(-MAX_MARK_PER_KEY);
+    }
+  }
+  for (const key of Object.keys(out)) out[key].sort((m, n) => m.d.localeCompare(n.d));
+  return out;
+}
+
+/** 요청한 종목 코드의 매매 표시만 골라 낸다(차트 창에 계좌 전체를 보내지 않는다). */
+export function pickTradeMarks(map: any, codes: any): Record<string, TradeMark[]> {
+  const out: Record<string, TradeMark[]> = {};
+  if (!map || typeof map !== 'object' || !Array.isArray(codes)) return out;
+  for (const c of codes.slice(0, MAX_HOLD_KEYS)) {
+    const key = holdingKey(c);
+    if (key && Array.isArray(map[key]) && map[key].length) out[key] = map[key];
+  }
+  return out;
+}
+
+/** 창 사이 메시지로 받은 매매 표시 정리 — 모양이 틀린 항목은 버린다. null·배열·원시값 → null('아직 모른다'). */
+export function normalizeTradeMarks(raw: any): Record<string, TradeMark[]> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, TradeMark[]> = {};
+  let n = 0;
+  for (const k of Object.keys(raw)) {
+    if (n >= MAX_HOLD_KEYS) break;
+    const key = holdingKey(k);
+    if (!key) continue;
+    const good: TradeMark[] = [];
+    for (const m of Array.isArray(raw[k]) ? raw[k] : []) {
+      if (good.length >= MAX_MARK_PER_KEY) break;
+      if (!m || typeof m !== 'object' || typeof m.d !== 'string' || !ISO_D.test(m.d)) continue;
+      if (m.side !== 'b' && m.side !== 's') continue;
+      if (m.cur !== 'KRW' && m.cur !== 'USD') continue;
+      const qty = typeof m.qty === 'number' && Number.isFinite(m.qty) && m.qty > 0 ? m.qty : 0;
+      if (!qty) continue;
+      const px = typeof m.px === 'number' && Number.isFinite(m.px) && m.px > 0 ? m.px : 0;
+      const acct = typeof m.acct === 'string' && m.acct.trim() ? m.acct.trim().slice(0, 40) : '계좌';
+      good.push({ d: m.d, side: m.side, qty, px, acct, cur: m.cur, ...(m.est ? { est: 1 as const } : {}) });
+    }
+    if (good.length) { out[key] = good; n++; }
+  }
+  return out;
+}
+
+/** 차트 한 종목의 매매 표시 — 통화가 시장과 맞는 것만(원화 매매를 달러 차트에 찍지 않는다). */
+export function tradeMarksFor(map: any, code: any, market: any): TradeMark[] {
+  const key = holdingKey(code);
+  if (!key || !map || typeof map !== 'object') return [];
+  const cur = market === 'us' ? 'USD' : 'KRW';
+  return (Array.isArray(map[key]) ? map[key] : []).filter((m: any) => m && m.cur === cur);
+}
+
+/**
+ * 차트 날짜 줄(rows의 date — 오름차순)에 매매 표시를 놓는다 — 같은 날짜·같은 방향은 한 점(수량 합 · 가격 = 가격 있는 것의 가중평균 ·
+ * 계좌 목록). 기록일이 휴장일이면 그 뒤 첫 거래일에 · 차트 구간 밖은 뺀다. 반환은 날짜순.
+ */
+export function placeTradeMarks(marks: TradeMark[], dates: string[]): { date: string; d: string; side: 'b' | 's'; qty: number; px: number; accts: string[]; est: boolean }[] {
+  const ds = (Array.isArray(dates) ? dates : []).filter(d => typeof d === 'string' && ISO_D.test(d));
+  if (!ds.length || !Array.isArray(marks)) return [];
+  const first = ds[0], last = ds[ds.length - 1];
+  const at = (d: string) => { let lo = 0, hi = ds.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (ds[mid] < d) lo = mid + 1; else hi = mid; } return ds[lo] >= d ? ds[lo] : ''; };
+  const agg = new Map<string, { date: string; d: string; side: 'b' | 's'; qty: number; pq: number; pw: number; accts: string[]; est: boolean }>();
+  for (const m of marks) {
+    if (!m || m.d < first || m.d > last) continue;
+    const date = at(m.d);
+    if (!date) continue;
+    const k = `${date}|${m.side}`;
+    const e = agg.get(k) || { date, d: m.d, side: m.side, qty: 0, pq: 0, pw: 0, accts: [], est: true };
+    e.qty = r6(e.qty + m.qty);
+    if (m.px > 0) { e.pq += m.qty; e.pw += m.px * m.qty; }
+    if (!e.accts.includes(m.acct)) e.accts.push(m.acct);
+    if (!m.est) e.est = false;
+    if (m.d < e.d) e.d = m.d;
+    agg.set(k, e);
+  }
+  return [...agg.values()].sort((a, b) => a.date.localeCompare(b.date) || (a.side === 'b' ? -1 : 1))
+    .map(e => ({ date: e.date, d: e.d, side: e.side, qty: e.qty, px: e.pq > 0 ? e.pw / e.pq : 0, accts: e.accts, est: e.est }));
+}

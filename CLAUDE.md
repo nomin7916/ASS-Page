@@ -17,7 +17,7 @@ src/
 ├── api.ts               # 외부 API 호출
 ├── appsScript.ts        # 승인 스크립트(Apps Script) 호출 단일 관문 — 본문에 로그인 토큰을 싣는다(⚠️ 직접 fetch 금지)
 ├── watchlistQuote.ts    # 관심종목 코드→시장 판정(detectMarket)·시세/이력/최근 분배금 조회(api.ts 재사용)
-├── watchlistChart.ts    # 관심종목 기간 구간·등락율·비교 차트 행·분배금 파서·보유 매입가(buildHoldings)·보유종목 줄(holdingWatchStocks)·찾기(holdingCatalog·초성 searchHoldingCatalog)·이동평균(movingAverage·withMaRows) (⚠️ import 0 — verify:watchlist 직접 import)
+├── watchlistChart.ts    # 관심종목 기간 구간·등락율·비교 차트 행·분배금 파서·보유 매입가(buildHoldings)·보유종목 줄(holdingWatchStocks)·찾기(holdingCatalog·초성 searchHoldingCatalog)·이동평균(movingAverage·withMaRows)·보유 종목 매수·매도 표시(buildTradeMarks — 과표 계산기 매매 > 지난 날짜 매매 기록 > 기록 사이 수량 변화, 같은 매매 두 번 안 셈 · placeTradeMarks) (⚠️ import 0 — verify:watchlist 직접 import)
 ├── rebalPreview.ts      # 리밸런싱 수량·예상평가금·예상비중 산식 단일 소스(표 usePortfolioData + 입력 중 말풍선 RebalPreviewBubble) · 말풍선 = 수량(매수·매도)·매수금액/매도금액(부호 없음)·예상평가금·예상비중 + 적립식 0주면 1주 최소 비중(minRatioForOneShare) · 표 아래 매수·매도·잔액 `rebalCashSummary`(PC 표·휴대폰 리밸런싱 공용) (⚠️ import 0 — verify:rebal-preview)
 ├── liveTodayRow.ts      # 비활성 시장 계좌의 '오늘' 라이브 줄을 새 시세로 맞춤(useHistoryBackfill 효과#1 — ⚠️ "같은 날 1건만(불변)"으로 되돌리지 말 것: 부팅 때 저장된 옛 시세로 굳었다 · 원금은 안 건드림) (⚠️ import 0 — verify:live-today)
 ├── backdatedTrade.ts    # 자산검증(추이 표 날짜 클릭)에서 지난 날짜 수량 변경 = 그날의 매매: 투자금액 식(매수 + 늘어난 수량×단가 · 매도 × 남은÷원래)·그 뒤 기록과 계좌 표에 같은 차이·예수금은 고를 때만·표에서 먼저 고쳤으면 '옮기기' (⚠️ import 0 · 마지막 기록과 계좌 표에 같은 차이를 더할 것 — 갈리면 App 구성 변경 효과가 오늘 날짜로 되돌림 기록을 만든다 — verify:backdated-trade)
@@ -102,7 +102,7 @@ src/
     ├── ConfirmDialog.tsx         # window.confirm() 대체 모달
     ├── LoginGate.tsx             # 로그인 / PIN 인증 게이트
     ├── WatchlistPopup.tsx        # 관심종목 이동 가능 비차단 팝업(그룹·종목·미니차트·최근조회·분배금 열) · 자동 '보유종목' 가상 그룹(저장 금지 — 정본 portfolios, 같은 종목은 한 줄 + 보유 계좌 칩)
-    ├── StockChartWindow.tsx      # 종목 비교 차트 별도 창(/?stockChartWindow=1) — 미니차트 클릭, App 미마운트·쓰기 0 · 매입가 점선(계좌별/통합) · 비교 종목 찾기(이름·초성·코드·계좌→종목) · 이동평균선(대상 종목 하나 · 고른 기간·숨김은 `stockchart:ma`로 opener에 → 관심종목 보기 상태로 저장) — opener에 보내는 건 ping과 이것 둘뿐(+ 모든 별도 창 공통 `app:activity`·`app:tokenFresh` — main.tsx 중계)
+    ├── StockChartWindow.tsx      # 종목 비교 차트 별도 창(/?stockChartWindow=1) — 미니차트 클릭, App 미마운트·쓰기 0 · 매입가 점선(계좌별/통합) · 비교 종목 찾기(이름·초성·코드·계좌→종목) · 이동평균선(대상 종목 하나 · 고른 기간·숨김은 `stockchart:ma`로 opener에 → 관심종목 보기 상태로 저장) · 매수 ▲(빨강)·매도 ▼(파랑) 표시 — 누르면 일자·수량·가격·계좌(trades는 holdings 답에 함께 · 메모리 전용) — opener에 보내는 건 ping과 이것 둘뿐(+ 모든 별도 창 공통 `app:activity`·`app:tokenFresh` — main.tsx 중계)
     ├── FlowBoard.tsx             # 자금 흐름도 보드(z=990) — 시트 탭 바, 로컬 사본 + idle 승격, overlay/page 겸용
     ├── FlowCanvas.tsx            # 흐름도 SVG 캔버스(React.memo) — 드래그·리사이즈·연결
     ├── FlowInspector.tsx         # 흐름도 속성 패널(날짜·이름·계좌연결·금액·메모) — id 앵커 draft

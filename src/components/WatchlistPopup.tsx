@@ -6,7 +6,7 @@ import { generateId, formatNumber, formatChangeRate } from '../utils';
 import { detectMarket, fetchWatchQuote, fetchWatchDaily, fetchWatchIntraday, fetchWatchDividend, fmtWatchPrice } from '../watchlistQuote';
 import {
   periodCutoff, watchPeriodWindow, windowRate, stockDetailUrl, stockChartUrl, stockChartWindowName, chartPeriodFromWatch,
-  holdingsFor, holdingAvg, holdingLayout, pickHoldings, holdingCatalog, krCodeWithZeros, holdingWatchStocks,
+  holdingsFor, holdingAvg, holdingLayout, pickHoldings, holdingCatalog, krCodeWithZeros, holdingWatchStocks, pickTradeMarks,
 } from '../watchlistChart';
 import { WATCH_RECENT_ID, WATCH_HOLD_ID, isAutoWatchGroup, manualWatchGroupIds, reorderManualWatchGroups, WATCH_CUSTOM_PERIOD, DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize, resizeWatchRect, watchSizeAfterResize, watchHighlightOf, nextWatchHighlight, toggleWatchHighlight, clearWatchHighlights } from '../watchlistGroups';
 
@@ -146,6 +146,9 @@ export default function WatchlistPopup({
   // ⚠️ **읽기 전용** — 정본은 앱 탭의 portfolios. 이 팝업은 미니차트에 긋고, 여기서 연 종목 차트 창의
   //    물음(`stockchart:ping`)에 그 종목 몫만 답한다(아래 응답 effect).
   holdings = null,
+  // 보유 종목 매수·매도 표시 `{ [holdingKey]: [{ d, side, qty, px, acct, cur, est }] }`(watchlistChart.buildTradeMarks) | null — 읽기 전용,
+  //   종목 차트 창의 물음에 그 종목 몫만 답한다(매입가와 같은 길).
+  trades = null,
   // 'popup' = 인앱 플로팅 패널 / 'page' = 별도 브라우저 창(`/?watchlistWindow=1`).
   // ⚠️ 창용으로 화면을 복제하지 말 것 — 두 화면이 갈라진다(LedgerPage·CalendarModal과 같은 규약).
   variant = 'popup',
@@ -206,6 +209,8 @@ export default function WatchlistPopup({
   // ⚠️ 팝업이 닫혀 있어도(open=false) 이 effect는 살아 있다 — 팝업을 닫은 뒤에도 열어 둔 차트 창에 선이 남는다.
   const holdingsRef = useRef(holdings);
   holdingsRef.current = holdings;
+  const tradesRef = useRef(trades);
+  tradesRef.current = trades;
   useEffect(() => {
     const onMsg = (e) => {
       if (e.origin !== window.location.origin) return;   // ⚠️ 필수 — 교차 출처 메시지는 전부 무시
@@ -213,7 +218,8 @@ export default function WatchlistPopup({
       if (!d || typeof d !== 'object' || d.type !== 'stockchart:ping' || !e.source) return;
       const h = holdingsRef.current;
       try {
-        e.source.postMessage({ type: 'stockchart:holdings', holdings: h ? pickHoldings(h, d.codes) : null, catalog: h ? holdingCatalog(h) : null }, window.location.origin);
+        const t = tradesRef.current;
+        e.source.postMessage({ type: 'stockchart:holdings', holdings: h ? pickHoldings(h, d.codes) : null, catalog: h ? holdingCatalog(h) : null, trades: t ? pickTradeMarks(t, d.codes) : null }, window.location.origin);
       } catch { /* 창이 닫히는 중이면 무시 */ }
     };
     window.addEventListener('message', onMsg);
