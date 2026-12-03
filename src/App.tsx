@@ -6034,6 +6034,7 @@ export default function App() {
             rebalanceData={rebalanceData}
             rebalExtraQty={rebalExtraQty}
             rebalSettings={settings}
+            trades={activeTrades}
           />
         </ErrorBoundary>
       )}

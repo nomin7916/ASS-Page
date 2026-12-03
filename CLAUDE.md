@@ -82,6 +82,7 @@ src/
     ├── Header.tsx                # 상단 헤더
     ├── AccountTabBar.tsx         # 계좌 탭 바
     ├── MobileView.tsx            # 휴대폰 화면 덮개(z=250) — 대시보드(총자산·오늘의 수익·계좌/보유종목) ↔ 계좌 잔고(미래에셋식 두 줄 표) · 위 오른쪽 카메라(누르면 바로 사진 고르기 + 사진 맞추기 창 → 고르면 곧바로 읽기)·◐ 배경·⋯ 메뉴 (hooks/useMobileView)
+    ├── MobileStockChart.tsx      # 휴대폰 화면 잔고 줄을 펼치면 나오는 종목 종가 차트(2026-12-03 — M-STOCK처럼 1·3·6개월·1년 · 평균단가 점선·파란 가격표 · 현재가 표 · 매수·매도 깃발) · 시세 = fetchWatchDaily 메모리 10분 · 매매 = App `activeTrades` → seriesTradeDots
     ├── UserInfoBar.tsx           # 로그인 정보 바
     ├── PinChangeModal.tsx        # PIN 변경 모달
     ├── ScaleSettingModal.tsx     # 지표 배율 설정 모달
@@ -103,7 +104,7 @@ src/
     ├── ConfirmDialog.tsx         # window.confirm() 대체 모달
     ├── LoginGate.tsx             # 로그인 / PIN 인증 게이트
     ├── WatchlistPopup.tsx        # 관심종목 이동 가능 비차단 팝업(그룹·종목·미니차트·최근조회·분배금 열) · 자동 '보유종목' 가상 그룹(저장 금지 — 정본 portfolios, 같은 종목은 한 줄 + 보유 계좌 칩)
-    ├── TradeMarks.tsx            # 매수·매도 표시 모양(TradeMarkShape — 누름·놓음·두 번 누름은 차트 구간 선택으로 안 넘김)·누르면 뜨는 창(TradeMarkPop)·색(MARK_COLOR) — 차트 창·계좌 차트·관심종목 미니차트 공용
+    ├── TradeMarks.tsx            # 매수·매도 표시 모양(TradeMarkShape — M-STOCK식 둥근 깃발 + 흰 화살표 · 누름·놓음·두 번 누름은 차트 구간 선택으로 안 넘김)·누르면 뜨는 창(TradeMarkPop — 「일자 : … / 수량 : 800.00주 / 가격 : …」, 계좌 줄은 acct일 때만 · 차트 상자 안으로 밀어 넣음)·색(MARK_COLOR) — 차트 창·계좌 차트·휴대폰 종목 차트·관심종목 미니차트 공용
     ├── StockChartWindow.tsx      # 종목 비교 차트 별도 창(/?stockChartWindow=1) — 미니차트 클릭, App 미마운트·쓰기 0 · 매입가 점선(계좌별/통합) · 비교 종목 찾기(이름·초성·코드·계좌→종목) · 이동평균선(대상 종목 하나 · 고른 기간·숨김은 `stockchart:ma`로 opener에 → 관심종목 보기 상태로 저장) · 매수 ▲(빨강)·매도 ▼(파랑) 표시 — 누르면 일자·수량·가격·계좌(trades는 holdings 답에 함께 · 메모리 전용) — opener에 보내는 건 ping과 이것 둘뿐(+ 모든 별도 창 공통 `app:activity`·`app:tokenFresh` — main.tsx 중계)
     ├── FlowBoard.tsx             # 자금 흐름도 보드(z=990) — 시트 탭 바, 로컬 사본 + idle 승격, overlay/page 겸용
     ├── FlowCanvas.tsx            # 흐름도 SVG 캔버스(React.memo) — 드래그·리사이즈·연결
@@ -193,7 +194,8 @@ src/
   조건으로 빼지 말 것 — 저장·시세·기록 효과가 그 아래에서 PC와 똑같이 돌아야 한다(verify:mobile-view #W2). 덮개가 뜨면 `html.mobile-view`(index.css)가 문서 스크롤을 잠근다.
 - **모양만 다르다**: 숫자는 portfolioSummaries·intTotals·intMonthlyHistory[0]·intHoldingsDonutData·totals.calcPortfolio 그대로(새로 계산 금지). 대시보드 = `showIntegratedDashboard`,
   계좌 = 활성 계좌(`switchToPortfolioWithSnapshot`) · 카메라 = `setHoldPhotoPid`(금현물 제외) · 금액 보이기 = PIN 창 · 로그아웃 = `handleLogout` 하나 · 뒤로 가기 = 계좌 → 대시보드.
-- 숨긴 것(사용자 확정): 위쪽 단추 줄 전체·차트·추이 표·입출금·리밸런싱·분배금 표. 필요하면 요청받아 하나씩 더한다. ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
+- 숨긴 것(사용자 확정): 위쪽 단추 줄 전체·차트·추이 표·입출금·리밸런싱·분배금 표. 필요하면 요청받아 하나씩 더한다.
+  더한 것: 잔고 줄을 펼치면 종목 종가 차트(`MobileStockChart`, 2026-12-03 요청 — 주식 행만, 금현물·코인 제외 · 평균단가 = 잔고 표 값 · 매매 = PC 계좌 차트와 같은 `activeTrades`). ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
   배경 = 이 기기 `localStorage` 한 칸(기본 시스템 연동) · PC 화면 보기 = `sessionStorage`(탭을 닫으면 다시 휴대폰 화면 · 돌아오기 = 「휴대폰 화면」 단추, 넓은 화면도) — Drive·STATE 금지. 검증: `verify:mobile-view`.
 - 계좌 이름 옆 「리밸런싱」(금현물 없음) = 보기 전용 표: 종목명·코드 | 현재·예상 수량 | 매수·매도(action + 추가 수량) | 예상 투자금(= `expEval`, PC 예상평가금) + 매수·매도·잔액.
   ⚠️ 값은 PC와 같은 `rebalanceData`·`rebalExtraQty`·`rebalCashSummary`(RebalancingPanel도 이 함수) — 휴대폰에서 수량·잔액 식을 따로 굴리지 말 것. 목표 비중·추가 수량 편집은 PC에서만.

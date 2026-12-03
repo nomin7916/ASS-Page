@@ -1601,6 +1601,27 @@ if (C) {
     && /const tm = v\.dates \? sparkTradeMarks\(tradeMarksFor\(trades, s\.code, s\.market\), v\.dates\) : \[\];/.test(POPS)
     && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} \/>/.test(POPS)
     && /import \{ MARK_COLOR \} from '\.\/TradeMarks';/.test(POPS) && /fill=\{MARK_COLOR\[m\.side\]\}/.test(POPS));
+
+  // ── 휴대폰 화면 종목 차트(사용자 요청 2026-12-03 — M-STOCK 차트처럼 평균단가·매수·매도) ──
+  const ST = C.seriesTradeDots([['2026-11-03', 11000], ['2026-11-04', 11110], ['2026-11-05', 11220], ['2026-11-11', 10890], ['2026-11-17', 11330], ['2026-11-20', 11440], ['x', 1], ['2026-11-21', 0]],
+    C.tradeMarksFor(M, '0190G0', 'kr'));
+  eq('#T16 종가 한 줄 위 매매 — 날짜·높이(종가)·가격(없으면 종가) · 휴장일 기록은 다음 거래일 · 종가 없는 줄은 건너뜀',
+    JSON.stringify(ST.map((t) => [t.date, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose])),
+    JSON.stringify([['2026-11-04', 'b', 120, 11110, 11512, false], ['2026-11-11', 'b', 80, 10890, 10000, false], ['2026-11-17', 'b', 30, 11330, 10000, false], ['2026-11-20', 's', 50, 11440, 12000, false]]));
+  eq('#T16b 손상 입력에도 던지지 않고 빈 배열', JSON.stringify([C.seriesTradeDots(null, null), C.seriesTradeDots([['2026-11-04', 1]], 'x')]), JSON.stringify([[], []]));
+  const MV = stripComments(src('src/components/MobileView.tsx')), MSC = stripComments(src('src/components/MobileStockChart.tsx'));
+  ok('#T17 휴대폰 화면 — 잔고 줄을 펼치면 종목 차트(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades(계좌 차트와 같은 값) · 평균단가 = 잔고 표 값',
+    /trades=\{activeTrades\}\s*\n\s*\/>/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
+    && /<MobileStockChart code=\{r\.code\} market=\{chartMarketOf\(r\)\} avg=\{r\.avg\} price=\{r\.price\} chg=\{r\.changeRate\} trades=\{trades\} C=\{C\} \/>/.test(MV)
+    && /r\.kind !== 'stock' \|\| !r\.code \|\| activeAccountType === 'gold' \|\| activeAccountType === 'crypto'/.test(MV));
+  ok('#T18 휴대폰 종목 차트 — 시세 이력은 fetchWatchDaily를 메모리에만(브라우저 저장소 없음) · 매매 = seriesTradeDots · 공용 깃발·창(계좌 줄 없음)',
+    /fetchWatchDaily\(market, code\)/.test(MSC) && /const dailyCache = new Map\(\);/.test(MSC) && !/localStorage|sessionStorage|saveDriveFile/.test(MSC)
+    && /seriesTradeDots\(win, tradeMarksFor\(trades, code, market\)\)/.test(MSC)
+    && /<TradeMarkShape cx=\{p\.cx\} cy=\{p\.cy\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC));
+  ok('#T19 매매 창 = M-STOCK 모양(「일자 : …」 · 수량 소수 둘째 자리 · 국내 가격 원 단위) · 계좌 줄은 여러 계좌 차트만(계좌 차트는 acct={false})',
+    /minimumFractionDigits: 2, maximumFractionDigits: 4/.test(TMK) && /\{acct && row\('계좌', m\.accts\.join\(', '\)\)\}/.test(TMK)
+    && /t\.s\.market === 'kr' \? Math\.round\(t\.px\) : t\.px/.test(TMK) && /<span className="text-gray-200">\{label\} : <\/span>/.test(TMK)
+    && /onClose=\{\(\) => setMarkPop\(null\)\} acct=\{false\} \/>/.test(PCT) && /<TradeMarkPop pop=\{markPop\} onClose=\{\(\) => setMarkPop\(null\)\} \/>/.test(stripComments(CH)));
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} verify:watchlist — ${pass} passed, ${fail} failed\n`);

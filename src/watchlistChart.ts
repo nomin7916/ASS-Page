@@ -1198,6 +1198,21 @@ export function compTradeDots(rows: any, comps: any, trades: any, market: any): 
 }
 
 /**
+ * 종가 한 줄(win = [[날짜, 종가]] 오름차순) 위 매수·매도 표시 — 휴대폰 화면 종목 차트(사용자 요청 2026-12-03 — M-STOCK 차트처럼).
+ * 차트 창 tradeDots·계좌 차트 compTradeDots와 같은 규칙: 종가가 있는 날짜에만(placeTradeMarks) · 가격이 없는 기록은 그날 종가(byClose) ·
+ * 수량 변화로 잡은 매수 가격이 그날 종가에서 30% 넘게 벗어나면 종가. 반환 = [{ key, date, y(종가), m, px, byClose }].
+ */
+export function seriesTradeDots(win: any, marks: any): any[] {
+  const byDate = new Map<string, number>();
+  for (const p of goodPairs(win)) byDate.set(p[0], p[1]);
+  return placeTradeMarks(Array.isArray(marks) ? marks : [], [...byDate.keys()].sort()).map((m, j) => {
+    const close = byDate.get(m.date) || 0;
+    const odd = m.est && m.px > 0 && close > 0 && Math.abs(m.px / close - 1) > 0.3;
+    return { key: `tm-${j}`, date: m.date, y: close, m, px: m.px > 0 && !odd ? m.px : close, byClose: !(m.px > 0) || !!odd };
+  });
+}
+
+/**
  * 관심종목 미니차트의 매수·매도 자리(사용자 요청 2026-12-03 — 내 계좌에 있는 종목이면 표시).
  * dates = 미니차트 종가 배열과 같은 순서의 날짜(오름차순). 반환 = [{ i(종가 배열 자리), side, qty, d }] — 같은 날·같은 방향은 한 점(placeTradeMarks).
  */

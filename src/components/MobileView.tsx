@@ -14,6 +14,8 @@ import {
 } from '../mobileView';
 import { rebalCashSummary } from '../rebalPreview';
 import { cleanNum } from '../utils';
+import { detectMarket } from '../watchlistQuote';
+import MobileStockChart from './MobileStockChart';
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 // 종목명 칸은 미래에셋처럼 약 38% — 나머지 세 칸은 숫자 길이에 맞춰(평가금액 9자리까지 한 줄)
@@ -47,7 +49,7 @@ export default function MobileView({
   showDashboard, activePortfolioId, activeTitle, activeTotals, activeAccountType,
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
-  rebalanceData, rebalExtraQty, rebalSettings,
+  rebalanceData, rebalExtraQty, rebalSettings, trades,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -112,6 +114,12 @@ export default function MobileView({
   }, [showDashboard, activePortfolioId, rebal]);
 
   const toneColor = (n) => { const t = toneOf(n); return t === 'up' ? C.up : t === 'down' ? C.down : C.text; };
+  // 잔고 줄을 펼치면 종목 차트(평균단가·매수·매도 — 사용자 요청 2026-12-03). 주식 행만 · 금현물·코인 계좌 제외 · 해외 = us · 국내 코드만 kr.
+  const chartMarketOf = (r) => {
+    if (!r || r.kind !== 'stock' || !r.code || activeAccountType === 'gold' || activeAccountType === 'crypto') return '';
+    if (r.usd) return 'us';
+    return detectMarket(r.code) === 'kr' ? 'kr' : '';
+  };
   const W = (n) => (hideAmounts ? MASK : fmtWon(n));
   const S = (n) => (hideAmounts ? MASK : fmtSigned(n));
   const Q = (n) => (hideAmounts ? '••••' : fmtQty(n));
@@ -476,6 +484,7 @@ export default function MobileView({
                         {r.changeRate != null && (
                           <span style={{ color: C.sub }}>전일대비 <span style={{ color: toneColor(r.changeRate) }}>{fmtPct(r.changeRate)}%</span> · 오늘 손익 <span style={{ color: toneColor(r.today) }}>{S(r.today)}원</span></span>
                         )}
+                        {chartMarketOf(r) && <MobileStockChart code={r.code} market={chartMarketOf(r)} avg={r.avg} price={r.price} chg={r.changeRate} trades={trades} C={C} />}
                       </div>
                     )}
                   </div>

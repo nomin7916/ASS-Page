@@ -953,7 +953,7 @@ export default function PortfolioChart({
             <Customized component={AcctHoverCrosshair} hoverStore={hoverStore} hideHover={!!refAreaLeft} />
           </ComposedChart>
         </ResponsiveContainer>
-        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} />}
+        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} acct={false} />}
         {/* 매입가가 차트 범위 밖(눈금을 넓히면 선들이 납작해지는 거리) — 그 방향 가장자리에 값만 표시 */}
         {finalChartData.length > 1 && ['top', 'bottom'].map((pin) => avgLines.some((l) => l.pin === pin) && (
           <div key={pin} className={`absolute ${(showTotalEval || showPrincipal) ? 'right-20' : 'right-8'} ${pin === 'top' ? 'top-5' : 'bottom-14'} flex flex-col items-end gap-1 pointer-events-none`}>
