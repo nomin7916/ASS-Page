@@ -1140,11 +1140,12 @@ export function tradeMarksFor(map: any, code: any, market: any): TradeMark[] {
 /**
  * 차트 날짜 줄(rows의 date — 오름차순)에 매매 표시를 놓는다 — 같은 날짜·같은 방향은 한 점(수량 합 · 가격 = 가격 있는 것의 가중평균 ·
  * 계좌 목록). 기록일이 휴장일이면 그 뒤 첫 거래일에 · 차트 구간 밖은 뺀다. 반환은 날짜순.
+ * from(선택) = 첫 자리가 덮는 시작일(주봉·월봉은 dates = 봉의 마지막 거래일이라 첫 봉 안의 앞쪽 매매가 빠지지 않게).
  */
-export function placeTradeMarks(marks: TradeMark[], dates: string[]): { date: string; d: string; side: 'b' | 's'; qty: number; px: number; accts: string[]; est: boolean }[] {
+export function placeTradeMarks(marks: TradeMark[], dates: string[], from?: string): { date: string; d: string; side: 'b' | 's'; qty: number; px: number; accts: string[]; est: boolean }[] {
   const ds = (Array.isArray(dates) ? dates : []).filter(d => typeof d === 'string' && ISO_D.test(d));
   if (!ds.length || !Array.isArray(marks)) return [];
-  const first = ds[0], last = ds[ds.length - 1];
+  const first = typeof from === 'string' && ISO_D.test(from) && from < ds[0] ? from : ds[0], last = ds[ds.length - 1];
   const at = (d: string) => { let lo = 0, hi = ds.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (ds[mid] < d) lo = mid + 1; else hi = mid; } return ds[lo] >= d ? ds[lo] : ''; };
   const agg = new Map<string, { date: string; d: string; side: 'b' | 's'; qty: number; pq: number; pw: number; accts: string[]; est: boolean }>();
   for (const m of marks) {
@@ -1197,19 +1198,136 @@ export function compTradeDots(rows: any, comps: any, trades: any, market: any): 
   return out;
 }
 
+// ── 휴대폰 화면 종목 차트 = 봉 차트(사용자 영상 2026-12-03 — M-STOCK 「차트」 화면처럼 봉·거래량·이동평균·평균단가·매수·매도) ──
+// 봉 = { d(첫 거래일), end(마지막 거래일), o, h, l, c, v } · 날짜 오름차순 · 일봉은 d === end.
+export type Candle = { d: string; end: string; o: number; h: number; l: number; c: number; v: number };
+const candleOf = (d: string, o: number, h: number, l: number, c: number, v: number): Candle | null => {
+  if (!ISO_D.test(d) || !(c > 0) || !Number.isFinite(c)) return null;
+  const oo = o > 0 && Number.isFinite(o) ? o : c;
+  const hh = Math.max(h > 0 && Number.isFinite(h) ? h : c, oo, c);
+  const ll = Math.min(l > 0 && Number.isFinite(l) ? l : c, oo, c);
+  return { d, end: d, o: oo, h: hh, l: ll, c, v: v > 0 && Number.isFinite(v) ? v : 0 };
+};
+const candleSort = (byDate: Map<string, Candle>): Candle[] => [...byDate.values()].sort((a, b) => (a.d < b.d ? -1 : 1));
+
+/** 네이버 fchart 글(`<item data="YYYYMMDD|시가|고가|저가|종가|거래량" />`) → 일봉. 같은 날짜는 뒤의 것. */
+export function parseFchartCandles(text: any): Candle[] {
+  const byDate = new Map<string, Candle>();
+  if (typeof text !== 'string') return [];
+  const parts = text.split('<item data="');
+  for (let i = 1; i < parts.length; i++) {
+    const f = parts[i].split('"')[0].split('|');
+    if (f.length < 5 || !/^\d{8}$/.test(f[0])) continue;
+    const d = `${f[0].slice(0, 4)}-${f[0].slice(4, 6)}-${f[0].slice(6, 8)}`;
+    const k = candleOf(d, +f[1], +f[2], +f[3], +f[4], +(f[5] || 0));
+    if (k) byDate.set(d, k);
+  }
+  return candleSort(byDate);
+}
+
+/** 야후 chart 응답(interval=1d) → 일봉. 날짜는 거래소 시간(meta.gmtoffset) · 종가 없는 칸은 뺀다. */
+export function parseYahooCandles(json: any): Candle[] {
+  const r = json && json.chart && Array.isArray(json.chart.result) ? json.chart.result[0] : null;
+  const ts = r && Array.isArray(r.timestamp) ? r.timestamp : [];
+  const q = r && r.indicators && Array.isArray(r.indicators.quote) ? r.indicators.quote[0] || {} : {};
+  const off = Number(r && r.meta && r.meta.gmtoffset) || 0;
+  const at = (a: any, i: number) => (Array.isArray(a) && a[i] != null ? Number(a[i]) : 0);
+  const byDate = new Map<string, Candle>();
+  for (let i = 0; i < ts.length; i++) {
+    const t = Number(ts[i]);
+    if (!Number.isFinite(t)) continue;
+    const d = new Date((t + off) * 1000).toISOString().slice(0, 10);
+    const k = candleOf(d, at(q.open, i), at(q.high, i), at(q.low, i), at(q.close, i), at(q.volume, i));
+    if (k) byDate.set(d, k);
+  }
+  return candleSort(byDate);
+}
+
+/** 종가만 있을 때(봉 자료를 못 받음) — 시가·고가·저가 = 종가 · 거래량 0. */
+export function candlesFromCloses(pairs: any): Candle[] {
+  const byDate = new Map<string, Candle>();
+  for (const p of goodPairs(pairs)) { const k = candleOf(p[0], p[1], p[1], p[1], p[1], 0); if (k) byDate.set(p[0], k); }
+  return candleSort(byDate);
+}
+
+/** 일봉 → 주봉(월요일 시작 주) · 월봉. unit = 'day' | 'week' | 'month'. 봉 = 첫 시가 · 최고 · 최저 · 마지막 종가 · 거래량 합. */
+export function groupCandles(daily: any, unit: any): Candle[] {
+  const list: Candle[] = (Array.isArray(daily) ? daily : []).filter((k: any) => k && ISO_D.test(k.d) && k.c > 0);
+  if (unit !== 'week' && unit !== 'month') return list.map((k) => ({ ...k }));
+  const keyOf = (d: string) => {
+    if (unit === 'month') return d.slice(0, 7);
+    const t = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+    return new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  };
+  const out: Candle[] = [];
+  let key = '';
+  for (const k of list) {
+    const g = keyOf(k.d);
+    const last = out[out.length - 1];
+    if (last && g === key) {
+      last.end = k.end || k.d; last.h = Math.max(last.h, k.h); last.l = Math.min(last.l, k.l); last.c = k.c; last.v += k.v;
+    } else {
+      key = g;
+      out.push({ d: k.d, end: k.end || k.d, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v });
+    }
+  }
+  return out;
+}
+
+/** 종가 단순 이동평균 — 봉과 같은 길이 · 앞쪽 n-1개는 null. */
+export function candleMA(candles: any, n: any): (number | null)[] {
+  const list = Array.isArray(candles) ? candles : [];
+  const w = Math.floor(Number(n));
+  const out: (number | null)[] = [];
+  let sum = 0;
+  for (let i = 0; i < list.length; i++) {
+    sum += list[i].c;
+    if (i >= w) sum -= list[i - w].c;
+    out.push(w > 0 && i >= w - 1 ? r6(sum / w) : null);
+  }
+  return out;
+}
+
 /**
- * 종가 한 줄(win = [[날짜, 종가]] 오름차순) 위 매수·매도 표시 — 휴대폰 화면 종목 차트(사용자 요청 2026-12-03 — M-STOCK 차트처럼).
- * 차트 창 tradeDots·계좌 차트 compTradeDots와 같은 규칙: 종가가 있는 날짜에만(placeTradeMarks) · 가격이 없는 기록은 그날 종가(byClose) ·
- * 수량 변화로 잡은 매수 가격이 그날 종가에서 30% 넘게 벗어나면 종가. 반환 = [{ key, date, y(종가), m, px, byClose }].
+ * 봉 위 매수·매도 깃발 — 봉의 마지막 거래일(end)로 placeTradeMarks(같은 봉·같은 방향은 한 깃발 · 휴장일 기록은 다음 봉).
+ * 깃발 높이 = 매매 가격(M-STOCK처럼 그 가격을 가리킨다 — 봉의 고가·저가 안으로) · 가격이 없거나 수량 변화로 잡은 가격이 종가에서 30% 넘게 벗어나면 종가(byClose).
+ * 반환 = [{ key, i(봉 자리), y, m, px, byClose }].
  */
-export function seriesTradeDots(win: any, marks: any): any[] {
-  const byDate = new Map<string, number>();
-  for (const p of goodPairs(win)) byDate.set(p[0], p[1]);
-  return placeTradeMarks(Array.isArray(marks) ? marks : [], [...byDate.keys()].sort()).map((m, j) => {
-    const close = byDate.get(m.date) || 0;
-    const odd = m.est && m.px > 0 && close > 0 && Math.abs(m.px / close - 1) > 0.3;
-    return { key: `tm-${j}`, date: m.date, y: close, m, px: m.px > 0 && !odd ? m.px : close, byClose: !(m.px > 0) || !!odd };
+export function candleTradeDots(candles: any, marks: any): any[] {
+  const list: Candle[] = Array.isArray(candles) ? candles : [];
+  const at = new Map<string, number>();
+  list.forEach((k, i) => at.set(k.end || k.d, i));
+  return placeTradeMarks(Array.isArray(marks) ? marks : [], list.map((k) => k.end || k.d), list.length ? list[0].d : undefined).map((m, j) => {
+    const i = at.get(m.date) as number;
+    const k = list[i];
+    const odd = m.est && m.px > 0 && Math.abs(m.px / k.c - 1) > 0.3;
+    const px = m.px > 0 && !odd ? m.px : k.c;
+    return { key: `tm-${j}`, i, y: Math.min(k.h, Math.max(k.l, px)), m, px, byClose: !(m.px > 0) || !!odd };
   });
+}
+
+/** 보이는 봉(from ~ to, 양끝 포함) 중 최고가·최저가 봉 — 같은 값이면 앞의 봉. */
+export function candleExtremes(candles: any, from: any, to: any): { hi: { i: number; v: number }; lo: { i: number; v: number } } | null {
+  const list: Candle[] = Array.isArray(candles) ? candles : [];
+  const a = Math.max(0, Math.floor(Number(from) || 0)), b = Math.min(list.length - 1, Math.floor(Number(to)));
+  if (!(b >= a)) return null;
+  let hi = { i: a, v: list[a].h }, lo = { i: a, v: list[a].l };
+  for (let i = a + 1; i <= b; i++) {
+    if (list[i].h > hi.v) hi = { i, v: list[i].h };
+    if (list[i].l < lo.v) lo = { i, v: list[i].l };
+  }
+  return { hi, lo };
+}
+
+/** 눈금 = 1·2·2.5·5 × 10ⁿ 간격(약 n칸 — M-STOCK처럼 500·1,000 단위). */
+export function niceTicks(lo: any, hi: any, n: any = 4): number[] {
+  const a = Number(lo), b = Number(hi), k = Number(n) > 0 ? Number(n) : 4;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !(b > a)) return [];
+  const raw = (b - a) / k, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  const out: number[] = [];
+  for (let v = Math.ceil(a / step) * step; v <= b + step * 1e-9 && out.length < 50; v += step) out.push(Math.round(v * 1e6) / 1e6);
+  return out;
 }
 
 /**

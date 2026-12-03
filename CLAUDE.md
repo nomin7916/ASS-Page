@@ -16,8 +16,8 @@ src/
 ├── App.tsx              # 메인 컴포넌트 (~2,099줄 — 분리 진행 중)
 ├── api.ts               # 외부 API 호출
 ├── appsScript.ts        # 승인 스크립트(Apps Script) 호출 단일 관문 — 본문에 로그인 토큰을 싣는다(⚠️ 직접 fetch 금지)
-├── watchlistQuote.ts    # 관심종목 코드→시장 판정(detectMarket)·시세/이력/최근 분배금 조회(api.ts 재사용)
-├── watchlistChart.ts    # 관심종목 기간 구간·등락율·비교 차트 행·분배금 파서·보유 매입가(buildHoldings)·보유종목 줄(holdingWatchStocks)·찾기(holdingCatalog·초성 searchHoldingCatalog)·이동평균(movingAverage·withMaRows)·보유 종목 매수·매도 표시(buildTradeMarks — 과표 계산기 매매 > 지난 날짜 매매 기록 > 기록 사이 수량 변화, 같은 매매 두 번 안 셈 · placeTradeMarks · 계좌 차트 비교 종목 compTradeDots · 관심종목 미니차트 sparkTradeMarks) (⚠️ import 0 — verify:watchlist 직접 import)
+├── watchlistQuote.ts    # 관심종목 코드→시장 판정(detectMarket)·시세/이력/최근 분배금 조회(api.ts 재사용) · 휴대폰 종목 차트 일봉 fetchWatchCandles
+├── watchlistChart.ts    # 휴대폰 종목 차트 봉(parseFchartCandles·parseYahooCandles·candlesFromCloses·groupCandles 일·주·월·candleMA·candleTradeDots·candleExtremes·niceTicks) · 관심종목 기간 구간·등락율·비교 차트 행·분배금 파서·보유 매입가(buildHoldings)·보유종목 줄(holdingWatchStocks)·찾기(holdingCatalog·초성 searchHoldingCatalog)·이동평균(movingAverage·withMaRows)·보유 종목 매수·매도 표시(buildTradeMarks — 과표 계산기 매매 > 지난 날짜 매매 기록 > 기록 사이 수량 변화, 같은 매매 두 번 안 셈 · placeTradeMarks · 계좌 차트 비교 종목 compTradeDots · 관심종목 미니차트 sparkTradeMarks) (⚠️ import 0 — verify:watchlist 직접 import)
 ├── rebalPreview.ts      # 리밸런싱 수량·예상평가금·예상비중 산식 단일 소스(표 usePortfolioData + 입력 중 말풍선 RebalPreviewBubble) · 말풍선 = 수량(매수·매도)·매수금액/매도금액(부호 없음)·예상평가금·예상비중 + 적립식 0주면 1주 최소 비중(minRatioForOneShare) · 표 아래 매수·매도·잔액 `rebalCashSummary`(PC 표·휴대폰 리밸런싱 공용) (⚠️ import 0 — verify:rebal-preview)
 ├── liveTodayRow.ts      # 비활성 시장 계좌의 '오늘' 라이브 줄을 새 시세로 맞춤(useHistoryBackfill 효과#1 — ⚠️ "같은 날 1건만(불변)"으로 되돌리지 말 것: 부팅 때 저장된 옛 시세로 굳었다 · 원금은 안 건드림) (⚠️ import 0 — verify:live-today)
 ├── backdatedTrade.ts    # 자산검증(추이 표 날짜 클릭)에서 지난 날짜 수량 변경 = 그날의 매매: 투자금액 식(매수 + 늘어난 수량×단가 · 매도 × 남은÷원래)·그 뒤 기록과 계좌 표에 같은 차이·예수금은 고를 때만·표에서 먼저 고쳤으면 '옮기기' (⚠️ import 0 · 마지막 기록과 계좌 표에 같은 차이를 더할 것 — 갈리면 App 구성 변경 효과가 오늘 날짜로 되돌림 기록을 만든다 — verify:backdated-trade)
@@ -82,7 +82,7 @@ src/
     ├── Header.tsx                # 상단 헤더
     ├── AccountTabBar.tsx         # 계좌 탭 바
     ├── MobileView.tsx            # 휴대폰 화면 덮개(z=250) — 대시보드(총자산·오늘의 수익·계좌/보유종목) ↔ 계좌 잔고(미래에셋식 두 줄 표) · 위 오른쪽 카메라(누르면 바로 사진 고르기 + 사진 맞추기 창 → 고르면 곧바로 읽기)·◐ 배경·⋯ 메뉴 (hooks/useMobileView)
-    ├── MobileStockChart.tsx      # 휴대폰 화면 잔고 줄을 펼치면 나오는 종목 종가 차트(2026-12-03 — M-STOCK처럼 1·3·6개월·1년 · 평균단가 점선·파란 가격표 · 현재가 표 · 매수·매도 깃발) · 시세 = fetchWatchDaily 메모리 10분 · 매매 = App `activeTrades` → seriesTradeDots
+    ├── MobileStockChart.tsx      # 휴대폰 화면 종목 차트 화면(2026-12-03 사용자 영상 — M-STOCK 잔고 → 종목 → 「차트」): 잔고 줄을 펼친 칸의 「차트」로 엶 · 봉·거래량·이동평균 5·20·60·100·200·평균단가(평단가 켜기)·현재가·보이는 구간 최고/최저(현재가 대비 %)·매수·매도 깃발(매매 가격 자리) · 일·주·월 · 끌기·두 손가락·+ − · 깃발 켜기/끄기 · 휴대폰 뒤로 가기 = 차트 → 잔고(기록 한 칸) · 일봉 = watchlistQuote `fetchWatchCandles`(국내 fchart 600일 · 해외 야후 2년 · 못 받으면 종가) 메모리 10분 · 매매 = App `activeTrades` → candleTradeDots
     ├── UserInfoBar.tsx           # 로그인 정보 바
     ├── PinChangeModal.tsx        # PIN 변경 모달
     ├── ScaleSettingModal.tsx     # 지표 배율 설정 모달
@@ -195,7 +195,7 @@ src/
 - **모양만 다르다**: 숫자는 portfolioSummaries·intTotals·intMonthlyHistory[0]·intHoldingsDonutData·totals.calcPortfolio 그대로(새로 계산 금지). 대시보드 = `showIntegratedDashboard`,
   계좌 = 활성 계좌(`switchToPortfolioWithSnapshot`) · 카메라 = `setHoldPhotoPid`(금현물 제외) · 금액 보이기 = PIN 창 · 로그아웃 = `handleLogout` 하나 · 뒤로 가기 = 계좌 → 대시보드.
 - 숨긴 것(사용자 확정): 위쪽 단추 줄 전체·차트·추이 표·입출금·리밸런싱·분배금 표. 필요하면 요청받아 하나씩 더한다.
-  더한 것: 잔고 줄을 펼치면 종목 종가 차트(`MobileStockChart`, 2026-12-03 요청 — 주식 행만, 금현물·코인 제외 · 평균단가 = 잔고 표 값 · 매매 = PC 계좌 차트와 같은 `activeTrades`). ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
+  더한 것: 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(`MobileStockChart`, 2026-12-03 사용자 영상 — 주식 행만, 금현물·코인 제외 · 평균단가·현재가 = 잔고 줄 값 · 매매 = PC 계좌 차트와 같은 `activeTrades` · 시세 이력은 그 화면 메모리에만). ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
   배경 = 이 기기 `localStorage` 한 칸(기본 시스템 연동) · PC 화면 보기 = `sessionStorage`(탭을 닫으면 다시 휴대폰 화면 · 돌아오기 = 「휴대폰 화면」 단추, 넓은 화면도) — Drive·STATE 금지. 검증: `verify:mobile-view`.
 - 계좌 이름 옆 「리밸런싱」(금현물 없음) = 보기 전용 표: 종목명·코드 | 현재·예상 수량 | 매수·매도(action + 추가 수량) | 예상 투자금(= `expEval`, PC 예상평가금) + 매수·매도·잔액.
   ⚠️ 값은 PC와 같은 `rebalanceData`·`rebalExtraQty`·`rebalCashSummary`(RebalancingPanel도 이 함수) — 휴대폰에서 수량·잔액 식을 따로 굴리지 말 것. 목표 비중·추가 수량 편집은 PC에서만.

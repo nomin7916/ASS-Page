@@ -5,7 +5,7 @@ import {
   fetchStockInfo, fetchUsStockInfo, fetchFundInfo, fetchMiraeFundInfo,
   fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory,
 } from './api';
-import { pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend } from './watchlistChart';
+import { pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses } from './watchlistChart';
 import { formatNumber, formatFundPrice } from './utils';
 import { pickYahooDividendEvents } from './rateAssets';
 
@@ -112,6 +112,34 @@ export async function fetchWatchDaily(market: WatchMarket, code: string, fromDat
     .filter(([, v]) => isFinite(v) && v > 0);
   pairs.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return pairs.length ? pairs : null;
+}
+
+// 휴대폰 화면 종목 차트(봉 차트)용 일봉 약 2.4년 — 국내 = 네이버 fchart(/api/history key=stock, fetchNaverStockHistory와 같은 글) ·
+// 해외 = 야후 chart(range 2y) · 못 받으면 fetchWatchDaily 종가로(시가·고가·저가 = 종가). [{ d, end, o, h, l, c, v }] 오름차순 | null.
+// ⚠️ 반환값은 그 차트 조각의 메모리에만(브라우저 저장소·Drive·stockHistoryMap 금지 — fetchWatchDaily와 같은 규약).
+export async function fetchWatchCandles(market: WatchMarket, code: string): Promise<any[] | null> {
+  const c = (code || '').trim();
+  if (!c) return null;
+  try {
+    if (market === 'kr') {
+      const params = new URLSearchParams({ key: 'stock', code: c.toUpperCase(), count: '600' });
+      const res = await fetch(`/api/history?${params}`, { signal: AbortSignal.timeout(15000) });
+      if (res.ok) {
+        const rows = parseFchartCandles(await res.text());
+        if (rows.length >= 2) return rows;
+      }
+    } else if (market === 'us') {
+      const t = c.toUpperCase();
+      const base = t.includes('.') ? t.split('.')[0] : t;
+      const rows = await firstPicked(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(base)}?range=2y&interval=1d`, (j: any) => {
+        const r = parseYahooCandles(j);
+        return r.length >= 2 ? r : null;
+      }, 10000);
+      if (rows) return rows;
+    }
+  } catch { /* 종가로 */ }
+  const rows = candlesFromCloses(await fetchWatchDaily(market, c));
+  return rows.length >= 2 ? rows : null;
 }
 
 // '1일' 인트라데이 종가 배열(오늘 장중, 오름차순) | null. US=Yahoo 5분봉, KR=네이버 today, 펀드=없음.

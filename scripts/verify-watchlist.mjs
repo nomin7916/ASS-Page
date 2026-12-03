@@ -1602,22 +1602,47 @@ if (C) {
     && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} \/>/.test(POPS)
     && /import \{ MARK_COLOR \} from '\.\/TradeMarks';/.test(POPS) && /fill=\{MARK_COLOR\[m\.side\]\}/.test(POPS));
 
-  // ── 휴대폰 화면 종목 차트(사용자 요청 2026-12-03 — M-STOCK 차트처럼 평균단가·매수·매도) ──
-  const ST = C.seriesTradeDots([['2026-11-03', 11000], ['2026-11-04', 11110], ['2026-11-05', 11220], ['2026-11-11', 10890], ['2026-11-17', 11330], ['2026-11-20', 11440], ['x', 1], ['2026-11-21', 0]],
-    C.tradeMarksFor(M, '0190G0', 'kr'));
-  eq('#T16 종가 한 줄 위 매매 — 날짜·높이(종가)·가격(없으면 종가) · 휴장일 기록은 다음 거래일 · 종가 없는 줄은 건너뜀',
-    JSON.stringify(ST.map((t) => [t.date, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose])),
-    JSON.stringify([['2026-11-04', 'b', 120, 11110, 11512, false], ['2026-11-11', 'b', 80, 10890, 10000, false], ['2026-11-17', 'b', 30, 11330, 10000, false], ['2026-11-20', 's', 50, 11440, 12000, false]]));
-  eq('#T16b 손상 입력에도 던지지 않고 빈 배열', JSON.stringify([C.seriesTradeDots(null, null), C.seriesTradeDots([['2026-11-04', 1]], 'x')]), JSON.stringify([[], []]));
-  const MV = stripComments(src('src/components/MobileView.tsx')), MSC = stripComments(src('src/components/MobileStockChart.tsx'));
-  ok('#T17 휴대폰 화면 — 잔고 줄을 펼치면 종목 차트(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades(계좌 차트와 같은 값) · 평균단가 = 잔고 표 값',
+  // ── 휴대폰 화면 종목 차트 화면(사용자 영상 2026-12-03 — M-STOCK 잔고 → 종목 → 「차트」: 봉·거래량·이동평균·평균단가·매수·매도) ──
+  const FX = '<?xml?><chartdata><item data="20261103|11000|11200|10900|11100|1000" /><item data="20261104|11100|11300|0|11150|2000" />\n<item data="bad|1|2|3|4|5" /><item data="20261105|0|0|0|11220|0" /><item data="20261104|11100|11300|11000|11140|2100" /><item data="20261106|1|2|3|0|9" /></chartdata>';
+  eq('#T16 네이버 fchart 글 → 일봉(날짜|시가|고가|저가|종가|거래량) · 같은 날은 뒤의 것 · 시가·고가·저가가 0이면 종가 · 종가 0·날짜 틀림은 뺌',
+    JSON.stringify(C.parseFchartCandles(FX).map((k) => [k.d, k.end, k.o, k.h, k.l, k.c, k.v])),
+    JSON.stringify([['2026-11-03', '2026-11-03', 11000, 11200, 10900, 11100, 1000], ['2026-11-04', '2026-11-04', 11100, 11300, 11000, 11140, 2100], ['2026-11-05', '2026-11-05', 11220, 11220, 11220, 11220, 0]]));
+  const YJ = { chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: [1762180200, 1762266600, 1762353000], indicators: { quote: [{ open: [10, null, 12], high: [11, null, 13], low: [9, null, 11], close: [10.5, null, 12.5], volume: [100, null, 300] }] } }] } };
+  eq('#T16b 야후 chart → 일봉(날짜 = 거래소 시간 gmtoffset · 종가 없는 칸 뺌) · 종가만 있으면 시가·고가·저가 = 종가',
+    JSON.stringify([C.parseYahooCandles(YJ).map((k) => [k.d, k.o, k.h, k.l, k.c, k.v]), C.candlesFromCloses([['2026-11-04', 7], ['x', 1], ['2026-11-03', 6]]).map((k) => [k.d, k.o, k.h, k.l, k.c, k.v])]),
+    JSON.stringify([[['2025-11-03', 10, 11, 9, 10.5, 100], ['2025-11-05', 12, 13, 11, 12.5, 300]], [['2026-11-03', 6, 6, 6, 6, 0], ['2026-11-04', 7, 7, 7, 7, 0]]]));
+  const K = C.parseFchartCandles(['20261103|11000|11200|10900|11100|10', '20261104|11100|11600|11000|11500|20', '20261105|11500|11500|11200|11220|30',
+    '20261111|10950|11050|10800|10890|40', '20261117|11300|11400|11250|11330|50', '20261120|11400|12100|11380|11440|60'].map((t) => `<item data="${t}" />`).join(''));
+  eq('#T16c 주봉(월요일 시작) · 월봉 = 첫 시가 · 최고 · 최저 · 마지막 종가 · 거래량 합 · 봉 = 첫 거래일(d)~마지막 거래일(end)',
+    JSON.stringify([C.groupCandles(K, 'week').map((k) => [k.d, k.end, k.o, k.h, k.l, k.c, k.v]), C.groupCandles(K, 'month').map((k) => [k.d, k.end, k.o, k.h, k.l, k.c, k.v]), C.groupCandles(K, 'day').length]),
+    JSON.stringify([[['2026-11-03', '2026-11-05', 11000, 11600, 10900, 11220, 60], ['2026-11-11', '2026-11-11', 10950, 11050, 10800, 10890, 40], ['2026-11-17', '2026-11-20', 11300, 12100, 11250, 11440, 110]],
+      [['2026-11-03', '2026-11-20', 11000, 12100, 10800, 11440, 210]], 6]));
+  eq('#T16d 이동평균(종가 단순 평균 · 앞쪽 n-1개 null) · 보이는 구간 최고·최저 봉 · 눈금 1·2·2.5·5×10ⁿ',
+    JSON.stringify([C.candleMA(K, 3), C.candleExtremes(K, 1, 4), C.niceTicks(7000, 11000, 4), C.niceTicks(0, 4200000, 2), C.niceTicks(1, 1)]),
+    JSON.stringify([[null, null, 11273.333333, 11203.333333, 11146.666667, 11220], { hi: { i: 1, v: 11600 }, lo: { i: 3, v: 10800 } }, [7000, 8000, 9000, 10000, 11000], [0, 2500000], []]));
+  const KM = C.tradeMarksFor(M, '0190G0', 'kr');
+  eq('#T16e 봉 위 깃발 = 매매 가격 자리(봉 고가·저가 안으로) · 휴장일 기록은 다음 봉 · 가격 없으면 종가 · 주봉은 그 주 봉에(같은 봉·같은 방향은 한 깃발)',
+    JSON.stringify([C.candleTradeDots(K, KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose]), C.candleTradeDots(C.groupCandles(K, 'week'), KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px)])]),
+    JSON.stringify([[[1, 'b', 120, 11512, 11512, false], [3, 'b', 80, 10800, 10000, false], [4, 'b', 30, 11250, 10000, false], [5, 's', 50, 12000, 12000, false]],
+      [[0, 'b', 120, 11512, 11512], [1, 'b', 80, 10800, 10000], [2, 'b', 30, 11250, 10000], [2, 's', 50, 12000, 12000]]]));
+  eq('#T16f 손상 입력에도 던지지 않음', JSON.stringify([C.parseFchartCandles(null), C.parseYahooCandles({}), C.candlesFromCloses('x'), C.groupCandles(null, 'week'), C.candleMA(null, 5), C.candleTradeDots(null, null), C.candleExtremes([], 0, 0)]),
+    JSON.stringify([[], [], [], [], [], [], null]));
+  const MV = stripComments(src('src/components/MobileView.tsx')), MSC = stripComments(src('src/components/MobileStockChart.tsx')), WQ = stripComments(src('src/watchlistQuote.ts'));
+  ok('#T17 휴대폰 화면 — 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades · 평균단가·현재가 = 잔고 줄 값 · 뒤로 가기 = 차트 → 잔고',
     /trades=\{activeTrades\}\s*\n\s*\/>/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
-    && /<MobileStockChart code=\{r\.code\} market=\{chartMarketOf\(r\)\} avg=\{r\.avg\} price=\{r\.price\} chg=\{r\.changeRate\} trades=\{trades\} C=\{C\} \/>/.test(MV)
+    && /chartMarketOf\(r\) && \(\s*<button type="button" onClick=\{\(\) => openChart\(r\.id\)\}/.test(MV)
+    && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} \/>/.test(MV)
+    && /if \(chartPushedRef\.current\) \{ chartPushedRef\.current = false; setChartId\(''\); return; \}\s*if \(!pushedRef\.current\) return;/.test(MV)
     && /r\.kind !== 'stock' \|\| !r\.code \|\| activeAccountType === 'gold' \|\| activeAccountType === 'crypto'/.test(MV));
-  ok('#T18 휴대폰 종목 차트 — 시세 이력은 fetchWatchDaily를 메모리에만(브라우저 저장소 없음) · 매매 = seriesTradeDots · 공용 깃발·창(계좌 줄 없음)',
-    /fetchWatchDaily\(market, code\)/.test(MSC) && /const dailyCache = new Map\(\);/.test(MSC) && !/localStorage|sessionStorage|saveDriveFile/.test(MSC)
-    && /seriesTradeDots\(win, tradeMarksFor\(trades, code, market\)\)/.test(MSC)
-    && /<TradeMarkShape cx=\{p\.cx\} cy=\{p\.cy\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC));
+  ok('#T18 휴대폰 종목 차트 — 일봉 = fetchWatchCandles(국내 fchart 600일 · 해외 야후 2년 · 못 받으면 종가) 메모리에만(브라우저 저장소 없음) · 깃발 = candleTradeDots · 공용 깃발·창(계좌 줄 없음) · 끌기·두 손가락은 그림만(touchAction none)',
+    /export async function fetchWatchCandles\(/.test(WQ) && /key: 'stock', code: c\.toUpperCase\(\), count: '600'/.test(WQ) && /parseFchartCandles\(await res\.text\(\)\)/.test(WQ)
+    && /range=2y&interval=1d/.test(WQ) && /candlesFromCloses\(await fetchWatchDaily\(market, c\)\)/.test(WQ)
+    && /fetchWatchCandles\(market, code\)/.test(MSC) && /const candleCache = new Map\(\);/.test(MSC) && !/localStorage|sessionStorage|saveDriveFile/.test(MSC)
+    && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
+    && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC)
+    && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
+    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses \} from '\.\/watchlistChart';/.test(WQ));
   ok('#T19 매매 창 = M-STOCK 모양(「일자 : …」 · 수량 소수 둘째 자리 · 국내 가격 원 단위) · 계좌 줄은 여러 계좌 차트만(계좌 차트는 acct={false})',
     /minimumFractionDigits: 2, maximumFractionDigits: 4/.test(TMK) && /\{acct && row\('계좌', m\.accts\.join\(', '\)\)\}/.test(TMK)
     && /t\.s\.market === 'kr' \? Math\.round\(t\.px\) : t\.px/.test(TMK) && /<span className="text-gray-200">\{label\} : <\/span>/.test(TMK)

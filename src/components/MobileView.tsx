@@ -3,7 +3,7 @@
 // ⚠️ PC 화면(App 본문)은 그대로 마운트된 채 이 덮개(z=MOBILE_Z) 아래에 있다 — 저장·시세·기록 효과가 PC와 똑같이 돈다.
 //    여기서는 같은 App 상태(통합 대시보드 ↔ 활성 계좌)와 같은 핸들러만 부른다. 숫자 계산 금지(src/mobileView.ts 머리말).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronDown, ChevronUp, ChevronRight, Camera, MoreHorizontal, Eye, EyeOff, Info, Check, RefreshCw, Monitor, LogOut } from 'lucide-react';
+import { ChevronLeft, ChevronDown, ChevronUp, ChevronRight, Camera, MoreHorizontal, Eye, EyeOff, Info, Check, RefreshCw, Monitor, LogOut, CandlestickChart } from 'lucide-react';
 import { PASTE_PHOTO_ACCEPT } from '../taxCalcPaste';
 import { platformOf } from '../brokerApps';
 import {
@@ -56,6 +56,7 @@ export default function MobileView({
   const [tab, setTab] = useState('accounts');
   const [more, setMore] = useState(false);
   const [openRow, setOpenRow] = useState('');
+  const [chartId, setChartId] = useState('');   // 종목 차트 화면(잔고 줄 id) — MobileStockChart
   const [rebal, setRebal] = useState(false);
   const scrollRef = useRef(null);
   const metaOrigRef = useRef(null);
@@ -87,9 +88,11 @@ export default function MobileView({
   detailRef.current = !showDashboard;
   const pushedRef = useRef(false);
   const ignorePopRef = useRef(false);
+  const chartPushedRef = useRef(false);   // 종목 차트 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 차트 → 잔고
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
+      if (chartPushedRef.current) { chartPushedRef.current = false; setChartId(''); return; }
       if (!pushedRef.current) return;
       pushedRef.current = false;
       setSheet('');
@@ -114,7 +117,21 @@ export default function MobileView({
   }, [showDashboard, activePortfolioId, rebal]);
 
   const toneColor = (n) => { const t = toneOf(n); return t === 'up' ? C.up : t === 'down' ? C.down : C.text; };
-  // 잔고 줄을 펼치면 종목 차트(평균단가·매수·매도 — 사용자 요청 2026-12-03). 주식 행만 · 금현물·코인 계좌 제외 · 해외 = us · 국내 코드만 kr.
+  // 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(사용자 영상 2026-12-03 — M-STOCK 잔고 → 종목 → 차트). 주식 행만 · 금현물·코인 계좌 제외 · 해외 = us · 국내 코드만 kr.
+  const openChart = (id) => {
+    setChartId(id);
+    if (!chartPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); chartPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  const closeChart = () => {
+    setChartId('');
+    if (chartPushedRef.current) {
+      chartPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  };
   const chartMarketOf = (r) => {
     if (!r || r.kind !== 'stock' || !r.code || activeAccountType === 'gold' || activeAccountType === 'crypto') return '';
     if (r.usd) return 'us';
@@ -152,6 +169,9 @@ export default function MobileView({
     ? mobileMergedHoldings(intHoldingsDonutData, holdingAccountNames(portfolios, activePortfolioId, activeTitle))
     : []), [tab, showDashboard, intHoldingsDonutData, portfolios, activePortfolioId, activeTitle]);
   const detail = useMemo(() => (showDashboard ? null : mobileHoldingRows(activeTotals?.calcPortfolio, activeAccountType)), [showDashboard, activeTotals, activeAccountType]);
+  // 차트 화면의 종목 = 지금 잔고 줄(시세가 바뀌면 현재가·등락률도 따라감) · 줄이 없어지면 닫힘.
+  const chartRow = chartId && !showDashboard ? ((detail?.rows || []).find(r => r.id === chartId && chartMarketOf(r)) || null) : null;
+  useEffect(() => { if (chartId && !chartRow) closeChart(); }, [chartId, chartRow]);
   const activeSummary = (portfolioSummaries || []).find(s => s.id === activePortfolioId) || null;
   const activeEval = activeSummary ? activeSummary.currentEval : (activeTotals?.totalEval || 0);
   const activePrincipal = activeSummary ? activeSummary.principal : 0;
@@ -484,7 +504,11 @@ export default function MobileView({
                         {r.changeRate != null && (
                           <span style={{ color: C.sub }}>전일대비 <span style={{ color: toneColor(r.changeRate) }}>{fmtPct(r.changeRate)}%</span> · 오늘 손익 <span style={{ color: toneColor(r.today) }}>{S(r.today)}원</span></span>
                         )}
-                        {chartMarketOf(r) && <MobileStockChart code={r.code} market={chartMarketOf(r)} avg={r.avg} price={r.price} chg={r.changeRate} trades={trades} C={C} />}
+                        {chartMarketOf(r) && (
+                          <button type="button" onClick={() => openChart(r.id)} style={{ ...RESET, marginTop: 4, height: 42, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, border: `1px solid ${C.line2}`, background: C.bg, color: C.text, fontSize: 14.5, fontWeight: 600 }}>
+                            <CandlestickChart size={18} aria-hidden="true" />차트
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -512,6 +536,10 @@ export default function MobileView({
           </div>
         )}
       </div>
+      {chartRow && (
+        <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
+          trades={trades} C={C} onClose={closeChart} />
+      )}
       </div>
 
       {sheet && sheetTitles[sheet] && (
