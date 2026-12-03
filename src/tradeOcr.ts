@@ -10,7 +10,7 @@ import { normName } from './holdingsPhoto.ts';
 import { nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike, learnedPhotoCode } from './etfBrand.ts';
 
 export interface OcrLineIn { text: string; conf: number; x0: number; y0: number; x1: number; y1: number }
-export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder';
+export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder' | 'curmix';
 export interface OcrTrade { rawDate: string; date: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; conf: number; flags: OcrFlag[]; src: string; guess?: boolean }
 export interface OcrParsed { trades: OcrTrade[]; header: boolean; title: string }
 
@@ -28,6 +28,7 @@ export const OCR_FLAG_TEXT: Record<OcrFlag, string> = {
   plcheck: '평가금액−매입금액이 손익 줄과 맞지 않음',
   cut: '사진 아래가 잘려 숫자가 없음',
   dateorder: '날짜가 앞뒤 줄과 이어지지 않음',
+  curmix: '외화 화면인데 금액의 소수점을 읽지 못함',
 };
 export const OCR_SELF_TOL = 0.01;   // 보유수량 × 평균단가 ≈ 매입금액(1% 안) — 숫자 하나를 잘못 읽으면 어긋난다
 
@@ -297,7 +298,7 @@ export function splitOcrTrades(trades: OcrTrade[]): { okText: string; checkText:
 // ── 잔고(보유) 화면 — MY자산·잔고처럼 종목마다 두 줄(종목명/주문가능·보유수량 · 평가손익/수익률 · 평가금액/매입금액 · 현재가/평균단가)이거나 한 줄 ──
 // 머리줄 낱말의 가로 자리로 칸을 잡고, 같은 가로 자리에 머리줄이 위아래 둘이면(평가금액 위 · 매입금액 아래) 종목 칸 안의 숫자도 위아래 차례로 나눈다.
 // fund = 펀드·디폴트옵션 카드(보유수량 없이 매입금액·평가금액만) · eval = 평가금액(카드형 화면)
-export interface OcrHold { code: string; name: string; qty: number; invest: number; avg: number; conf: number; flags: OcrFlag[]; cut?: boolean; ticker?: string; usd?: boolean; eval?: number; fund?: boolean }
+export interface OcrHold { code: string; name: string; qty: number; invest: number; avg: number; conf: number; flags: OcrFlag[]; cut?: boolean; ticker?: string; usd?: boolean; scr?: 'usd' | 'krw'; eval?: number; fund?: boolean }
 type HCol = 'name' | 'qty' | 'avail' | 'invest' | 'avg' | 'eval' | 'pl' | 'rate' | 'cur';
 const HHEAD: [RegExp, HCol][] = [
   [/^종목(명)?$/, 'name'],
@@ -455,7 +456,7 @@ export function classifyOcr(lines: OcrLineIn[]): 'orders' | 'holdings' | 'unknow
   return 'unknown';
 }
 
-export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name: string }[]): { holds: OcrHold[]; header: boolean } {
+export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name: string }[]): { holds: OcrHold[]; header: boolean; cur?: '' | 'usd' | 'krw' } {
   if (isCardLayout(lines || [])) return parseOcrCards(lines, cands);
   const ts = ptoks(lines || []);
   const heads = ts.filter(k => !k.lnum).map(k => ({ k, c: hheadOf(k.t) })).filter(x => x.c) as { k: PTok; c: HCol }[];
@@ -472,12 +473,31 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
   // 종목 이름 = 이름 낱말이 든 글줄 통째(「나스닥 100 코」의 100도 이름) · 위아래로 붙은 줄은 한 이름(키움: 「나스닥 100 코」/「어 프리미엄 인…」/「GPIQ」)
   const nameLi = new Set(body.filter(k => isWordy(k.t) && !hheadOf(k.t) && !/합계|총|예수금|평가|매매비용|현금/.test(k.t) && !isNum(k.t)).map(k => k.li));
   const nameLines = [...nameLi].map(li => lines[li]).sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  const nearestX = (k: PTok) => { let b = numCols[0], d = 9; for (const c of numCols) { const dd = Math.abs(c.xc - k.xc); if (dd < d) { d = dd; b = c; } } return b.xc; };
+  // 종목 사이 경계(사용자 사진 2026-12-03 키움 해외잔고 두 종목: 줄 간격이 좁아 「알파벳 A/GOOGL」과 「나스닥 100 코/어 프리미엄 인/GPIQ」가 한 이름으로 붙어
+  //   매입금액·매입가를 못 읽고 「원화 화면」으로 잘못 알렸다) — ① 보유수량 칸 숫자를 칸 층수(보유수량/가능수량 = 2)씩 묶은 사이 ② 이름 묶음이 티커 줄(GOOGL)로 끝남.
+  //   ①은 숫자 수가 층수의 배수이고, 묶음 사이 틈이 묶음 안 틈보다 좁지 않을 때만(숫자 하나를 놓치거나 층수를 잘못 세면 한 종목 이름을 가르게 된다).
+  //   층수 = 보유수량 칸 층수 — 그 머리줄 낱말을 못 읽었으면(「'가능수량」) 다른 칸(매입금액/평가금액)의 층수.
+  const qtyCol = numCols.find(c => c.c === 'qty');
+  const stackOf = (c: { xc: number }) => numCols.filter(d => Math.abs(d.xc - c.xc) < 0.07);
+  const qStack = qtyCol ? stackOf(qtyCol) : [];
+  const qXs = new Set(qStack.map(c => c.xc));
+  const qNums = qtyCol ? body.filter(k => isNum(k.t) && !nameLi.has(k.li) && qXs.has(nearestX(k))).sort((a, b) => a.yc - b.yc) : [];
+  const S = qStack.length > 1 ? qStack.length : Math.max(0, ...numCols.map(c => stackOf(c).length));
+  const rowCuts: number[] = [];
+  if (S > 1 && qNums.length >= 2 * S && qNums.length % S === 0) {
+    let inMax = 0, betMin = 9;
+    for (let i = 1; i < qNums.length; i++) { const g = qNums[i].yc - qNums[i - 1].yc; if (i % S === 0) betMin = Math.min(betMin, g); else inMax = Math.max(inMax, g); }
+    if (betMin >= 0.95 * inMax) for (let i = S; i < qNums.length; i += S) rowCuts.push((qNums[i - 1].yc + qNums[i].yc) / 2);
+  }
   const names: { t: string; y0: number; y1: number; yc: number; conf: number; h: number; parts: string[] }[] = [];
   for (const l of nameLines) {
     const last = names[names.length - 1];
     const h = l.y1 - l.y0, yc = (l.y0 + l.y1) / 2;
     if (last && Math.abs(last.yc - yc) < 0.5 * h) { last.parts[last.parts.length - 1] += ' ' + l.text.trim(); last.conf = Math.min(last.conf, l.conf); continue; }
-    if (last && l.y0 - last.y1 < 0.5 * Math.min(h, last.h)) { last.parts.push(l.text.trim()); last.y1 = Math.max(last.y1, l.y1); last.conf = Math.min(last.conf, l.conf); continue; }
+    const tickerEnd = !!last && last.parts.length > 1 && TICKER_RE.test(last.parts[last.parts.length - 1]);
+    const crossRow = !!last && rowCuts.some(c => last.yc < c && yc > c);
+    if (last && !tickerEnd && !crossRow && l.y0 - last.y1 < 0.5 * Math.min(h, last.h)) { last.parts.push(l.text.trim()); last.y1 = Math.max(last.y1, l.y1); last.conf = Math.min(last.conf, l.conf); continue; }
     names.push({ t: '', y0: l.y0, y1: l.y1, yc, conf: l.conf, h, parts: [l.text.trim()] });
   }
   for (const nm of names) {
@@ -495,6 +515,10 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
     if (ended) out[i] = true;
   }
   const nameToksLi = nameLi;
+  // 화면 통화 단추(키움 해외잔고 「외화」·「원화」 — 머리줄 위 외톨이 낱말). 「총 평가손익(원)」처럼 외화 화면에도 원화로 보이는 합계 줄은 보지 않는다.
+  const curWords = ts.filter(k => k.y1 < hb && /^(외화|원화)$/.test(k.t.replace(/[^가-힣]/g, '')) && k.t.replace(/[\s:·•.]/g, '').length <= 3);
+  const screenCur: '' | 'usd' | 'krw' = curWords.some(k => /외화/.test(k.t)) && !curWords.some(k => /원화/.test(k.t)) ? 'usd'
+    : curWords.some(k => /원화/.test(k.t)) && !curWords.some(k => /외화/.test(k.t)) ? 'krw' : '';
   const holds: OcrHold[] = [];
   names.forEach((nm, i) => {
     if (out[i]) return;
@@ -506,7 +530,6 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
     const lastPart = nm.parts[nm.parts.length - 1];
     const ticker = nm.parts.length > 1 && TICKER_RE.test(lastPart) ? lastPart : (TICKER_RE.test(nm.t) ? nm.t : '');
     const shownName = ticker && nm.parts.length > 1 ? nm.parts.slice(0, -1).reduce((acc, p) => (!acc ? p : /[가-힣]$/.test(acc) && /^[가-힣]/.test(p) ? acc + p : acc + ' ' + p), '').replace(/\.{2,}|…/g, '').trim() : nm.t;
-    const nearestX = (k: PTok) => { let b = numCols[0], d = 9; for (const c of numCols) { const dd = Math.abs(c.xc - k.xc); if (dd < d) { d = dd; b = c; } } return b.xc; };
     const valueOf = (key: HCol): { v: number; conf: number } | null => {
       const col = numCols.find(c => c.c === key);
       if (!col) return null;
@@ -529,14 +552,24 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
     if (conf < OCR_LOWCONF) flags.push('lowconf');
     const m = m0;
     if (!m) flags.push('noname');
-    // 외화 화면(키움 해외잔고 「외화」) — 매입금액이 소수(141,150.7800)로 보인다 · 원화 화면은 정수
-    holds.push({ code: m ? m.code : '', name: m ? m.name : shownName, qty: q.v, invest: inv ? inv.v : 0, avg: avg ? avg.v : 0, conf, flags, ticker, usd: !!((inv && inv.dec) || (avg && avg.dec)) });
+    // 통화(키움 해외잔고) — 외화 화면은 매입금액·매입가가 소수(141,150.7800) · 원화 화면은 정수(「원화」 단추 화면이면 원화).
+    //   금액을 하나도 못 읽은 줄은 모름(undefined — 「원화 화면」으로 세지 않는다). 화면 단추는 scr로 넘겨 해외 계좌만 splitUsdHolds에서 쓴다.
+    const money = !!((inv && inv.v > 0) || (avg && avg.v > 0));
+    const dec = !!((inv && inv.dec) || (avg && avg.dec));
+    const usd = money ? (screenCur === 'krw' ? false : dec) : undefined;
+    holds.push({ code: m ? m.code : '', name: m ? m.name : shownName, qty: q.v, invest: inv ? inv.v : 0, avg: avg ? avg.v : 0, conf, flags, ticker, usd, ...(screenCur ? { scr: screenCur } : {}) });
   });
-  return { holds, header: true };
+  return { holds, header: true, cur: screenCur };
+}
+// 해외 계좌(외화 화면만 넣는다) — 원화 줄(금액을 정수로 읽음 · usd === false)은 빼고 이름만 돌려준다(「원화 화면」 알림).
+//   금액을 못 읽은 줄(usd 모름)은 원화로 세지 않고 그대로 넘긴다(맞추기에서 '숫자를 못 읽어 그대로') · 「외화」 단추 화면인데 정수로 읽힌 줄 = 소수점을 놓친 것(curmix — 넣지 않음).
+export function splitUsdHolds(holds: OcrHold[]): { keep: OcrHold[]; krwNames: string[] } {
+  const fixed = holds.map(h => (!h.cut && h.usd === false && h.scr === 'usd' ? { ...h, usd: undefined, flags: [...h.flags, 'curmix' as OcrFlag] } : h));
+  return { keep: fixed.filter(h => h.cut || h.usd !== false), krwNames: fixed.filter(h => !h.cut && h.usd === false).map(h => h.ticker || h.code || h.name) };
 }
 // 사진으로 보유 맞추기(src/holdingsPhoto.ts parseHoldingsText)가 읽는 줄
 // 확인이 필요한 줄(글자 확신 낮음·자체 검사 어긋남·잘림)은 '잘림'으로 — 그 종목은 바꾸지 않는다.
-export const ocrHoldBad = (h: OcrHold) => !!h.cut || h.flags.includes('lowconf') || h.flags.includes('selfcheck') || h.flags.includes('plcheck');
+export const ocrHoldBad = (h: OcrHold) => !!h.cut || h.flags.includes('lowconf') || h.flags.includes('selfcheck') || h.flags.includes('plcheck') || h.flags.includes('curmix');
 // 펀드 카드 = 보유수량 '-' + 7번째 칸 평가금액(holdingsPhoto.parseHoldingsText가 펀드 줄로 읽는다)
 export const ocrHoldLine = (h: OcrHold) => ocrHoldBad(h)
   ? `보유 | ${h.code || h.ticker || '-'} | ${h.name} | 잘림`

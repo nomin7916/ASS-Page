@@ -15,7 +15,7 @@ import { searchKrStockCodes, fetchStockInfo } from '../api';
 import CodeSuggestList from './CodeSuggestList';
 import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
-import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan } from '../tradeOcr';
+import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
@@ -410,8 +410,8 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     // 해외 계좌 = 외화(USD) 화면만 — 원화 화면의 매입금액은 원화라 달러 원가로 쓸 수 없다(키움: 잔고 화면 「원화」 버튼을 눌러 「외화」로 바꿔 찍기)
     let krwShots = 0;
     if (usd) {
-      const keep = holds.filter(h => h.cut || h.usd);
-      const krwNames = holds.filter(h => !h.cut && !h.usd).map(h => h.ticker || h.code || h.name);
+      // 원화 = 금액을 정수로 읽은 줄만 — 금액을 못 읽은 줄은 원화로 세지 않는다(사용자 사진 2026-12-03: 두 종목 이름이 붙어 금액을 못 읽은 외화 화면을 「원화 화면」이라 알렸다)
+      const { keep, krwNames } = splitUsdHolds(holds);
       krwShots = holds.length - keep.length;
       holds.length = 0;
       holds.push(...keep);
