@@ -13,6 +13,7 @@
     "verify:tax-paste": "node scripts/verify-tax-paste.mjs",
     "verify:holdings-photo": "node scripts/verify-holdings-photo.mjs",
     "verify:etf-brand": "node scripts/verify-etf-brand.mjs",
+    "verify:seminar": "node scripts/verify-seminar.mjs",
     "verify:ai-chat": "node scripts/verify-ai-chat.mjs",
     "verify:ai-search": "node scripts/verify-ai-search.mjs",
     "verify:pc-ask": "node scripts/verify-pc-ask.mjs",

@@ -53,6 +53,7 @@ src/
 ├── brokerApps.ts        # 증권사 앱 열기(이 기기 localStorage 두 칸 — 계좌→앱 · 사용자가 더한 앱 12개까지): 처음 넷(M-STOCK·영웅문S#·한국투자·토스증권) + 「+」로 App Store·Play 링크·앱 주소(xxx://, http·javascript 거절) 더하기 · 아이폰 = App Store 화면(공개 스킴 없음, 토스만 supertoss://) · 안드로이드 = 패키지 intent · 사진 맞추기 창 = 이 계좌 앱 큰 단추(누른 앱이 이 계좌 앱) + 다른 앱 · 휴대폰·태블릿 위 카메라 = 이 창 · 돌아오면 카메라 칸이 빛남 (⚠️ import 0 · App Store 번호는 확인값 — verify:mobile-view #BA)
 ├── shareTarget.ts       # 안드로이드 「공유」로 캡처 받기: 홈 화면 앱(public/manifest.webmanifest share_target) → public/sw.js(POST /share-target만 · 캐시 없음)가 사진을 이 기기 Cache Storage에 잠깐 → 앱이 부팅 정착 뒤 takeSharedPhotos(꺼내며 지움 · 30분 넘으면 버림) → 휴대폰 화면이 계좌를 묻고 바로 읽기 · 서비스 워커는 안드로이드만 등록 (⚠️ import 0 — verify:mobile-view #SH가 sw.js를 그대로 돌린다)
 ├── uiTheme.ts           # 새 디자인(인디고 나이트) 시범: 관리자만 켬(UserInfoBar '새 디자인' 버튼)·이 기기 저장소 한 칸·?ui=classic 탈출 · 켜면 html.ui-indigo → index.css가 색만 바꿔 칠함(클래스는 그대로) (⚠️ import 0 — verify:ui-theme)
+├── seminarReports.ts    # 세미나 보고서 → 관리자 「노트북 LM 슬라이드」(2026-12-03): 드라이브 「[000]_세미나 보고서」 폴더(SEMINAR_FOLDER_ID) 이름 읽기(강연보고서_YYYYMMDD_제목 등)·로그인 때 스스로 더할 것(강연 · SEMINAR_SINCE 이후 · 목록에 없는 것)·지우기 = 숨김(gone — 드라이브 원본 안 지움 · 다시 안 더함)·보이는 줄끼리 자리 바꾸기 (⚠️ import 0 — verify:seminar)
 ├── config.ts            # UI_CONFIG, GOOGLE_CLIENT_ID, ADMIN_EMAIL
 ├── constants.ts         # INT_CATEGORIES, ACCOUNT_TYPE_CONFIG, 차트 키 상수
 ├── design.ts            # 디자인 토큰: BG, NOTIFY_CLASS, RULED_BG_STYLE, Z, BORDER
@@ -306,6 +307,15 @@ src/
 - 이력이 화면 기준가 날짜(navDate)보다 새로우면 현재가도 맞춘다(useStockData `fixNewer`). 기준가는 공개 자료라 코드별로 모든 사용자가 같이 쓴다.
 - 맥미니(늘 켜 둠)가 필요한 일은 `.claude/skills/mac-mini-remote/SKILL.md` 순서대로(클라우드 세션은 코워크에 예약 작업·대화를 못 만든다 — 2026-11-26).
 - ⚠️ 막힘을 속이지 않는다 — 서버 중계는 브라우저 흉내(UA·Referer 위조) 금지. 크롬 길은 사용자의 브라우저로 공개 화면을 읽는 것(쪽 사이 0.4초 · 150쪽까지). 검증: `verify:fund-feed`.
+
+## 세미나 보고서 → 노트북 LM 슬라이드 (`src/seminarReports.ts`, ⚠️ 회귀 주의 — 2026-12-03)
+
+- 사용자 요청: claude.ai 프로젝트가 만든 보고서를 드라이브 「[000]_세미나 보고서」 폴더에 두고 이 사이트(관리자 「노트북 LM 슬라이드」)와 학습 사이트 블로그 두 곳에 올린다.
+  프로젝트는 `강연보고서_YYYYMMDD_제목.html` 로 넣고 「링크가 있는 사람 보기」로 공유한다(`/api/study-material` 은 공개 파일만 읽는다).
+- 관리자 로그인 때 한 번(App `seminarSyncReady` — **설정 파일을 드라이브에서 읽었고(settingsReadOk) 정본이 있을 때만**. 읽기 전 빈 목록으로 쓰면 링크가 모두 지워진다)
+  폴더를 읽어(`listDriveFolderHtml` — drive.metadata.readonly) SEMINAR_SINCE 이후 강연 보고서 가운데 목록에 없는 것을 `/api/study-material` 로 읽어 보고(공개 확인 + `<title>`) 맨 위에 `kind:'seminar'` 로 더한다 → 학습자료 ON 사용자 알림(공지 ON 일 때).
+  관리자 접속(impersonation) 중엔 안 한다. 그 전 보고서·다른 종류는 카드의 「세미나 보고서」 칸에서 「추가」.
+- ⚠️ 세미나 링크를 지우면 `gone:true` 로 숨기기만 한다 — 드라이브 원본(보고서 폴더의 것)을 지우지 않고, 지운 표시가 있어야 다음 로그인에 다시 더해지지 않는다. 사용자 목록·알림은 `visibleNotebookLinks`. 자리 바꾸기는 보이는 줄끼리(createdAt). 검증: `verify:seminar`.
 
 ## 상세 문서 위치 (⚠️ 자동 로드 금지 — 이 절이 생긴 이유: 2026-10-18 CLAUDE.md가 916KB까지 커져 모든 세션이 시작과 동시에 작업 기억 한계에 걸려 압축만 반복했다)
 

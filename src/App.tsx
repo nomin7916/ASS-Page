@@ -18,7 +18,7 @@ import { RATE_RULES } from './rateSignals';
 import { MANUAL_INPUTS } from './rateAssets';
 import { normalizeAiKeys } from './aiProviders';
 import { searchHoldings } from './aiSearch';
-import { DRIVE_FILES, saveDriveFile, loadDriveFile, MAX_BACKUPS, findUserIndexFolder, saveVersionedBackup, uploadHtmlStudyMaterial, deleteDriveFileById, driveFileExists, updateDriveFileIfExists, getOrCreateAdminFolder } from './driveStorage';
+import { DRIVE_FILES, saveDriveFile, loadDriveFile, MAX_BACKUPS, findUserIndexFolder, saveVersionedBackup, uploadHtmlStudyMaterial, deleteDriveFileById, driveFileExists, updateDriveFileIfExists, getOrCreateAdminFolder, listDriveFolderHtml } from './driveStorage';
 import { ensureFundJobKeyFile } from './fundFeed';
 import { MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationBackupName } from './accountMigration';
 import PortfolioTable from './components/PortfolioTable';
@@ -121,7 +121,7 @@ import {
   buildHistDetailRows, EMPTY_HIST_DETAIL, buildQtyCloseMap,
   buildRebalTargetEntryFrom, sameRebalTargetEntry, upsertRebalTargetMemo,
   buildLadderTrade, upsertLadderTradeMemo, listLadderLogs, deleteLadderTrade,
-  normalizeHistPeriod,
+  normalizeHistPeriod, notebookNoticeMessage,
   normalizeRebalExtraQtyMap, normalizeRebalLinkMap, rebalExtraIntentKey, updateRebalAcctMap,
   isManualCashRow, manualCashEval,
 } from './utils';
@@ -131,6 +131,7 @@ import { DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSi
 import { buildHoldings, buildTradeMarks } from './watchlistChart';
 import { groupCategoryOf, sharedCategoryOf } from './userCategory';
 import { registerApiAuth } from './apiAuth';
+import { SEMINAR_FOLDER_ID, seminarReportsOf, seminarAutoAdds, seminarNewLinks, htmlTitleOf, addSeminarLink, linkedFileIds, visibleNotebookLinks, type SeminarReport } from './seminarReports';
 import { ACTIVITY_EVENTS, LOGIN_SCOPE, TOKEN_WANTED_MSG, isActivityMessage, freshTokenOf } from './sessionKeepAlive';
 import { isUiThemeEligible, resolveUiTheme, initialUiThemePref, writeUiThemePref, applyUiThemeToDocument } from './uiTheme';
 
@@ -326,7 +327,10 @@ export default function App() {
   const [fxSlotCount, setFxSlotCount] = useState(FX_MIN_SLOTS);
   const [dividendTaxHistory, setDividendTaxHistory] = useState<Record<string, any>>({});
   const [youtubeUrl, setYoutubeUrl] = useState('');
-  const [notebookLinks, setNotebookLinks] = useState<{title: string, url?: string, fileId?: string, createdAt: number}[]>([]);
+  const [notebookLinks, setNotebookLinks] = useState<{title: string, url?: string, fileId?: string, createdAt: number, kind?: string, gone?: boolean}[]>([]);
+  // 관리자 설정(app_settings.json)을 드라이브에서 제대로 읽은 뒤에만 세미나 보고서를 스스로 더한다 — 읽기 전 빈 목록으로 쓰면 링크가 모두 지워진다.
+  const [seminarSyncReady, setSeminarSyncReady] = useState(false);
+  const seminarSyncedRef = useRef(false);
   // 시장동향 리포트 — 유튜브 채널처럼 URL 하나. 저장 wire 포맷만 'reportLinks' 배열(위 헬퍼 주석 참조).
   const [reportUrl, setReportUrl] = useState('');
   // 자료 등록 시 사용자 공지 발송 여부 — 관리자 페이지 학습자료 섹션 헤더의 '공지 ON/OFF' 토글.
@@ -4152,7 +4156,7 @@ export default function App() {
     await deleteDriveFileById(token, fileId);
   };
 
-  const handleSetNotebookLinks = async (links: {title: string, url?: string, fileId?: string, createdAt: number}[]) => {
+  const handleSetNotebookLinks = async (links: {title: string, url?: string, fileId?: string, createdAt: number, kind?: string, gone?: boolean}[]) => {
     // 관리자 Drive가 정본 — Apps Script 상태와 무관하게 즉시 반영
     const err = await writeAppSettings({ notebookLinks: links });
     if (err) { notify(`학습자료 링크 저장 실패 — ${err}`, 'error'); return { ok: false, message: err }; }
@@ -4160,6 +4164,75 @@ export default function App() {
     const deployed = await deploySettingToSheet('notebookLinks', JSON.stringify(links));
     return { ok: true, warning: deployed ? undefined : SHEET_DEPLOY_WARN };
   };
+
+  // 세미나 보고서(src/seminarReports.ts) — 기다리는 사이 바뀐 목록·설정을 쓰도록 마지막 값을 ref 로 든다.
+  const nbLatestRef = useRef({ links: notebookLinks, set: handleSetNotebookLinks, notice: noticeFlags.notebook !== false });
+  nbLatestRef.current = { links: notebookLinks, set: handleSetNotebookLinks, notice: noticeFlags.notebook !== false };
+  const seminarCanWrite = () => !ADMIN_VIEW_EMAIL && !adminViewingAsRef.current && !!driveTokenRef.current
+    && authUser?.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const listSeminarReports = async (): Promise<SeminarReport[]> => {
+    const token = driveTokenRef.current;
+    if (!token) throw new Error('no-token');
+    return seminarReportsOf(await listDriveFolderHtml(token, SEMINAR_FOLDER_ID));
+  };
+  // 사용자 뷰어(/api/study-material)로 읽어 본다 — 읽히면 공개 공유가 된 것이고, <title> 을 링크 이름으로 쓴다.
+  const seminarPeek = async (fileId: string): Promise<{ ok: boolean; title: string | null }> => {
+    try {
+      const res = await fetch(`/api/study-material?id=${encodeURIComponent(fileId)}`);
+      if (!res.ok) return { ok: false, title: null };
+      return { ok: true, title: htmlTitleOf(await res.text()) };
+    } catch { return { ok: false, title: null }; }
+  };
+  const seminarNotify = (titles: string[]) => {
+    if (!nbLatestRef.current.notice) return;
+    for (const t of titles) callScript('sendNotification', { targetEmail: '__notebook__', message: notebookNoticeMessage(t), type: 'info' }).catch(() => {});
+  };
+  const handleSeminarList = async () => {
+    const reports = await listSeminarReports();
+    const links = nbLatestRef.current.links;
+    const have = linkedFileIds(links);
+    const gone = new Set(links.filter(l => l.gone && l.fileId).map(l => l.fileId as string));
+    return reports.map(r => ({ ...r, linked: have.has(r.fileId) && !gone.has(r.fileId), gone: gone.has(r.fileId) }));
+  };
+  const handleSeminarAdd = async (report: SeminarReport): Promise<{ ok: boolean; message?: string }> => {
+    if (!seminarCanWrite()) return { ok: false, message: '관리자 접속 중에는 저장하지 않습니다' };
+    const peek = await seminarPeek(report.fileId);
+    if (!peek.ok) return { ok: false, message: '읽지 못함 — 드라이브에서 「링크가 있는 사람 보기」로 공유' };
+    const links = nbLatestRef.current.links;
+    const next = addSeminarLink(links, report, peek.title, Date.now());
+    if (next === links) return { ok: true };
+    const r = await nbLatestRef.current.set(next);
+    if (!r?.ok) return { ok: false, message: (r as any)?.message };
+    if (!links.some(l => l.fileId === report.fileId)) seminarNotify([next[0].title]);
+    return { ok: true };
+  };
+
+  // 관리자 로그인 때 한 번 — SEMINAR_SINCE 이후의 강연 보고서를 목록 맨 위에 더한다(지운 것은 다시 더하지 않음).
+  useEffect(() => {
+    if (!seminarSyncReady || seminarSyncedRef.current) return;
+    seminarSyncedRef.current = true;
+    (async () => {
+      try {
+        if (!seminarCanWrite()) return;
+        const adds = seminarAutoAdds(nbLatestRef.current.links, await listSeminarReports());
+        if (adds.length === 0) return;
+        const ok: Array<{ report: SeminarReport; title: string | null }> = [];
+        for (const report of adds.slice(0, 10)) {
+          const peek = await seminarPeek(report.fileId);
+          if (peek.ok) ok.push({ report, title: peek.title });
+        }
+        if (ok.length === 0 || !seminarCanWrite()) return;
+        const links = nbLatestRef.current.links;
+        const fresh = ok.filter(x => !linkedFileIds(links).has(x.report.fileId));
+        if (fresh.length === 0) return;
+        const added = seminarNewLinks(fresh, links, Date.now());
+        const r = await nbLatestRef.current.set([...added, ...links]);
+        if (r?.ok) seminarNotify(added.map(l => l.title));
+      } catch (e) {
+        console.warn('[세미나 보고서] 자동 연결 실패:', e);
+      }
+    })();
+  }, [seminarSyncReady]);
 
   // 시장동향 리포트 URL — 유튜브 채널 링크와 동일한 '단일 URL 바로가기'.
   // ⚠️ 저장 키는 기존 'reportLinks'를 재사용한다(Apps Script 화이트리스트 — 재배포 불필요). 상세는
@@ -4447,6 +4520,8 @@ export default function App() {
           }
         } catch {}
       }
+
+      if (isAdmin && settingsReadOk && driveSettingsFound && !ADMIN_VIEW_EMAIL) setSeminarSyncReady(true);
 
       // 관리자 공지 확인 (관리자 본인 제외)
       if (authUser.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
@@ -5197,7 +5272,7 @@ export default function App() {
     return <>{cardWinFeeds}<Suspense fallback={<ScreenLoading />}><AdminPage adminEmail={authUser.email} onClose={() => {
       sessionStorage.removeItem(SESSION_KEY);
       window.location.reload();
-    }} onViewUser={handleAdminViewUser} onOpenPortal={() => { window.open(`${window.location.origin}/?adminPortal=1`, '_blank'); }} userAccessStatus={userAccessStatus} switching={adminSwitching} userLastSeen={userLastSeen} userDriveStatus={userDriveStatus} onRefreshUserSessions={handleRefreshUserSessions} onMigrationPreview={handleMigrationPreview} onMigrationApply={handleMigrationApply} youtubeUrl={youtubeUrl} onSetYoutubeUrl={handleSetYoutubeUrl} notebookLinks={notebookLinks} onSetNotebookLinks={handleSetNotebookLinks} reportUrl={reportUrl} onSetReportUrl={handleSetReportUrl} noticeFlags={noticeFlags} onSetNoticeFlags={handleSetNoticeFlags} onUploadStudyMaterial={handleUploadStudyMaterial} onDeleteStudyMaterialFile={handleDeleteStudyMaterialFile} /></Suspense></>;
+    }} onViewUser={handleAdminViewUser} onOpenPortal={() => { window.open(`${window.location.origin}/?adminPortal=1`, '_blank'); }} userAccessStatus={userAccessStatus} switching={adminSwitching} userLastSeen={userLastSeen} userDriveStatus={userDriveStatus} onRefreshUserSessions={handleRefreshUserSessions} onMigrationPreview={handleMigrationPreview} onMigrationApply={handleMigrationApply} youtubeUrl={youtubeUrl} onSetYoutubeUrl={handleSetYoutubeUrl} notebookLinks={notebookLinks} onSetNotebookLinks={handleSetNotebookLinks} reportUrl={reportUrl} onSetReportUrl={handleSetReportUrl} noticeFlags={noticeFlags} onSetNoticeFlags={handleSetNoticeFlags} onUploadStudyMaterial={handleUploadStudyMaterial} onDeleteStudyMaterialFile={handleDeleteStudyMaterialFile} onSeminarList={handleSeminarList} onSeminarAdd={handleSeminarAdd} /></Suspense></>;
   }
 
   // 관리자는 모든 feature 자동 허용 — 컴포넌트에 admin 여부를 별도로 전달하지 않아도 됨
@@ -5257,7 +5332,7 @@ export default function App() {
   const flowAccess = isAdminUser || userFeatures.flowEnabled;
   // 백테스트 접근 권한 — flowAccess와 완전히 같은 근거(관리자 본인이 영구 접근 불가가 되지 않게).
   const backtestAccess = isAdminUser || userFeatures.backtestEnabled;
-  const gatedNotebookLinks = notebookAccess ? notebookLinks : [];
+  const gatedNotebookLinks = notebookAccess ? visibleNotebookLinks(notebookLinks) : [];
   const gatedReportUrl = reportAccess ? reportUrl : '';
   // 옛 벨 이력에 남은 materialChannel:'report' 태그는 빈 배열 + null 채널로 떨어져 평문 표시된다(클릭 불가).
   const resolveMaterial = (channel, message, refCreatedAt) => resolveNoticeMaterial(

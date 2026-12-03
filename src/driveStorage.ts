@@ -461,6 +461,28 @@ export async function uploadHtmlStudyMaterial(
   return fileId;
 }
 
+// 폴더 안의 파일 목록(이름·고친 때 — .html 고르기는 seminarReports) — 관리자 「세미나 보고서」. drive.metadata.readonly 로 읽는다.
+export async function listDriveFolderHtml(
+  token: string,
+  folderId: string
+): Promise<Array<{ id: string; name: string; modifiedTime?: string; mimeType?: string }>> {
+  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  const out: Array<{ id: string; name: string; modifiedTime?: string; mimeType?: string }> = [];
+  let page = '';
+  for (let i = 0; i < 10; i++) {
+    const res = await fetch(
+      `${DRIVE_API}/files?q=${q}&spaces=drive&fields=nextPageToken,files(id,name,modifiedTime,mimeType)&orderBy=modifiedTime desc&pageSize=200${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) throw new Error(`[Drive] 폴더 목록 조회 실패 ${res.status}`);
+    const data = await res.json();
+    out.push(...(data.files || []));
+    if (!data.nextPageToken) break;
+    page = data.nextPageToken;
+  }
+  return out;
+}
+
 // fileId로 Drive 파일 삭제 (학습자료 링크 삭제 시 원본 정리, 실패 무시)
 export async function deleteDriveFileById(token: string, fileId: string): Promise<void> {
   try {

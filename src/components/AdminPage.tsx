@@ -4,6 +4,7 @@ import { LayoutDashboard } from 'lucide-react';
 import { APPROVED_SHEET_ID, ADMIN_EMAIL } from '../config';
 import { RULED_BG_STYLE, NOTIFY_HEX } from '../design';
 import { notebookNoticeMessage } from '../utils';
+import { SEMINAR_KIND_LABEL, visibleNotebookLinks, removeNotebookLink, moveVisibleLink, type SeminarReport } from '../seminarReports';
 import { callScript } from '../appsScript';
 import IntroSettingsCard from './IntroSettingsCard';
 
@@ -41,6 +42,8 @@ interface NotebookLink {
   url?: string;        // 외부 링크형 (새 탭)
   fileId?: string;     // HTML 학습자료형 (sandbox iframe 뷰어) — 관리자 Drive 공개 파일 id
   createdAt: number;
+  kind?: string;       // 'seminar' = 세미나 보고서 폴더의 보고서(src/seminarReports.ts)
+  gone?: boolean;      // 지운 세미나 보고서 — 목록에서 숨김(다시 더해지지 않게 표시만 남김)
 }
 
 // 설정 저장 결과. ⚠️ AdminPage는 early-return 전체화면이라 ConfirmDialog·알림 벨이 언마운트 상태이고
@@ -75,6 +78,9 @@ interface Props {
   youtubeUrl?: string;
   onSetYoutubeUrl?: (url: string) => Promise<SettingsSaveResult | void>;
   notebookLinks?: NotebookLink[];
+  // 세미나 보고서(드라이브 「[000]_세미나 보고서」) — 목록 읽기·더하기(src/seminarReports.ts)
+  onSeminarList?: () => Promise<Array<SeminarReport & { linked: boolean; gone: boolean }>>;
+  onSeminarAdd?: (report: SeminarReport) => Promise<{ ok: boolean; message?: string }>;
   onSetNotebookLinks?: (links: NotebookLink[]) => Promise<SettingsSaveResult | void>;
   reportUrl?: string;   // 시장동향 리포트 — YouTube 채널처럼 URL 하나(자료 목록 아님)
   onSetReportUrl?: (url: string) => Promise<SettingsSaveResult | void>;
@@ -141,7 +147,7 @@ function formatLastSeen(ts: number): { label: string; isOnline: boolean } {
   return { label: `${Math.floor(diff / 86400000)}일 전`, isOnline: false };
 }
 
-export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPortal, userAccessStatus = {}, switching = false, userLastSeen = {}, userDriveStatus = {}, onRefreshUserSessions, youtubeUrl = '', onSetYoutubeUrl, notebookLinks = [], onSetNotebookLinks, reportUrl = '', onSetReportUrl, noticeFlags = { notebook: true }, onSetNoticeFlags, onUploadStudyMaterial, onDeleteStudyMaterialFile, onMigrationPreview, onMigrationApply }: Props) {
+export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPortal, userAccessStatus = {}, switching = false, userLastSeen = {}, userDriveStatus = {}, onRefreshUserSessions, youtubeUrl = '', onSetYoutubeUrl, notebookLinks = [], onSetNotebookLinks, reportUrl = '', onSetReportUrl, noticeFlags = { notebook: true }, onSetNoticeFlags, onSeminarList, onSeminarAdd, onUploadStudyMaterial, onDeleteStudyMaterialFile, onMigrationPreview, onMigrationApply }: Props) {
   const [users, setUsers] = useState<ApprovedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [sessionRefreshing, setSessionRefreshing] = useState(false);
@@ -182,6 +188,10 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
   const [nbSaving, setNbSaving] = useState(false);
   const [deletingNbIds, setDeletingNbIds] = useState<Set<number>>(new Set());
   const [movingNbId, setMovingNbId] = useState<number | null>(null);
+  const [semList, setSemList] = useState<Array<SeminarReport & { linked: boolean; gone: boolean }> | null>(null);
+  const [semLoading, setSemLoading] = useState(false);
+  const [semError, setSemError] = useState('');
+  const [semBusy, setSemBusy] = useState<Record<string, string>>({});
   // HTML 학습자료 업로드 상태
   const [nbFileTitle, setNbFileTitle] = useState('');
   const [nbFile, setNbFile] = useState<File | null>(null);
@@ -476,13 +486,28 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
     setNbUploading(false);
   };
 
-  const handleMoveNotebookLink = async (index: number, direction: 'up' | 'down') => {
+  const loadSeminarList = async () => {
+    if (!onSeminarList) return;
+    setSemLoading(true);
+    setSemError('');
+    try { setSemList(await onSeminarList()); }
+    catch (e: any) { setSemError(String(e?.message || '').includes('no-token') ? 'Drive 인증이 필요합니다.' : '목록을 읽지 못했습니다.'); }
+    setSemLoading(false);
+  };
+  const handleAddSeminar = async (r: SeminarReport) => {
+    if (!onSeminarAdd) return;
+    setSemBusy(b => ({ ...b, [r.fileId]: '…' }));
+    const res = await onSeminarAdd(r);
+    setSemBusy(b => { const n = { ...b }; if (res.ok) delete n[r.fileId]; else n[r.fileId] = res.message || '실패'; return n; });
+    if (res.ok) setSemList(list => list ? list.map(x => x.fileId === r.fileId ? { ...x, linked: true, gone: false } : x) : list);
+  };
+
+  // 지운 세미나 보고서(gone)는 목록에서 숨기고 자리만 지킨다 — 보이는 줄끼리 자리를 바꾼다.
+  const handleMoveNotebookLink = async (createdAt: number, direction: 'up' | 'down') => {
     if (!onSetNotebookLinks) return;
-    const arr = [...notebookLinks];
-    const target = direction === 'up' ? index - 1 : index + 1;
-    if (target < 0 || target >= arr.length) return;
-    setMovingNbId(arr[index].createdAt);
-    [arr[index], arr[target]] = [arr[target], arr[index]];
+    const arr = moveVisibleLink(notebookLinks, createdAt, direction);
+    if (!arr) return;
+    setMovingNbId(createdAt);
     await onSetNotebookLinks(arr);
     setMovingNbId(null);
   };
@@ -491,9 +516,10 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
     if (!onSetNotebookLinks) return;
     setDeletingNbIds(prev => new Set([...prev, createdAt]));
     const target = notebookLinks.find(l => l.createdAt === createdAt);
-    await onSetNotebookLinks(notebookLinks.filter(l => l.createdAt !== createdAt));
+    // 세미나 보고서는 숨김 표시만 — 드라이브 원본은 보고서 폴더의 것이라 지우지 않고, 다시 더해지지 않게 표시를 남긴다
+    await onSetNotebookLinks(removeNotebookLink(notebookLinks, createdAt));
     // HTML 학습자료면 Drive 원본 파일도 정리 (비차단)
-    if (target?.fileId && onDeleteStudyMaterialFile) {
+    if (target?.fileId && target.kind !== 'seminar' && onDeleteStudyMaterialFile) {
       onDeleteStudyMaterialFile(target.fileId).catch(() => {});
     }
     setDeletingNbIds(prev => { const next = new Set(prev); next.delete(createdAt); return next; });
@@ -1577,8 +1603,48 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
               </div>
             )}
 
+            {/* 세미나 보고서 — 드라이브 「[000]_세미나 보고서」(src/seminarReports.ts) */}
+            {onSeminarList && (
+              <div className="space-y-2 pt-2 border-t border-gray-800">
+                <div className="flex items-center gap-2">
+                  <p className="text-gray-400 text-xs font-semibold flex-1">세미나 보고서</p>
+                  <button
+                    onClick={loadSeminarList}
+                    disabled={semLoading}
+                    className="flex items-center gap-1.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-gray-200 text-[11px] font-semibold py-1 px-3 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    {semLoading ? <><div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />읽는 중</> : (semList ? '새로고침' : '목록 보기')}
+                  </button>
+                </div>
+                {semError && <p className="text-red-400 text-[11px]">{semError}</p>}
+                {semList && (semList.length === 0 ? (
+                  <p className="text-gray-700 text-xs text-center py-1">보고서 없음</p>
+                ) : (
+                  <div className="rounded-lg border border-gray-700/40 overflow-y-auto max-h-48">
+                    {semList.map(r => (
+                      <div key={r.fileId} className="flex items-center gap-2 px-2 py-1.5 border-b border-gray-700/30 last:border-b-0 text-xs">
+                        <span className="text-gray-500 whitespace-nowrap">{r.date ? `${r.date.slice(0, 4)}.${r.date.slice(4, 6)}.${r.date.slice(6, 8)}` : ''}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-900/40 border border-amber-700/50 text-amber-300 text-[10px] font-semibold whitespace-nowrap">{SEMINAR_KIND_LABEL[r.kind]}</span>
+                        <span className="text-gray-200 flex-1 min-w-0 truncate" title={r.name}>{r.title}</span>
+                        {semBusy[r.fileId] && semBusy[r.fileId] !== '…' && <span className="text-red-400 text-[10px] max-w-[140px] truncate" title={semBusy[r.fileId]}>{semBusy[r.fileId]}</span>}
+                        {r.linked ? (
+                          <span className="text-emerald-400 text-[11px] font-semibold whitespace-nowrap">연결됨</span>
+                        ) : (
+                          <button
+                            onClick={() => handleAddSeminar(r)}
+                            disabled={semBusy[r.fileId] === '…'}
+                            className="bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-[11px] font-semibold py-0.5 px-2.5 rounded transition-colors whitespace-nowrap"
+                          >{semBusy[r.fileId] === '…' ? '…' : (r.gone ? '다시 추가' : '추가')}</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* 링크 목록 */}
-            {notebookLinks.length === 0 ? (
+            {visibleNotebookLinks(notebookLinks).length === 0 ? (
               <p className="text-gray-700 text-xs text-center py-2">등록된 링크가 없습니다.</p>
             ) : (
               <div className="rounded-lg overflow-hidden border border-gray-700/40" style={RULED_BG_STYLE}>
@@ -1595,17 +1661,22 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
                       </tr>
                     </thead>
                     <tbody>
-                      {notebookLinks.map((link, i) => {
+                      {visibleNotebookLinks(notebookLinks).map((link, i, shown) => {
                         const d = new Date(link.createdAt);
                         const dateStr = `${d.getFullYear()}.${String(d.getMonth()+1).padStart(2,'0')}.${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
                         const isBusy = movingNbId !== null || deletingNbIds.has(link.createdAt);
                         return (
-                          <tr key={link.createdAt} className={i < notebookLinks.length - 1 ? 'border-b border-gray-700/30' : ''}>
+                          <tr key={link.createdAt} className={i < shown.length - 1 ? 'border-b border-gray-700/30' : ''}>
                             <td className="px-2 py-1.5 text-center text-gray-600">{i + 1}</td>
                             <td className="px-2 py-1.5 text-gray-500 whitespace-nowrap">{dateStr}</td>
                             <td className="px-2 py-1.5 text-gray-200 font-medium max-w-[120px] truncate">{link.title}</td>
                             <td className="px-2 py-1.5 max-w-[160px]">
-                              {link.fileId ? (
+                              {link.fileId && link.kind === 'seminar' ? (
+                                <span className="inline-flex items-center gap-1 text-amber-300 text-[11px] font-semibold">
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-900/40 border border-amber-700/50">세미나</span>
+                                  <span className="text-gray-500">보고서</span>
+                                </span>
+                              ) : link.fileId ? (
                                 <span className="inline-flex items-center gap-1 text-violet-400 text-[11px] font-semibold">
                                   <span className="px-1.5 py-0.5 rounded bg-violet-900/40 border border-violet-700/50">HTML</span>
                                   <span className="text-gray-500">학습자료 파일</span>
@@ -1625,15 +1696,15 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
                             <td className="px-1 py-1.5 text-center">
                               <div className="flex flex-col items-center gap-0">
                                 <button
-                                  onClick={() => handleMoveNotebookLink(i, 'up')}
+                                  onClick={() => handleMoveNotebookLink(link.createdAt, 'up')}
                                   disabled={i === 0 || isBusy}
                                   className="text-gray-600 hover:text-gray-300 leading-none disabled:opacity-20 transition-colors px-0.5"
                                   style={{ fontSize: '9px' }}
                                   title="위로"
                                 >▲</button>
                                 <button
-                                  onClick={() => handleMoveNotebookLink(i, 'down')}
-                                  disabled={i === notebookLinks.length - 1 || isBusy}
+                                  onClick={() => handleMoveNotebookLink(link.createdAt, 'down')}
+                                  disabled={i === shown.length - 1 || isBusy}
                                   className="text-gray-600 hover:text-gray-300 leading-none disabled:opacity-20 transition-colors px-0.5"
                                   style={{ fontSize: '9px' }}
                                   title="아래로"
