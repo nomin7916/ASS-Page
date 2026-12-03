@@ -1163,3 +1163,47 @@ export function placeTradeMarks(marks: TradeMark[], dates: string[]): { date: st
   return [...agg.values()].sort((a, b) => a.date.localeCompare(b.date) || (a.side === 'b' ? -1 : 1))
     .map(e => ({ date: e.date, d: e.d, side: e.side, qty: e.qty, px: e.pq > 0 ? e.pw / e.pq : 0, accts: e.accts, est: e.est }));
 }
+
+/**
+ * 계좌 수익률 차트의 비교 종목 매수·매도 표시(사용자 요청 2026-12-03 — 종목 차트 창과 같은 ▲ 매수 · ▼ 매도, 누르면 일자·수량·가격).
+ * rows = 차트 행(`comp{n}Rate` = 선 높이 % · `comp{n}Point` = 종가), comps = compStocks(n = 배열 순서 + 1 — 꺼진 칩도 번호를 먹는다),
+ * trades = buildTradeMarks([이 계좌]), market = 'us'(해외 계좌) | 'kr'.
+ * 반환 = 켜진 비교 종목의 표시 [{ key, idx, date, y, m, px, byClose }] — 차트 창 tradeDots와 같은 규칙:
+ * 선이 있는 날짜에만(placeTradeMarks — 휴장일 기록은 다음 거래일 · 구간 밖 제외) · 가격이 없는 기록은 그날 종가(byClose) ·
+ * 수량 변화로 잡은 매수 가격이 그날 종가에서 30% 넘게 벗어나면 종가.
+ */
+export function compTradeDots(rows: any, comps: any, trades: any, market: any): any[] {
+  const list = Array.isArray(rows) ? rows : [];
+  const out: any[] = [];
+  (Array.isArray(comps) ? comps : []).forEach((c: any, i: number) => {
+    if (!c || typeof c !== 'object' || !c.active || typeof c.code !== 'string' || !c.code.trim()) return;
+    const marks = tradeMarksFor(trades, c.code, market);
+    if (!marks.length) return;
+    const rk = `comp${i + 1}Rate`, pk = `comp${i + 1}Point`;
+    const byDate = new Map<string, any>();
+    for (const r of list) {
+      if (!r || typeof r !== 'object' || typeof r.date !== 'string') continue;
+      const v = r[rk];
+      if (typeof v === 'number' && Number.isFinite(v)) byDate.set(r.date, r);
+    }
+    placeTradeMarks(marks, [...byDate.keys()].sort()).forEach((m, j) => {
+      const r = byDate.get(m.date);
+      const p = r[pk];
+      const close = typeof p === 'number' && Number.isFinite(p) && p > 0 ? p : 0;
+      const odd = m.est && m.px > 0 && close > 0 && Math.abs(m.px / close - 1) > 0.3;
+      out.push({ key: `tm-${i}-${j}`, idx: i, date: m.date, y: r[rk], m, px: m.px > 0 && !odd ? m.px : close, byClose: !(m.px > 0) || !!odd });
+    });
+  });
+  return out;
+}
+
+/**
+ * 관심종목 미니차트의 매수·매도 자리(사용자 요청 2026-12-03 — 내 계좌에 있는 종목이면 표시).
+ * dates = 미니차트 종가 배열과 같은 순서의 날짜(오름차순). 반환 = [{ i(종가 배열 자리), side, qty, d }] — 같은 날·같은 방향은 한 점(placeTradeMarks).
+ */
+export function sparkTradeMarks(marks: TradeMark[], dates: any): { i: number; side: 'b' | 's'; qty: number; d: string }[] {
+  const ds = Array.isArray(dates) ? dates : [];
+  const at = new Map<string, number>();
+  ds.forEach((d: any, i: number) => { if (typeof d === 'string' && !at.has(d)) at.set(d, i); });
+  return placeTradeMarks(marks, ds).map((m) => ({ i: at.get(m.date) as number, side: m.side, qty: m.qty, d: m.d })).filter((x) => Number.isInteger(x.i));
+}

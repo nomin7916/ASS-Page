@@ -1212,7 +1212,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
 
   // ── 미니차트 클릭 배선 ──
   ok('#G83 미니차트는 버튼 안에 있고 클릭하면 openChartWindow(s, q)',
-    /onClick=\{\(\) => openChartWindow\(s, q\)\}[\s\S]{0,700}?<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} \/>\s*\n\s*<\/button>/.test(P));
+    /onClick=\{\(\) => openChartWindow\(s, q\)\}[\s\S]{0,700}?<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} \/>\s*\n\s*<\/button>/.test(P));
   {
     const m = P.match(/const openChartWindow = \(s, q\) => \{[\s\S]*?\n  \};/);
     const body = m ? m[0] : '';
@@ -1332,7 +1332,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   ok('#G98 미니차트 매입가 = 계좌마다 한 선(holdingsFor → holdAvgs) · 전 계좌 매입가로 holdingLayout(40%) 눈금/가장자리 결정',
     /const hold = holdingsFor\(holdings, s\.code, s\.market\);/.test(P)
     && /const holdAvgs = \(hold\) => hold\.map\(\(h\) => \(\{ v: h\.avg, color: HOLD_COLOR \}\)\);/.test(P)
-    && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} \/>/.test(P)
+    && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} \/>/.test(P)
     && /holdingLayout\(min, max, lv\.map\(\(a\) => a\.v\), 0\.4\)/.test(P)
     && !/<Sparkline[^>]*\savg=/.test(P));
   ok('#G99 차트 창 매입가 선 — 계좌마다(holdingsFor) · 수익률 보기는 holdingPct · 눈금마다 holdingLayout(40% — 미니차트와 같은 규칙)',
@@ -1359,7 +1359,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
       /const activeHoldings = useMemo\(\s*\n\s*\(\) => \(activePortfolio \? buildHoldings\(\[\{ \.\.\.activePortfolio, isTest: false \}\]\) : \{\}\),\s*\n\s*\[activePortfolio\],/.test(A)
       && /<PortfolioChart[\s\S]*?compHoldings=\{activeHoldings\}[\s\S]*?\/>/.test(A));
     ok('#G99e 계좌 차트 — compAvgLines(차트 행·비교 종목·이 계좌 보유분·해외면 us) · 비교 종목 선과 같은 표시 조건',
-      /import \{ compAvgLines \} from '\.\.\/watchlistChart';/.test(PCraw)
+      /import \{ compAvgLines, compTradeDots \} from '\.\.\/watchlistChart';/.test(PCraw)
       && /const avgLines = showCompLines \? compAvgLines\(finalChartData, compStocks, compHoldings, isOverseas \? 'us' : 'kr', leftLevelKeys\) : \[\];/.test(PC)
       && /\{showCompLines && compStocks\.map\(\(comp, idx\) =>/.test(PC)
       && /\.\.\.\(showCompLines \? compStocks\.map\(\(c, i\) => \(c\.active \? `comp\$\{i \+ 1\}Rate` : ''\)\)\.filter\(Boolean\) : \[\]\),/.test(PC));
@@ -1437,7 +1437,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   const CW = stripComments(CHART);
   const SDc = stripComments(SD);
   ok('#G100 관심종목: 조회 실패 시 krCodeWithZeros 후보를 국내로 다시 묻고 맞으면 행을 고친다(해외 판정은 후보 먼저)',
-    /krCodeWithZeros, holdingWatchStocks, pickTradeMarks,\r?\n\} from '\.\.\/watchlistChart';/.test(POPUP)
+    /krCodeWithZeros, holdingWatchStocks, pickTradeMarks,\r?\n\s*tradeMarksFor, sparkTradeMarks,\r?\n\} from '\.\.\/watchlistChart';/.test(POPUP)
     && /const zero = readOnly \|\| stock\.virtual \? '' : krCodeWithZeros\(stock\.code\);/.test(P)
     && /if \(zero && stock\.market === 'us'\) \{\s*\n\s*const dz = await fetchWatchQuote\('kr', zero\);\s*\n\s*if \(dz\) \{ repairStockCode\(stock, zero, dz\); return; \}/.test(P)
     && /if \(!d && zero && stock\.market !== 'us'\) \{\s*\n\s*const dz = await fetchWatchQuote\('kr', zero\);\s*\n\s*if \(dz\) \{ repairStockCode\(stock, zero, dz\); return; \}/.test(P));
@@ -1555,7 +1555,52 @@ if (C) {
     && /normalizeTradeMarks\(d\.trades\)/.test(WIN) && /trades=\{trades\}/.test(WIN)
     && /normalizeTradeMarks, tradeMarksFor, placeTradeMarks/.test(CH) && /const tm = normalizeTradeMarks\(d\.trades\);/.test(CH)
     && /marks: tradeMarksFor\(trades, s\.code, s\.market\)/.test(CH) && /<TradeMarkShape /.test(CH) && /<TradeMarkPop /.test(CH)
-    && !/localStorage|sessionStorage/.test(CH.slice(CH.indexOf('function TradeMarkShape'))));
+    && /import \{ TradeMarkShape, TradeMarkPop \} from '\.\/TradeMarks';/.test(CH) && !/function TradeMarkShape|function TradeMarkPop/.test(CH));
+  const TMK = src('src/components/TradeMarks.tsx');
+  ok('#T8 매매 표시 모양·창은 TradeMarks 한 곳(차트 창·계좌 차트 공용) — 누름·놓음·두 번 누름은 차트 구간 선택으로 안 넘긴다 · 브라우저 저장소 없음',
+    /export function TradeMarkShape\(/.test(TMK) && /export function TradeMarkPop\(/.test(TMK) && /export const MARK_COLOR = \{ b: '#ef4444', s: '#3b82f6' \};/.test(TMK)
+    && /onMouseDown=\{stop\} onMouseUp=\{stop\} onDoubleClick=\{stop\}/.test(TMK) && !/localStorage|sessionStorage/.test(TMK));
+
+  // ── 계좌 수익률 차트(비교 종목)·관심종목 미니차트의 매수·매도 표시(사용자 요청 2026-12-03) ──
+  const rows = [
+    { date: '2026-11-03', comp1Rate: 0, comp1Point: 11000, comp2Rate: 0, comp2Point: 100 },
+    { date: '2026-11-04', comp1Rate: 1, comp1Point: 11110, comp2Rate: null },
+    { date: '2026-11-05', comp1Rate: 2, comp1Point: 11220 },
+    { date: '2026-11-11', comp1Rate: -1, comp1Point: 10890 },
+    { date: '2026-11-17', comp1Rate: 3, comp1Point: 11330 },
+    { date: '2026-11-20', comp1Rate: 4, comp1Point: 11440 },
+    { date: '2026-11-21', comp1Rate: 5, comp1Point: 11550 }];
+  const AM = C.buildTradeMarks([PF[0]]);
+  const D = C.compTradeDots(rows, [{ code: '0190G0', active: true }, { code: '0190G0', active: false }], AM, 'kr');
+  eq('#T9 계좌 차트 — 켜진 비교 종목 선 위(comp{n}Rate)에 놓기 · 가격 없는 기록은 그날 종가 · 꺼진 칩은 번호만 먹고 표시 없음',
+    JSON.stringify(D.map((t) => [t.idx, t.date, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose])),
+    JSON.stringify([[0, '2026-11-04', 'b', 120, 1, 11512, false], [0, '2026-11-11', 'b', 80, -1, 10000, false], [0, '2026-11-17', 'b', 30, 3, 10000, false], [0, '2026-11-20', 's', 50, 4, 12000, false]]));
+  const D2 = C.compTradeDots([{ date: '2026-11-10', comp2Rate: 0, comp2Point: 20000 }], [{ code: 'X', active: true }, { code: '0190G0', active: true }],
+    { '0190G0': [{ d: '2026-11-10', side: 'b', qty: 3, px: 5000, acct: 'a', cur: 'KRW', est: 1 }, { d: '2026-11-10', side: 's', qty: 1, px: 0, acct: 'a', cur: 'KRW' }] }, 'kr');
+  eq('#T10 수량 변화로 잡은 매수 가격이 종가에서 30% 넘게 벗어나면 종가 · 매도 가격 없으면 종가 · 번호 = 배열 자리 + 1',
+    JSON.stringify(D2.map((t) => [t.idx, t.m.side, t.px, t.byClose])), JSON.stringify([[1, 'b', 20000, true], [1, 's', 20000, true]]));
+  eq('#T11 해외 계좌 차트(us)엔 원화 매매 없음 · 손상 입력에도 던지지 않고 빈 배열',
+    JSON.stringify([C.compTradeDots(rows, [{ code: '0190G0', active: true }], AM, 'us').length, C.compTradeDots(null, null, null, 'kr').length, C.compTradeDots(rows, [null, 'x', { active: true }], AM, 'kr').length]),
+    JSON.stringify([0, 0, 0]));
+  const SP = C.sparkTradeMarks(C.tradeMarksFor(M, '0190G0', 'kr'), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-11', '2026-11-17', '2026-11-20']);
+  eq('#T12 미니차트 — 종가 배열 자리(i)에 놓기 · 휴장일 기록은 다음 거래일 · 구간 밖 제외',
+    JSON.stringify(SP.map((m) => [m.i, m.side, m.qty])), JSON.stringify([[1, 'b', 120], [3, 'b', 80], [4, 'b', 30], [5, 's', 50]]));
+  eq('#T12b 미니차트 — 날짜 없음·손상 입력이면 빈 배열', JSON.stringify([C.sparkTradeMarks(C.tradeMarksFor(M, '0190G0', 'kr'), []), C.sparkTradeMarks(null, null)]), JSON.stringify([[], []]));
+  const PCT = stripComments(src('src/components/PortfolioChart.tsx'));
+  ok('#T13 배선 — 앱은 이 계좌만 buildTradeMarks → 계좌 차트 compTrades → compTradeDots(비교 종목 선과 같은 표시 조건) → ReferenceDot + 공용 모양·창',
+    /const activeTrades = useMemo\(\s*\n\s*\(\) => \(activePortfolio \? buildTradeMarks\(\[\{ \.\.\.activePortfolio, isTest: false \}\]\) : \{\}\),\s*\n\s*\[activePortfolio\],/.test(APP)
+    && /<PortfolioChart[\s\S]*?compTrades=\{activeTrades\}[\s\S]*?\/>/.test(APP)
+    && /showCompLines \? compTradeDots\(finalChartData, compStocks, compTrades, isOverseas \? 'us' : 'kr'\) : \[\]/.test(PCT)
+    && /import \{ TradeMarkShape, TradeMarkPop \} from '\.\/TradeMarks';/.test(PCT)
+    && /<ReferenceDot key=\{t\.key\} x=\{t\.date\} y=\{t\.y\} yAxisId="left"/.test(PCT) && /<TradeMarkPop pop=\{markPop\}/.test(PCT));
+  const iCompL = PCT.indexOf('dataKey={`comp${idx + 1}Rate`}'), iDot = PCT.indexOf('tradeDots.map((t) =>'), iDimL = PCT.indexOf('CHART_SELECTION.dimFill');
+  ok('#T14 계좌 차트 — 매매 표시는 비교 종목 선 뒤 · 구간 선택 딤 앞(paint 순서 = 선언 순서)', iCompL > 0 && iDot > iCompL && iDimL > iDot);
+  const POPS = stripComments(POP);
+  ok('#T15 관심종목 미니차트 — 기간 종가 날짜(dates)와 앱 탭 매매(trades)로 sparkTradeMarks → Sparkline marks(차트 창과 같은 색)',
+    /dates: win\.map\(\(\[dt\]\) => dt\),/.test(POPS)
+    && /const tm = v\.dates \? sparkTradeMarks\(tradeMarksFor\(trades, s\.code, s\.market\), v\.dates\) : \[\];/.test(POPS)
+    && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} \/>/.test(POPS)
+    && /import \{ MARK_COLOR \} from '\.\/TradeMarks';/.test(POPS) && /fill=\{MARK_COLOR\[m\.side\]\}/.test(POPS));
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} verify:watchlist — ${pass} passed, ${fail} failed\n`);

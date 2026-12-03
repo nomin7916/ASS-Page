@@ -3845,6 +3845,11 @@ export default function App() {
     () => (activePortfolio ? buildHoldings([{ ...activePortfolio, isTest: false }]) : {}),
     [activePortfolio],
   );
+  // 계좌 수익률 차트 — 비교 종목 중 이 계좌에서 사고판 종목의 매수 ▲·매도 ▼ 표시(사용자 요청 2026-12-03). 같은 buildTradeMarks 한 곳.
+  const activeTrades = useMemo(
+    () => (activePortfolio ? buildTradeMarks([{ ...activePortfolio, isTest: false }]) : {}),
+    [activePortfolio],
+  );
 
   // ── 관심종목 브릿지 ──
   const postToWatchlistWin = (msg) => {
@@ -5759,6 +5764,7 @@ export default function App() {
             compStocks={compStocks}
             setCompStocks={setCompStocks}
             compHoldings={activeHoldings}
+            compTrades={activeTrades}
             userFeatures={effectiveUserFeatures}
             finalChartData={finalChartData}
             effectiveShowIndicators={effectiveShowIndicators}

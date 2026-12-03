@@ -7,7 +7,9 @@ import { detectMarket, fetchWatchQuote, fetchWatchDaily, fetchWatchIntraday, fet
 import {
   periodCutoff, watchPeriodWindow, windowRate, stockDetailUrl, stockChartUrl, stockChartWindowName, chartPeriodFromWatch,
   holdingsFor, holdingAvg, holdingLayout, pickHoldings, holdingCatalog, krCodeWithZeros, holdingWatchStocks, pickTradeMarks,
+  tradeMarksFor, sparkTradeMarks,
 } from '../watchlistChart';
+import { MARK_COLOR } from './TradeMarks';
 import { WATCH_RECENT_ID, WATCH_HOLD_ID, isAutoWatchGroup, manualWatchGroupIds, reorderManualWatchGroups, WATCH_CUSTOM_PERIOD, DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize, resizeWatchRect, watchSizeAfterResize, watchHighlightOf, nextWatchHighlight, toggleWatchHighlight, clearWatchHighlights } from '../watchlistGroups';
 
 // FloatingCalculator와 동일 규칙의 비차단·이동 가능 플로팅 패널.
@@ -99,6 +101,8 @@ const detailUrl = stockDetailUrl;
 
 // 보유 종목 매입가 표시색(미니차트 점선 · '보유' 표시) — 시세 선의 빨강·파랑과 헷갈리지 않는 호박색.
 const HOLD_COLOR = '#fbbf24';
+// 미니차트 매매 툴팁 수량(모듈 상수 — 행마다 만들지 않는다).
+const FMT_TRADE_QTY = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
 
 // 최근 종가 미니 라인차트(인라인 SVG — 행마다 recharts 컨테이너를 쓰지 않아 가벼움).
 // 상승 red / 하락 blue (한국식). 데이터 2점 미만이면 빈칸.
@@ -107,7 +111,8 @@ const HOLD_COLOR = '#fbbf24';
 // avgs = 보유 매입가 점선 `[{ v, color }]`(포트폴리오 테이블 구매단가 — **계좌마다 한 줄**, 합산하지 않는다).
 //   배열 뒤쪽이 위에 그려진다. 매입가가 시세와 멀어 눈금을 넓히면 시세 선이 높이의 40% 미만으로 눌리는
 //   경우엔 넓히지 않고 위·아래 가장자리에 성긴 점선으로만 표시한다(holdingLayout — 종목 차트 창과 같은 40% 규칙).
-function Sparkline({ points, rate, avgs = [], width = 56, height = 20 }) {
+// marks = 내 계좌 매매 `[{ i(points 자리), side }]`(watchlistChart.sparkTradeMarks) — 매수 ▲(빨강, 점 아래) · 매도 ▼(파랑, 점 위), 차트 창과 같은 색.
+function Sparkline({ points, rate, avgs = [], marks = [], width = 56, height = 20 }) {
   if (!Array.isArray(points) || points.length < 2) return <div style={{ width, height }} className="shrink-0" />;
   let min = Math.min(...points);
   let max = Math.max(...points);
@@ -125,8 +130,9 @@ function Sparkline({ points, rate, avgs = [], width = 56, height = 20 }) {
   const d = points
     .map((v, i) => `${i === 0 ? 'M' : 'L'}${(i * stepX).toFixed(1)},${(pad + h - ((v - min) / range) * h).toFixed(1)}`)
     .join(' ');
+  const mk = Array.isArray(marks) ? marks : [];
   return (
-    <svg width={width} height={height} className="shrink-0" style={{ display: 'block' }}>
+    <svg width={width} height={height} className="shrink-0" style={{ display: 'block', overflow: mk.length ? 'visible' : undefined }}>
       {lv.map((a, i) => {
         const pin = avgLay.pins[i];
         const y = pin === '' ? pad + h - ((a.v - min) / range) * h : pin === 'top' ? 0.5 : pin === 'bottom' ? height - 0.5 : null;
@@ -136,6 +142,12 @@ function Sparkline({ points, rate, avgs = [], width = 56, height = 20 }) {
         );
       })}
       <path d={d} fill="none" stroke={stroke} strokeWidth={1} strokeLinejoin="round" strokeLinecap="round" />
+      {mk.map((m, k) => {
+        const v = points[m.i];
+        if (typeof v !== 'number' || !Number.isFinite(v) || (m.side !== 'b' && m.side !== 's')) return null;
+        const x = m.i * stepX, y = pad + h - ((v - min) / range) * h, dir = m.side === 'b' ? 1 : -1;
+        return <polygon key={k} points={`${x},${y + dir * 1.5} ${x + 2.8},${y + dir * 6} ${x - 2.8},${y + dir * 6}`} fill={MARK_COLOR[m.side]} stroke="#0b1120" strokeWidth={0.6} />;
+      })}
     </svg>
   );
 }
@@ -722,6 +734,7 @@ export default function WatchlistPopup({
       const ok = rate != null;
       out[s.code] = {
         points: win.map(([, c]) => c),
+        dates: win.map(([dt]) => dt),        // 미니차트 매수·매도 자리(sparkTradeMarks) — points와 같은 순서
         // 2점 미만이면 '데이터 부족' → null. 0.00%로 단언하지 않는다(변동 없음과 구분 불가해짐).
         rate,
         from: first || null,
@@ -783,6 +796,8 @@ export default function WatchlistPopup({
   const fmtQty = (n) => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 }).format(n);
   // 미니차트 점선 = 계좌마다의 매입가(호박색). ⚠️ 합산 값 하나로 긋지 않는다(사용자 요청 2026-10-30 — 계좌별 평균단가).
   const holdAvgs = (hold) => hold.map((h) => ({ v: h.avg, color: HOLD_COLOR }));
+  // 미니차트 매수·매도(내 계좌 매매 기록 — 앱 탭 buildTradeMarks) · 툴팁엔 최근 6건.
+  const tradeTitle = (tm, market) => (tm.length ? `\n${tm.slice(-6).map((m) => `${m.d.slice(2).replace(/-/g, '/')} ${m.side === 'b' ? '매수' : '매도'} ${FMT_TRADE_QTY.format(m.qty)}${market === 'fund' ? '좌' : '주'}`).join('\n')}` : '');
   const holdTitle = (s, hold, q) => {
     const px = q ? Number(q.price) : 0;
     const lines = hold.map((h) => {
@@ -1390,6 +1405,7 @@ export default function WatchlistPopup({
                   const v = viewByCode[s.code] || {};   // 차트·등락율·툴팁 공용(단일 소스)
                   const hold = holdingsFor(holdings, s.code, s.market);   // 포트폴리오 테이블에 있는 종목(계좌별)
                   const held = hold.length > 0;
+                  const tm = v.dates ? sparkTradeMarks(tradeMarksFor(trades, s.code, s.market), v.dates) : [];   // 내 계좌 매수·매도
                   const st = status[s.code];
                   const isDragging = dragId === s.id;
                   const dropTop = canReorder && dragId != null && !isDragging && dragOverIndex === idx;
@@ -1462,10 +1478,10 @@ export default function WatchlistPopup({
                         {/* 미니차트 클릭 = 이 종목의 비교 차트를 별도 브라우저 창으로(시세 반영 수익률 차트) */}
                         <button
                           onClick={() => openChartWindow(s, q)}
-                          title={`${q?.name || s.name || s.code} — 클릭하면 종목 비교 차트를 새 창으로 엽니다(계좌마다의 매입가 점선 포함)${held ? `\n${holdTitle(s, hold, q)}` : ''}`}
+                          title={`${q?.name || s.name || s.code} — 클릭하면 종목 비교 차트를 새 창으로 엽니다(계좌마다의 매입가 점선 포함)${held ? `\n${holdTitle(s, hold, q)}` : ''}${tradeTitle(tm, s.market)}`}
                           className="shrink-0 rounded cursor-pointer hover:bg-white/[0.07] hover:ring-1 hover:ring-gray-600 transition"
                         >
-                          <Sparkline points={v.points || []} rate={v.rate} avgs={holdAvgs(hold)} />
+                          <Sparkline points={v.points || []} rate={v.rate} avgs={holdAvgs(hold)} marks={tm} />
                         </button>
                         <button
                           onClick={() => viewStock(s, q)}

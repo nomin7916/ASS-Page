@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-03 — 계좌 차트 비교 종목·관심종목 미니차트에도 매수 ▲·매도 ▼ 표시
+
+- 사용자 신고: 계좌 수익률 차트(「AI일반 증권」 — 비교 종목 TIGER 반도체TOP10커버드콜액티브·KODEX 반도체타겟위클리커버드콜)에 매수·매도 표시가 없다 ·
+  관심종목 보기에도 내 계좌에 있는 종목이면 표시해 달라(종목 차트 창에는 2026-12-02부터 있었다).
+- 계좌 차트: App `activeTrades` = buildTradeMarks([이 계좌]) → PortfolioChart `compTrades` → `compTradeDots`(비교 종목 선 `comp{n}Rate` 위 · 차트 창 tradeDots와 같은 규칙 — 가격 없으면 그날 종가 · 수량 변화 매수가 종가에서 30% 넘게 벗어나면 종가) → ReferenceDot + 공용 모양 · 누르면 일자·수량·가격·계좌 · 머리줄 「매매」 켜기/끄기(매매가 있을 때만).
+- 관심종목 미니차트: 기간 종가 날짜(`viewByCode.dates`) + 앱 탭 매매(trades) → `sparkTradeMarks` → 작은 ▲(빨강, 점 아래)·▼(파랑, 점 위) · 미니차트 툴팁에 최근 6건 · 1일(장중)은 날짜가 없어 표시 없음.
+- 모양·창은 `src/components/TradeMarks.tsx` 한 곳으로 옮김(차트 창 StockChartWindow도 여기서 import · 두 번 누름도 구간 선택으로 안 넘김).
+- 검증: verify:watchlist 450건(#T8~#T15 새 · #G83·#G98·#G99e·#G100 정규식 갱신) · gate 전체 통과(build는 저장소 밖 임시 폴더에서 `vite build` 통과 — TradeMarks 공용 조각).
+
 ## 2026-12-03 — 사진 종목명 맞추기: 국내 ETF 운용사·상표 표(src/etfBrand.ts)
 
 - 사용자 신고: 미래에셋 거래내역 분배금 사진 「KB RISE 미국AI밸류체인데일리고…」(866,856원) → 「이 계좌에 없는 종목」(계좌엔 RISE 미국AI밸류체인데일리고정커버드콜 490590).

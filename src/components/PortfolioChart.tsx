@@ -1,14 +1,16 @@
 ﻿// @ts-nocheck
 import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Settings, Search, BarChart2, Percent, PanelLeftClose, PanelLeft, RefreshCw, X, TrendingUp, HelpCircle } from 'lucide-react';
-import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Area, Line, ReferenceArea, ReferenceLine, Tooltip as RechartsTooltip, Label, Customized } from 'recharts';
+import { Settings, Search, BarChart2, Percent, PanelLeftClose, PanelLeft, RefreshCw, X, TrendingUp, HelpCircle, ArrowUpDown } from 'lucide-react';
+import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Area, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip, Label, Customized } from 'recharts';
 import { formatShortDate, formatPeriodRange, formatCurrency, formatNumber, formatFundPrice, buildIndexStatus, recessionBandsForDates, externalFlowInRange, selectionDimBands } from '../utils';
 import { CHART_SELECTION } from '../design';
 import CustomDatePicker from './CustomDatePicker';
 import ChartRangeControls from './ChartRangeControls';
 import CompStockChips from './CompStockChips';
 import { extractLinkLabel, AvgTag, stackAvgTags } from '../chartUtils';
-import { compAvgLines } from '../watchlistChart';
+import { compAvgLines, compTradeDots } from '../watchlistChart';
+import { detectMarket } from '../watchlistQuote';
+import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
 import { CHART_NAME_TO_POINT_KEY } from '../constants';
 
 export default function PortfolioChart({
@@ -32,6 +34,7 @@ export default function PortfolioChart({
   goldIndicatorColors, setGoldIndicatorColors,
   compStocks, setCompStocks,
   compHoldings,
+  compTrades,
   userFeatures,
   finalChartData,
   effectiveShowIndicators,
@@ -130,6 +133,16 @@ export default function PortfolioChart({
     mo.observe(box, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-avg-y'] });
     return () => mo.disconnect();
   }, []);
+  // 비교 종목 중 이 계좌에서 사고판 종목의 매수 ▲(빨강)·매도 ▼(파랑) 표시(사용자 요청 2026-12-03 — 종목 차트 창과 같은 모양·규칙).
+  // 계산은 compTradeDots 한 곳(차트 행·비교 종목·이 계좌 매매 기록 buildTradeMarks) · 누르면 일자·수량·가격·계좌.
+  const [showTrades, setShowTrades] = useState(true);
+  const [markPop, setMarkPop] = useState(null);
+  const tradeAll = useMemo(
+    () => (showCompLines ? compTradeDots(finalChartData, compStocks, compTrades, isOverseas ? 'us' : 'kr') : []),
+    [showCompLines, finalChartData, compStocks, compTrades, isOverseas],
+  );
+  const tradeDots = showTrades ? tradeAll : [];
+  const tradeMk = (idx) => (isOverseas ? 'us' : detectMarket(compStocks[idx]?.code || '') === 'fund' ? 'fund' : 'kr');
 
   const fmtMarkerAmt = (amt) => {
     const a = Math.abs(amt);
@@ -287,6 +300,13 @@ export default function PortfolioChart({
               className={`p-1.5 rounded border flex items-center justify-center transition-colors ${showReturnRate ? 'text-red-400 bg-red-900/20 border-red-700/40' : 'text-gray-500 border-transparent hover:text-gray-300 hover:bg-gray-800 hover:border-gray-700'}`}
               title="기간 수익률(%) 표시 — 조회시작을 0%로 두고 입출금 영향을 제거한 순수 시장 수익률(TWR)입니다. 입금·출금이 있어도 곡선이 왜곡되지 않습니다."
             ><Percent size={14} /></button>
+            {tradeAll.length > 0 && (
+              <button
+                onClick={() => { setShowTrades((v) => !v); setMarkPop(null); }}
+                className={`px-1.5 py-1 rounded border flex items-center gap-1 text-[11px] transition-colors ${showTrades ? 'text-rose-300 bg-rose-500/10 border-rose-500/40' : 'text-gray-500 border-transparent hover:text-rose-300 hover:bg-gray-800 hover:border-gray-700'}`}
+                title={showTrades ? '매수·매도 표시 숨기기' : '매수·매도 표시 보이기'}
+              ><ArrowUpDown size={12} /> 매매</button>
+            )}
             {activePortfolioAccountType !== 'gold' && (<>
               <div className="w-px h-3 bg-gray-700 mx-0.5" />
               <button
@@ -898,6 +918,16 @@ export default function PortfolioChart({
                 }}
               />
             ))}
+            {/* 비교 종목 매수·매도 표시 — 선·입출금 표시보다 **뒤**에 선언해 위에 보이게(paint 순서 = 선언 순서). 선택 딤은 그 위. */}
+            {tradeDots.map((t) => (
+              <ReferenceDot key={t.key} x={t.date} y={t.y} yAxisId="left" r={9} ifOverflow="visible"
+                shape={(p) => <TradeMarkShape cx={p.cx} cy={p.cy} side={t.m.side}
+                  onPick={(el) => {
+                    const box = chartBoxRef.current?.getBoundingClientRect();
+                    const r = el.getBoundingClientRect();
+                    setMarkPop({ t: { ...t, s: { market: tradeMk(t.idx) } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0 });
+                  }} />} />
+            ))}
             {/* 드래그 구간 선택 — 선택 '밖'을 어둡게 덮고 선택 창만 원본 밝기로 남긴다.
                 ⚠️ 데이터 선·마커보다 **뒤에 선언**해야 위에 덮인다(recharts는 선언 순서 = paint 순서.
                    ReferenceArea의 isFront prop은 2.x에서 무시되므로 순서가 유일한 수단이다).
@@ -923,6 +953,7 @@ export default function PortfolioChart({
             <Customized component={AcctHoverCrosshair} hoverStore={hoverStore} hideHover={!!refAreaLeft} />
           </ComposedChart>
         </ResponsiveContainer>
+        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} />}
         {/* 매입가가 차트 범위 밖(눈금을 넓히면 선들이 납작해지는 거리) — 그 방향 가장자리에 값만 표시 */}
         {finalChartData.length > 1 && ['top', 'bottom'].map((pin) => avgLines.some((l) => l.pin === pin) && (
           <div key={pin} className={`absolute ${(showTotalEval || showPrincipal) ? 'right-20' : 'right-8'} ${pin === 'top' ? 'top-5' : 'bottom-14'} flex flex-col items-end gap-1 pointer-events-none`}>
