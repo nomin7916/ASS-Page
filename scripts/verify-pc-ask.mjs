@@ -312,11 +312,18 @@ if (H) {
     eq('#P5 창이 받은 답 = 파일 그대로(한글·따옴표·$·백틱) · 모델', [back.st, back.a, back.m], ['done', answer.trim(), 'Sonar-Pro']);
     const qb = await J(site({ op: 'ask', target: 'chatgpt', prompt: 'x' }));
     await sh(fast, dir);
-    const failLine = (text.match(/^\s*(curl -s -X POST "[^"]*op=fail[^\n]*)$/m) || [])[1] || '';
+    const failLine = (text.match(/^\s*((?:printf [^\n|]*\| )?curl -s -X POST "[^"]*op=fail[^\n]*)$/m) || [])[1] || '';
     const fsent = await sh(failLine.replace('<id>', qb.id), dir);
     eq('#P6 실패 알리기 명령 → 창이 까닭을 본다', [fsent.out, (await J(site({ op: 'get', ids: [qb.id] }))).jobs[0].e], ['{"ok":true}', '까닭 한 줄(예: 로그인 필요: ChatGPT)']);
     const pingLine = (text.match(/연결 시험: (curl[^\n]+)/) || [])[1] || '';
     eq('#P7 연결 시험 명령 = {"ok":true}', (await sh(pingLine, dir)).out, '{"ok":true}');
+    // Windows Git Bash의 curl(mingw64)은 인자를 시스템 코드 페이지(한국어 Windows = 949)로 보낸다 — 한글이 인자로 가면 서버엔 깨진 글.
+    // #P6은 Windows에서만 그걸 잡으므로 문구 모양도 본다: curl 명령의 인자(<자리> 빼고)는 ASCII뿐, 한글은 파일·표준 입력으로.
+    const curlCmds = [text, H.C.pcPhotoAddendum(SITE + '/')].join('\n').split('\n').filter(l => /\bcurl -s /.test(l))
+      .map(l => l.slice(l.search(/\bcurl -s /)).replace(/<[^>\n]*>/g, ''));
+    ok('#P6b curl 인자에 한글 없음(ping·take·img·done·fail 전부 · 실패 까닭 = printf … | curl … @-)',
+      ['op=ping', 'op=take', 'op=img', 'op=done', 'op=fail'].every(op => curlCmds.some(c => c.includes(op)))
+      && curlCmds.every(c => !/[^\x00-\x7f]/.test(c)) && /^\s*printf '%s' "[^"\n]+" \| curl -s -X POST "[^"]*op=fail[^\n]*--data-binary @-$/m.test(text));
     const PNG2 = randomBytes(900);
     const AKEY3 = (await J(site({ op: 'newkey' }, ADMIN_TOK))).key;
     H.L.forgetCaches();

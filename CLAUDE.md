@@ -273,6 +273,8 @@ src/
   열쇠로 할 수 있는 일 = 그 사람 질문 받기·답 넣기뿐. 서버는 구독 로그인(비밀번호·쿠키)을 받지도 쓰지도 않는다. 관리자 접속 중엔 숨김.
 - 사이트 목록 `PC_TARGETS` = 화면 `AI_HANDS`(id·주소 대조). 한도: 동시 5 · 하루 60. Redis 아끼기: PC는 처음 10분 20초·그 뒤 60초마다 확인, 확인 시각은 1분에 한 번만 적음.
   검증: `verify:pc-ask`(가짜 구글·Redis로 처리부 끝까지 + 연결 문구 속 bash·curl을 로컬 서버에 실제로 돌림).
+- ⚠️ 연결 문구의 curl 인자에 한글을 넣지 말 것 — Windows Git Bash의 curl(mingw64)은 인자를 시스템 코드 페이지(949)로 보내 서버에 깨진 글이 간다(2026-12-03 실측).
+  한글은 파일(`@pcask-answer.md`)·표준 입력(실패 까닭 = `printf '%s' "…" | curl … --data-binary @-`)으로만. 검증: `verify:pc-ask #P6`(Windows에서 실제로)·`#P6b`(문구 모양 — 어디서나).
 - **클라우드 Claude(PC 없이, 2026-11-26 — 학습 사이트와 같은 길)**: 관리자 + Claude 예약 작업 연결(`status.cloud`)이면 AI 고르기 「Claude · 클라우드」·Gemini 한도 오류(`CLOUD_FALLBACK`) 때 자동 ·
   오류 말풍선 「클라우드 Claude로 묻기」 → `pc-ask {cloud:true}` → 같은 우편함(`pca:job`, **PC 줄 `pca:q`엔 넣지 않음** · 일마다 열쇠 해시 `kh`) + 「[ASS-PAGE-과표 사진 읽기 · API]」
   예약 작업을 `종류=search`로 부름(`cloudFireText`) → 작업이 `docs/ai-task/TAX-PHOTO.md`「AI 검색」절대로 `scripts/ai-task/aisearch.mjs`로 `/api/pc-cloud`(**requireCloudKey**)에서 받고 답을 넣음.
@@ -563,6 +565,8 @@ ETF 구성종목 비중(holdings)과 PER 데이터는 **JavaScript 메모리(Map
 - **소스 텍스트 가드를 새로 쓸 때 '사용부 존재'만 단언하지 말 것.** 이번 장애의 가드(`verify:twr #30e`)가
   `holdReasonText(` 존재만 봐서 import 누락을 그대로 통과시켰다. 사용부를 단언하면 **그 심볼의
   import/선언도 함께** 단언하거나, `npm run verify:imports`가 덮는지 확인할 것.
+- **소스를 글로 읽는 verify 스크립트는 읽자마자 `\r\n`→`\n`으로 바꾼다**(`.replace(/\r\n/g, '\n')`). 집 PC(Windows)는
+  `core.autocrlf=true`라 CRLF로 받아져 `\n`이 든 정규식·`indexOf`가 거기서만 깨지고 gate가 ship을 막는다(2026-12-03 — tax-paste·watchlist).
 
 **게이트 구성** (`scripts/gate.mjs`, `npm run gate`)
 - **차단**: `verify:imports`(누락 import) · `build` · `verify:*` 전부

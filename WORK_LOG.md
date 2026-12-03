@@ -2,9 +2,19 @@
 
 > 마지막 작업일: 2026-12-03  
 > 브랜치: main  
-> 작업 PC: 클라우드 세션(node_modules 없음 — build 실행 불가, TypeScript 문법 파싱만 확인)
+> 작업 PC: 집 PC(Windows · CRLF 체크아웃 · 이 worktree는 node_modules 없음 — build 실행 불가)
 
 ---
+
+## 2026-12-03 — 집 PC(Windows)에서 gate가 늘 막던 3건 고침
+
+- `verify:tax-paste`·`verify:watchlist`: 소스를 읽을 때 `\r\n`→`\n`(verify:pc-ask와 같게) — `#S4`·`#S16`·`#G109d`가 CRLF 체크아웃에서만 실패했다.
+- `verify:pc-ask #P6`: 진짜 결함이었다. Git Bash의 curl(mingw64)은 **인자로 준 한글을 시스템 코드 페이지(949)로 보낸다** —
+  서버가 받은 바이트 `b1eeb4df`(= 「까닭」 CP949) · 파일·표준 입력으로 보내면 UTF-8 그대로(`eab98ceb8bad`). Bash 자체는 UTF-8을 제대로 받았다.
+  → PC 연결 문구(`src/pcAsk.ts`)의 실패 알리기 줄을 `printf '%s' "까닭" | curl … --data-binary @-`로. 한국어 Windows PC 사용자의 실패 까닭이 창에서 깨지던 것.
+  ⚠️ 이미 옛 문구를 붙여 둔 PC 대화는 연결 문구를 새로 받아야 고쳐진다.
+- 새 단언 `#P6b`: 연결 문구·사진 규칙 추가 글의 curl 명령 인자(<자리> 빼고)는 ASCII뿐 + 실패 줄은 표준 입력 — 리눅스(클라우드)에서도 잡히게.
+- 검증: gate — CRLF worktree·LF 사본 모두 FAIL 0(build 실행 불가 · calendar 참고만) · 변이 8종(#S4 2 · #S16 · #G109d 2 · #P6/#P6b 3) CRLF·LF 양쪽 모두 검출.
 
 ## 2026-12-03 — 휴대폰 카메라: 어떤 사진이든 알아보고 그 카드에
 

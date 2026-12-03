@@ -23,6 +23,8 @@ export const PC_PHOTO_N = 4;
 export const PC_PHOTO_CHARS = 850_000;
 
 // PC의 Claude 앱 대화에 붙여 넣을 글. 열쇠·주소가 들어간다(화면은 만든 그때 한 번만 보여 준다).
+// ⚠️ curl 인자에 한글을 넣지 말 것 — Windows Git Bash의 curl(mingw64)은 인자를 시스템 코드 페이지(949)로 보내 서버에 깨진 글이 간다.
+//   한글은 파일(@pcask-answer.md)이나 표준 입력(printf … | curl … @-)으로만(verify:pc-ask #P6·#P6b).
 export function pcTaskPrompt(site: string, key: string): string {
   const S = String(site || '').replace(/\/+$/, '');
   const K = String(key || '');
@@ -66,7 +68,8 @@ export function pcTaskPrompt(site: string, key: string): string {
     '   - 답을 이 대화의 작업 폴더에 pcask-answer.md 파일로 씁니다(파일 쓰기 도구 — 따옴표가 깨지지 않게). 그리고 보냅니다(<id>·<모델> 바꿔 넣기, 모델 이름은 영문·숫자·-·. 만, 빈칸은 -):',
     `     curl -s -X POST "${S}/api/pc-job?op=done&id=<id>&model=<모델>" -H "X-PC-Key: ${K}" -H "Content-Type: text/plain; charset=utf-8" --data-binary @pcask-answer.md`,
     '   - 로그인 화면·사람 확인(캡차)·사용 한도·오류가 나오면 우회하지 말고 실패로 보냅니다:',
-    `     curl -s -X POST "${S}/api/pc-job?op=fail&id=<id>" -H "X-PC-Key: ${K}" -H "Content-Type: text/plain; charset=utf-8" --data-binary "까닭 한 줄(예: 로그인 필요: ChatGPT)"`,
+    `     printf '%s' "까닭 한 줄(예: 로그인 필요: ChatGPT)" | curl -s -X POST "${S}/api/pc-job?op=fail&id=<id>" -H "X-PC-Key: ${K}" -H "Content-Type: text/plain; charset=utf-8" --data-binary @-`,
+    '     (까닭은 printf 쪽에만 씁니다 — curl 인자에 한글을 넣으면 Windows에서 글자가 깨집니다.)',
     '   - {"error":"cancel"} 이 오면 사용자가 사이트에서 취소한 것입니다 — 그냥 넘어갑니다.',
     '4) 1)로 돌아갑니다.',
     '',

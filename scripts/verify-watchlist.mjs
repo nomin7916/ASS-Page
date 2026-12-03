@@ -47,7 +47,7 @@ const S = (label, fn, check) => {
   try { const v = fn(); ok(label, check ? check(v) : true); return v; }
   catch (e) { fail++; console.log(`  ✗ ${label} — threw ${e && e.message}`); return undefined; }
 };
-const src = (rel) => { try { return readFileSync(join(ROOT, rel), 'utf8'); } catch { return ''; } };
+const src = (rel) => { try { return readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n'); } catch { return ''; } };
 // 이 저장소는 금지 이유를 바로 그 자리 주석에 적으므로, '부재' 단언은 반드시 주석을 걷어낸 뒤 잰다.
 const stripComments = (s) => s
   .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
