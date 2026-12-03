@@ -6,6 +6,13 @@ import { getEffectiveDate, getEffectiveDateForAccount, getMsUntilCutoff, isNonTr
 import { planKorHistoryFetch, markerLastDateOf, shiftIsoDays, mergeCodeHistory, applyStagedMerges, mergeStagedPatch, mergeStockMeta, REAL_CLOSE_MARKER_VERSION } from '../stockHistorySync';
 import type { StagedCodeMerge } from '../stockHistorySync';
 import { krCodeWithZeros } from '../watchlistChart';
+import { learnEtfRename } from '../etfBrand';
+
+// 종목 새로고침이 이름을 공식 이름으로 바꿀 때(국내) — 운용사가 상표만 바꾼 것이면(KBSTAR→RISE 같은) 옛·새 상표를 같은 운용사로 배운다.
+// 사진(분배금·매매·잔고)의 「KB RISE …」·옛 상표 이름이 이 계좌 종목과 계속 맞도록(src/etfBrand.ts, 사용자 요청 2026-12-03).
+const noteRename = (oldName: unknown, newName: unknown) => {
+  if (oldName && newName && oldName !== newName) learnEtfRename(oldName, newName);
+};
 
 // 이력 패스 워치독(ms) — 스트림(KIS·US·NAV)이 이 시간 안에 못 끝나면 도착분만 커밋하고 settled(partial=true)로 강등한다.
 // 늦게 끝난 스트림은 끝나는 시점에 한 번 더 커밋한다(강등 경로에서만 2회).
@@ -251,7 +258,11 @@ export function useStockData({
     setStockFetchStatus(prev => ({ ...prev, [code]: 'loading' }));
     const d = isOverseas ? await fetchUsStockInfo(code) : await fetchStockInfo(code);
     if (d) {
-      setPortfolio(prev => prev.map(p => p.id === id ? { ...p, name: d.name, currentPrice: d.price, changeRate: d.changeRate } : p));
+      setPortfolio(prev => prev.map(p => {
+        if (p.id !== id) return p;
+        if (!isOverseas) noteRename(p.name, d.name);
+        return { ...p, name: d.name, currentPrice: d.price, changeRate: d.changeRate };
+      }));
       setStockFetchStatus(prev => ({ ...prev, [code]: 'success' }));
       const stampD = stampDateFor(activePortfolioAccountType);
       if (stampD) setStockHistoryMap(prev => ({ ...prev, [code]: { ...(prev[code] || {}), [stampD]: d.price } }));
@@ -324,7 +335,11 @@ export function useStockData({
     setStockFetchStatus(prev => ({ ...prev, [code]: 'loading' }));
     const d = isOverseas ? await fetchUsStockInfo(code) : await fetchStockInfo(code);
     if (d) {
-      setPortfolio(prev => prev.map(p => p.id === id ? { ...p, name: d.name, currentPrice: d.price, changeRate: d.changeRate } : p));
+      setPortfolio(prev => prev.map(p => {
+        if (p.id !== id) return p;
+        if (!isOverseas) noteRename(p.name, d.name);
+        return { ...p, name: d.name, currentPrice: d.price, changeRate: d.changeRate };
+      }));
       setStockFetchStatus(prev => ({ ...prev, [code]: 'success' }));
       const stampD = stampDateFor(acctType);
       if (stampD) setStockHistoryMap(prev => ({ ...prev, [code]: { ...(prev[code] || {}), [stampD]: d.price } }));
@@ -951,6 +966,7 @@ export function useStockData({
       const updatedItems = items.map(item => {
         if (item.type === 'stock' && item.code && priceResults[item.code]) {
           const d = priceResults[item.code];
+          if (p.accountType !== 'overseas') noteRename(item.name, d.name);
           return { ...item, name: d.name, currentPrice: d.price, changeRate: d.changeRate };
         }
         if (item.type === 'fund' && item.code && fundResults[item.code]) {
@@ -1090,6 +1106,7 @@ export function useStockData({
       setPortfolio(prev => prev.map(item => {
         if (item.type === 'stock' && item.code && priceResults[item.code]) {
           const d = priceResults[item.code];
+          if (!isOverseas) noteRename(item.name, d.name);
           return { ...item, name: d.name, currentPrice: d.price, changeRate: d.changeRate };
         }
         return item;

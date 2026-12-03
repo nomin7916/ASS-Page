@@ -7,6 +7,7 @@
 
 import { normTradeDate } from './tradePhoto.ts';
 import { normName } from './holdingsPhoto.ts';
+import { nameEq, nameStarts, nameNear, stripEtfIssuer } from './etfBrand.ts';
 
 export interface OcrLineIn { text: string; conf: number; x0: number; y0: number; x1: number; y1: number }
 export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder';
@@ -82,19 +83,8 @@ export function ocrRows(lines: OcrLineIn[]): OcrLineIn[][] {
   return rows.map(r => r.ls.sort((a, b) => a.x0 - b.x0));
 }
 
-// 두 글의 닮음(0~1) — 편집 거리
-function sim(a: string, b: string): number {
-  if (!a || !b) return 0;
-  const m = a.length, n = b.length;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
-  for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
-  }
-  return 1 - prev[n] / Math.max(m, n);
-}
-// 글에서 이 계좌 종목 찾기 — 코드 → 이름이 들어 있음 → 잘린 이름(앞부분 4자 이상) → 거의 같음(글자 인식 실수 1~2자)
+// 글에서 이 계좌 종목 찾기 — 코드 → 이름이 들어 있음 → 같은 이름(운용사·옛 상표를 넘어서) → 잘린 이름(앞부분 4자 이상) → 글자 인식 실수(I·l)
+//   → 거의 같음(1~2자 · 다른 운용사 상표끼리는 0 · 둘째와 0.1 넘게 앞설 때만). 이름 비교 = etfBrand(「KB RISE X」=「RISE X」=「KBSTAR X」).
 export function matchCand(text: string, cands: { code: string; name: string }[]): { code: string; name: string } | null {
   const raw = String(text || '');
   const t = normName(raw);
@@ -103,13 +93,16 @@ export function matchCand(text: string, cands: { code: string; name: string }[])
   let best: { code: string; name: string } | null = null, bl = 0;
   for (const c of cands) { const n = normName(c.name); if (n.length >= 2 && t.includes(n) && n.length > bl) { best = c; bl = n.length; } }
   if (best) return best;
+  const eq = cands.filter(c => nameEq(raw, c.name));
+  if (eq.length === 1) return eq[0];
   if (t.length >= 4) {
-    const head = cands.filter(c => normName(c.name).startsWith(t));
+    const head = cands.filter(c => nameStarts(c.name, raw));
     if (head.length === 1) return head[0];
+    const ocr = cands.filter(c => nameEq(raw, c.name, true) || nameStarts(c.name, raw, 4, true));
+    if (ocr.length === 1) return ocr[0];
   }
-  let sb: { code: string; name: string } | null = null, ss = 0;
-  for (const c of cands) { const n = normName(c.name); if (n.length < 4) continue; const s = sim(t, n); if (s > ss) { ss = s; sb = c; } }
-  return ss >= 0.85 ? sb : null;
+  const near = cands.filter(c => normName(c.name).length >= 4).map(c => ({ c, s: nameNear(raw, c.name) })).sort((a, b) => b.s - a.s);
+  return near.length && near[0].s >= 0.85 && (near.length < 2 || near[0].s - near[1].s >= 0.1) ? near[0].c : null;
 }
 const isWordy = (t: string) => /[가-힣A-Za-z]/.test(t) && !NUM_RE.test(t.replace(/[원%+\s]/g, ''));
 
@@ -805,30 +798,24 @@ export function parseOcrDividends(lines: OcrLineIn[]): { rows: OcrDivRow[]; head
   return { rows, header: true, nameCol: !!hName };
 }
 
-// 거래내역 종목명 → 이 계좌 종목. 증권사 화면은 운용사 이름을 앞에 붙인다(「삼성 KODEX …」「미래에셋 TIGER …」) — 떼고 맞춘다.
-//   ⚠️ 붙어 읽힌 「KB」+「STAR」처럼 상표 자체가 운용사 이름으로 시작하는 경우를 망치지 않게, 떼는 것은 빈칸 뒤 또는 알려진 상표 앞일 때뿐 ·
-//   떼고 못 찾으면 원래 글로 한 번 더.
-const ISSUER = '삼성|미래에셋|케이비|KB|한화|한국투자|한투|키움|신한|NH-?Amundi|NH아문디|엔에이치아문디|하나|우리|교보|대신|유리|흥국|마이다스|타임폴리오|트러스톤|브이아이|IBK|BNK|DB|디비|현대|에셋플러스|코레이트|HDC|이스트스프링|피델리티|KCGI|우리자산';
-const ETF_BRAND = 'KODEX|TIGER|RISE|KBSTAR|ACE|SOL|HANARO|PLUS|KOSEF|ARIRANG|TIMEFOLIO|KIWOOM|WON|1Q|UNICORN|TRUSTON|FOCUS|VITA|ITF|KoAct|TREX|HEROES|BNK|DAISHIN|마이다스|파워|에셋플러스|KCGI';
-const ISSUER_SP = new RegExp(`^(${ISSUER})\\s+`, 'i');
-const ISSUER_GLUE = new RegExp(`^(${ISSUER})(?=(${ETF_BRAND}))`, 'i');
-export function stripIssuer(name: string): string {
-  const s = String(name || '').trim();
-  return s.replace(ISSUER_SP, '').replace(ISSUER_GLUE, '').trim();
-}
+// 거래내역 종목명 → 이 계좌 종목. 증권사 화면은 운용사 이름을 앞에 붙이고(「KB RISE …」「삼성 KODEX …」「신한 SOL …」), 운용사는 상표를 바꾼다
+//   (KBSTAR→RISE · TIMEFOLIO→TIME …) — 운용사·상표 표(src/etfBrand.ts)로 같은 종목을 찾는다(사용자 요청 2026-12-03).
+//   ⚠️ 붙어 읽힌 「KBSTAR」처럼 상표 자체가 운용사 이름으로 시작하는 경우를 망치지 않게, 떼는 것은 빈칸 뒤 또는 알려진 상표 앞일 때뿐.
+export const stripIssuer = (name: string): string => stripEtfIssuer(name);
 //   거래내역 칸이 좁아 이름이 잘린다(「KODEX 반도체타겟위클리커…」) → 잘린 이름으로 **시작하는** 종목이 하나면 그것이 먼저
-//   (「이름이 들어 있음」만 보면 더 짧은 「KODEX 반도체」가 이긴다).
+//   (「이름이 들어 있음」만 보면 더 짧은 「KODEX 반도체」가 이긴다). 그다음 글자 인식 실수(「미국AI」→「미국Al」)를 I·l 구분 없이 한 번 더.
 export function matchDivName<T extends { code: string; name: string }>(name: string, cands: T[]): T | null {
-  const s = stripIssuer(name);
-  for (const x of s !== String(name || '').trim() ? [s, name] : [name]) {
-    const t = normName(x);
-    if (t.length < 4) continue;
-    const eq = cands.filter(c => normName(c.name) === t);
-    if (eq.length === 1) return eq[0];
-    const head = cands.filter(c => normName(c.name).startsWith(t));
-    if (head.length === 1) return head[0];
+  const raw = String(name || '').trim();
+  if (normName(raw).length >= 4) {
+    for (const loose of [false, true]) {
+      const eq = cands.filter(c => nameEq(raw, c.name, loose));
+      if (eq.length === 1) return eq[0];
+      const head = cands.filter(c => nameStarts(c.name, raw, 4, loose));
+      if (head.length === 1) return head[0];
+    }
   }
-  return ((s !== String(name || '').trim() ? matchCand(s, cands) : null) || matchCand(name, cands)) as T | null;
+  const s = stripIssuer(raw);
+  return ((s !== raw ? matchCand(s, cands) : null) || matchCand(raw, cands)) as T | null;
 }
 
 // 사진 줄 → 넣을 계획. exYmOf(pid, code, date) = 표가 그 지급일 칸에 쓰는 저장 키(배당락월 — DividendSummaryTable의 지급월 칸과 같은 셈).

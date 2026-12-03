@@ -9,7 +9,10 @@
 //   - 사진 속 종목이 이 계좌와 하나도 맞지 않으면 아무것도 바꾸지 않는다(다른 계좌 사진으로 전 종목이 0이 되는 사고 방지).
 //   - 잘린 줄이 남아 있으면(= 목록이 사진 아래로 이어진다) 사진에 없는 종목도 0으로 하지 않는다(keep) — 첫 화면만 찍어
 //     올렸을 때 아래 종목이 전부 0이 되는 사고 방지. 맨 아래까지 찍은 사진을 함께 올리면 겹친 종목은 한 번만 쓰여 잘림이 사라진다.
-// ⚠️ import 0건 · enum/namespace 금지 — scripts/verify-holdings-photo.mjs가 Node 타입 스트리핑으로 직접 import한다.
+// 종목 이름은 운용사·상표를 넘어서 맞춘다(etfBrand — 「KB RISE X」=「RISE X」=「KBSTAR X」 · 글자 인식 실수 I·l).
+// ⚠️ import는 etfBrand.ts(import 0) 하나뿐 · enum/namespace 금지 — scripts/verify-holdings-photo.mjs가 Node 타입 스트리핑으로 직접 import한다.
+import { normName, nameEq, nameStarts, nameNear, stripEtfIssuer, parseEtfName } from './etfBrand.ts';
+export { normName, nameEq, nameStarts, nameNear, stripEtfIssuer };
 
 // cut = 사진 아래가 잘려 숫자가 안 보임 · unread = 숫자를 읽었지만 믿을 수 없음(까닭). 둘 다 '사진에 있음'(0으로 하지 않음) · 숫자는 바꾸지 않음.
 // fund = 펀드·디폴트옵션 줄(보유수량 없이 매입금액·평가금액 — `보유 | - | 이름 | - | 매입금액 | - | 평가금액`, 2026-11-27) → 표의 펀드 행 · eval = 평가금액(7번째 칸)
@@ -56,11 +59,6 @@ const usdCostOf = (it: any): number => {
   return Math.round(num(it?.purchasePrice) * num(it?.quantity) * 100) / 100;
 };
 const CUT_RE = /^(잘림|잘려|안\s*보임|-)$/;
-
-// 종목 이름 비교용 — 띄어쓰기·점·괄호 등을 걷고 대문자로.
-export function normName(s: unknown): string {
-  return String(s ?? '').toUpperCase().replace(/[\s·.\-_()（）[\]{}'"`/&+]/g, '');
-}
 
 // 이 계좌에서 사진과 맞출 행 — 주식 행만(예수금·펀드·예적금·현금 행 제외). 코드나 이름이 있어야 한다.
 export function syncTargets(items: any[]): any[] {
@@ -167,7 +165,7 @@ export function matchHoldingHow(row: HoldRow, items: any[], used: Set<string>, r
   }
   const rn = normName(cleanPhotoName(row.name));
   if (!rn) return null;
-  const exact = pool.filter(it => normName(it.name) === rn);
+  const exact = pool.filter(it => nameEq(it.name, row.name));
   if (exact.length >= 1) return { it: exact[0], how: 'name' };
   const rc = resolved ? resolved[rn] : undefined;
   if (rc && rc.code) {
@@ -176,10 +174,13 @@ export function matchHoldingHow(row: HoldRow, items: any[], used: Set<string>, r
   }
   if (rn.length >= 4) {
     const fits = (it: any) => !rc || !rc.code || !KR_CODE_RE.test(codeOf(it)) || codeOf(it) === rc.code;
-    const head = pool.filter(it => normName(it.name).startsWith(rn));
+    const head = pool.filter(it => nameStarts(it.name, row.name));
     if (head.length === 1 && fits(head[0])) return { it: head[0], how: 'loose' };
-    const short = pool.filter(it => { const n = normName(it.name); return n.length >= 4 && rn.startsWith(n); });
+    const short = pool.filter(it => nameStarts(row.name, it.name));
     if (short.length === 1 && fits(short[0])) return { it: short[0], how: 'loose' };
+    // 글자 인식 실수(「미국AI」→「미국Al」) — 같음·앞부분을 I·l 구분 없이, 하나뿐일 때만
+    const ocr = pool.filter(it => nameEq(it.name, row.name, true) || nameStarts(it.name, row.name, 4, true));
+    if (ocr.length === 1 && fits(ocr[0])) return { it: ocr[0], how: 'loose' };
     if (row.fund) {
       const inside = pool.filter(it => { const n = normName(it.name); return n.length >= 6 && (rn.includes(n) || n.includes(rn)); });
       if (inside.length === 1) return { it: inside[0], how: 'loose' };
@@ -330,7 +331,7 @@ export function cleanPhotoName(s: unknown): string {
 export function nameFits(photo: unknown, official: unknown): boolean {
   const a = normName(cleanPhotoName(photo)), b = normName(official);
   if (!a || !b) return false;
-  return a === b || (a.length >= 4 && b.startsWith(a));
+  return a === b || nameEq(photo, official) || (a.length >= 4 && (b.startsWith(a) || nameStarts(official, photo)));
 }
 
 // 바이트 → JSON(UTF-8, 아니면 EUC-KR — 네이버 금융의 옛 API는 EUC-KR로 준다). 못 읽으면 null.
@@ -387,7 +388,7 @@ export function codeCandsFrom(json: unknown, want?: string, max = 40): CodeCand[
 export function pickCodeCands(photo: string, cands: CodeCand[]): { list: CodeCand[]; exact: boolean; why: '' | 'none' | 'many' } {
   const pn = normName(cleanPhotoName(photo));
   const fit = (Array.isArray(cands) ? cands : []).filter((c, i, a) => nameFits(photo, c.name) && a.findIndex(x => x.code === c.code) === i);
-  const exact = fit.filter(c => normName(c.name) === pn);
+  const exact = fit.filter(c => normName(c.name) === pn || nameEq(c.name, photo));
   if (exact.length) return { list: exact.slice(0, 2), exact: true, why: '' };
   if (fit.length === 1) return { list: fit, exact: false, why: '' };
   return { list: [], exact: false, why: fit.length ? 'many' : 'none' };
@@ -399,7 +400,9 @@ export interface CodeDeps {
 }
 // why: none = 맞는 종목 없음 · many = 앞부분만 맞는 종목이 여럿 · net = 조회가 닿지 않음(다음에 다시)
 export async function findCodeByName(photoName: string, deps: CodeDeps): Promise<{ found: CodeFound | null; why: '' | 'none' | 'many' | 'net' }> {
-  const q = cleanPhotoName(photoName);
+  // 증권사가 붙인 운용사 이름은 상표 앞일 때만 떼고 찾는다(「KB RISE X」→「RISE X」 · 「삼성 SDI」는 그대로)
+  const raw = cleanPhotoName(photoName);
+  const q = parseEtfName(raw).via === 'brand' ? stripEtfIssuer(raw) : raw;
   if (normName(q).length < 2) return { found: null, why: 'none' };
   let res: { reached: boolean; cands: CodeCand[] };
   try { res = await deps.search(q); } catch { return { found: null, why: 'net' }; }
@@ -411,7 +414,7 @@ export async function findCodeByName(photoName: string, deps: CodeDeps): Promise
     try { d = await deps.info(c.code); } catch { d = null; }
     if (!d) continue;
     reached = true;
-    const fits = pick.exact ? normName(d.name) === normName(q) : nameFits(q, d.name);
+    const fits = pick.exact ? (normName(d.name) === normName(q) || nameEq(d.name, q)) : nameFits(q, d.name);
     const price = Number(d.price), rate = Number(d.changeRate);
     if (fits && price > 0) return { found: { code: c.code, name: String(d.name), price, changeRate: Number.isFinite(rate) ? rate : 0, from: 'search' }, why: '' };
   }
@@ -435,9 +438,9 @@ export function knownCodeFor(photoName: unknown, portfolios: any[]): CodeCand | 
     }
   }
   const one = (list: CodeCand[]) => (list.length && list.every(r => r.code === list[0].code) ? list[0] : null);
-  const exact = rows.filter(r => normName(r.name) === pn);
+  const exact = rows.filter(r => nameEq(r.name, photoName));
   if (exact.length) return one(exact);
-  return pn.length >= 4 ? one(rows.filter(r => normName(r.name).startsWith(pn))) : null;
+  return pn.length >= 4 ? one(rows.filter(r => nameStarts(r.name, photoName))) : null;
 }
 
 export function codeFoundNote(today: string, code: string, name: string, from: CodeFound['from'] = 'search'): string {

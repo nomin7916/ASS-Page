@@ -1,10 +1,20 @@
 # ASS-Page 작업 로그
 
-> 마지막 작업일: 2026-11-30  
+> 마지막 작업일: 2026-12-03  
 > 브랜치: main  
 > 작업 PC: 클라우드 세션(node_modules 없음 — build 실행 불가, TypeScript 문법 파싱만 확인)
 
 ---
+
+## 2026-12-03 — 사진 종목명 맞추기: 국내 ETF 운용사·상표 표(src/etfBrand.ts)
+
+- 사용자 신고: 미래에셋 거래내역 분배금 사진 「KB RISE 미국AI밸류체인데일리고…」(866,856원) → 「이 계좌에 없는 종목」(계좌엔 RISE 미국AI밸류체인데일리고정커버드콜 490590).
+  원인 = 글자 인식이 「미국AI」를 「미국Al」로 읽으면 운용사를 떼고도 앞부분이 안 맞았다(재현함).
+- 조사: 2026-11 ETF 발행사 21곳 + 상표 바뀜(KBSTAR→RISE · KINDEX→ACE · ARIRANG→PLUS · KOSEF·HEROES→KIWOOM · KTOP→1Q · WOORI→WON ·
+  TIMEFOLIO→TIME 2026-01 · ITF→IBK 2026-05 · 마이다스→MIDAS 2026-04) → `ETF_ISSUERS` 27곳.
+- 맞추기: 「KB RISE X」=「RISE X」=「KBSTAR X」=「KB X」(#운용사# 열쇠) · I·l·| 구분 없는 단계 · 다른 운용사 같은 이름은 아님 — 분배금·보유·매매·과표 사진 네 곳 공용.
+- 상표가 바뀌면: 종목 새로고침이 공식 이름으로 바꿀 때 `learnEtfRename`이 옛·새 상표를 같은 운용사로 배움(localStorage `etfBrandLearned_v1`, 상표 글자만).
+- 검증: verify:etf-brand 33건(새) · trade-ocr 81 · holdings-photo 119 · trade-photo 53 · gate 전체 통과(build 실행 불가).
 
 ## 2026-11-30 — 인트로 「돈의 역사」 3부작 적용 · 관리자 설정 「순서대로」
 

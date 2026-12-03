@@ -14,7 +14,7 @@
 
 import { resolveHoldings, snapshotItemsFromPortfolio } from './utils.ts';
 import { planBackdatedTrade, applyBackdatedTrade, tradeKeyOf, tradeCostKind, tradeCostOf } from './backdatedTrade.ts';
-import { normName } from './holdingsPhoto.ts';
+import { normName, nameEq, nameStarts } from './holdingsPhoto.ts';
 
 export interface TradeRow { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; line: string }
 export interface TradeSkip { line: string; reason: string }
@@ -122,7 +122,8 @@ export function groupTrades(rows: TradeRow[]): TradeGroup[] {
   return [...map.values()].map(({ pq, pv, ...g }) => ({ ...g, price: pq > 0 ? r15(pv / pq) : 0 }));
 }
 
-// 사진 줄 → 그날 보유 항목(스냅샷 항목엔 id가 없다) 위치. 코드 → 이름 같음 → 잘린 이름(앞부분 4글자 이상, 하나뿐).
+// 사진 줄 → 그날 보유 항목(스냅샷 항목엔 id가 없다) 위치. 코드 → 이름 같음 → 잘린 이름(앞부분 4글자 이상, 하나뿐) → 글자 인식 실수(I·l, 하나뿐).
+// 이름은 운용사·상표를 넘어서(「삼성 KODEX X」=「KODEX X」 · 「KBSTAR X」=「RISE X」 — etfBrand).
 export function matchTradeIndex(g: { code: string; name: string }, items: any[]): number {
   const list = Array.isArray(items) ? items : [];
   const ok = (it: any) => it && it.type === 'stock' && !it.isManualCash;
@@ -132,13 +133,16 @@ export function matchTradeIndex(g: { code: string; name: string }, items: any[])
   }
   const rn = normName(g.name);
   if (!rn) return -1;
-  const ex = list.findIndex(it => ok(it) && normName(it.name) === rn);
+  const ex = list.findIndex(it => ok(it) && nameEq(it.name, g.name));
   if (ex >= 0) return ex;
   if (rn.length < 4) return -1;
-  const head = list.map((it, i) => (ok(it) && normName(it.name).startsWith(rn) ? i : -1)).filter(i => i >= 0);
+  const idx = (f: (it: any) => boolean) => list.map((it, i) => (ok(it) && f(it) ? i : -1)).filter(i => i >= 0);
+  const head = idx(it => nameStarts(it.name, g.name));
   if (head.length === 1) return head[0];
-  const short = list.map((it, i) => { const n = normName(it?.name); return ok(it) && n.length >= 4 && rn.startsWith(n) ? i : -1; }).filter(i => i >= 0);
-  return short.length === 1 ? short[0] : -1;
+  const short = idx(it => nameStarts(g.name, it.name));
+  if (short.length === 1) return short[0];
+  const ocr = idx(it => nameEq(it.name, g.name, true) || nameStarts(it.name, g.name, 4, true));
+  return ocr.length === 1 ? ocr[0] : -1;
 }
 
 const baseAt = (p: any, date: string): any[] => snapshotItemsFromPortfolio(resolveHoldings(p, date).items || []);

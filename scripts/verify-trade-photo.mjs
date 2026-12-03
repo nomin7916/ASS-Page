@@ -188,7 +188,7 @@ const bt = stripComments(read('src/backdatedTrade.ts'));
 const cw = read('src/components/CardWindow.tsx');
 const pkg = JSON.parse(read('package.json'));
 const importsOf = (s) => [...s.matchAll(/^\s*import\s[^;]*?from\s*'([^']+)'/gm)].map(m => m[1]);
-eq('#W1 tradePhoto.ts는 import 없는 세 모듈만(.ts 확장자 — 검증이 직접 import)', importsOf(tp), ['./utils.ts', './backdatedTrade.ts', './holdingsPhoto.ts']);
+eq('#W1 tradePhoto.ts는 세 모듈만(.ts 확장자 — 검증이 직접 import · holdingsPhoto는 import 0인 etfBrand.ts만 부름)', importsOf(tp), ['./utils.ts', './backdatedTrade.ts', './holdingsPhoto.ts']);
 ok('#W2 넣기는 자산검증과 같은 함수(planBackdatedTrade → applyBackdatedTrade, src photo)', /planBackdatedTrade\(p,/.test(tp) && /applyBackdatedTrade\(p, plan, base\)/.test(tp) && /src: 'photo'/.test(tp));
 ok('#W3 그날 기록에 매매를 남긴다(trades — 두 번 넣기 막기)', /trades: \[\.\.\.prevTrades, rec\]/.test(bt) && /trades: \[rec\]/.test(bt));
 ok('#W4 창이 tradePhoto 함수를 import', /import\s*\{[^}]*parseTradeText[^}]*groupTrades[^}]*runTradePhoto[^}]*tradePhotoUndo[^}]*undoTradePhoto[^}]*\}\s*from\s*'\.\.\/tradePhoto'/.test(win));
