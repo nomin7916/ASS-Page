@@ -408,5 +408,98 @@ ok('#SH17 휴대폰 화면 — 계좌가 하나면 바로 · 여럿이면 미리
   && /sheet === 'shareAcct' \? pickShareAccount\(a\.id\)/.test(mv) && /if \(files && files\.length && onPhotoFiles\) onPhotoFiles\(id, files\);/.test(mv)
   && /URL\.revokeObjectURL\(u\)/.test(mv));
 
+// ── 파트⑧ 대시보드 「투자수익」(사용자 확정 2026-12-03 — 미래에셋 MY자산 「투자수익」 · 시안 승인 뒤 「자산·비교지수·차트 고르기 ·
+//    나의 수익률만 또는 비교만 · 평가자산·투자원금 켜고 끄기 · 앱을 다시 열어도 마지막 상태」) ──
+console.log('\n── 파트⑧ 투자수익 화면(보기 설정 · PC와 같은 계산 함수) ──');
+if (M) {
+  const rs = mem();
+  const D = M.MOBILE_RET_DEFAULT;
+  ok('#R1 기본 = 나의 수익률·평가자산·투자원금·KOSPI 켬 · 6개월 · 일간 · 표 접힘', M.MOBILE_RET_KEY === 'assPage:mobileReturns:v1'
+    && D.my && D.ev && D.pr && D.idx.kospi && !D.idx.sp500 && !D.idx.nasdaq && D.win === '6m' && D.period === 'day' && D.sheet === false
+    && M.sameMobileRet(M.readMobileRet(rs), D) && M.sameMobileRet(M.readMobileRet(null), D));
+  const mine = { ...D, my: false, ev: false, idx: { kospi: false, sp500: true, nasdaq: true }, cmp: { '005930': true, QQQ: false }, win: '1y', period: 'month', sheet: true };
+  M.writeMobileRet(rs, mine);
+  const back = M.readMobileRet(rs);
+  ok('#R2 고른 선(나의 수익률 끔 · 비교 지수 · 비교 종목)·기간·표 단위·표 펼침을 이 기기에 저장 → 다시 열어도 그대로', rs.m.has(M.MOBILE_RET_KEY)
+    && back.my === false && back.ev === false && back.pr === true && back.idx.sp500 && back.idx.nasdaq && !back.idx.kospi
+    && back.cmp['005930'] === true && back.cmp.QQQ === false && back.win === '1y' && back.period === 'month' && back.sheet === true);
+  M.writeMobileRet(rs, { ...D });
+  ok('#R3 기본값으로 돌아오면 저장 칸을 지운다', !rs.m.has(M.MOBILE_RET_KEY));
+  rs.setItem(M.MOBILE_RET_KEY, '{망가짐');
+  const many = {}; for (let i = 0; i < 60; i++) many[`C${i}`] = true;
+  const bad = M.normalizeMobileRet({ my: 'yes', ev: 0, idx: { kospi: 'x', nasdaq: true, dow: true }, cmp: { ...many, '': true, ['X'.repeat(30)]: true, NUM: 1 }, win: '2y', period: 'hour', sheet: 'open' });
+  ok('#R4 망가진 값은 칸마다 기본값 · 모르는 지수·기간은 버림 · 비교 종목은 코드와 켜짐만(40개까지)', M.sameMobileRet(M.readMobileRet(rs), D)
+    && bad.my === true && bad.ev === true && bad.idx.kospi === true && bad.idx.nasdaq === true && !('dow' in bad.idx)
+    && Object.keys(bad.cmp).length === M.MOBILE_RET_CMP_MAX && !('' in bad.cmp) && !('NUM' in bad.cmp) && bad.win === '6m' && bad.period === 'day' && bad.sheet === false);
+  ok('#R5 모든 선을 꺼도 된다(나의 수익률만 · 비교만 · 금액만 — 빈 차트는 안내)', (() => {
+    const off = M.normalizeMobileRet({ my: false, ev: false, pr: false, idx: { kospi: false } });
+    return off.my === false && off.ev === false && off.pr === false && Object.values(off.idx).every(v => v === false);
+  })());
+  ok('#R6 비교 종목 — 이 화면에서 고른 적 없으면 PC 차트의 켜짐을 따르고, 고르면 그 값', M.retCompOn({ cmp: {} }, { code: 'A', active: true }) === true
+    && M.retCompOn({ cmp: {} }, { code: 'A', active: false }) === false && M.retCompOn({ cmp: { A: false } }, { code: 'A', active: true }) === false
+    && M.retCompOn({ cmp: { A: true } }, { code: 'A', active: false }) === true && M.retCompOn({ cmp: {} }, { active: true }) === false);
+  ok('#R7 금액 눈금 = 억·만(PC 통합 차트 오른쪽 눈금 모양) · 선 색은 배경에 맞춰', M.fmtEokMan(353131800) === '3.53억' && M.fmtEokMan(25000000) === '2,500만'
+    && M.fmtEokMan(12345678901) === '123억' && M.fmtEokMan(1234567890) === '12.3억' && M.fmtEokMan(9000) === '9,000'
+    && M.retColor('kospi', 'dark') !== M.retColor('kospi', 'light') && M.retColor('없음', 'dark') === M.retColor('ev', 'dark'));
+}
+let U = null;
+try { U = await import(pathToFileURL(join(ROOT, 'src/utils.ts')).href); } catch (e) { if (!(e && (e.code === 'ERR_UNKNOWN_FILE_EXTENSION' || /Unknown file extension/.test(String(e.message))))) { fail++; console.log(`  ✗ src/utils.ts 를 불러오지 못했습니다 — ${e && (e.code || e.message)}`); } }
+if (U) {
+  const all = [
+    { date: '2026-11-02', evalAmount: 50, effectivePrincipal: 100 },   // 원금의 70% 아래 — 신뢰 못 하는 첫 행(그리지 않음)
+    { date: '2026-11-03', evalAmount: 100, effectivePrincipal: 100 },
+    { date: '2026-11-04', evalAmount: 110, effectivePrincipal: 100 },
+    { date: '2026-11-05', evalAmount: 121, effectivePrincipal: 110 },
+  ];
+  const twrCum = { twr: new Map([['2026-11-02', 0], ['2026-11-03', 0], ['2026-11-04', 10], ['2026-11-05', 21]]), cumProfit: new Map([['2026-11-03', 0], ['2026-11-04', 10], ['2026-11-05', 11]]), okCount: new Map([['2026-11-03', 1], ['2026-11-04', 2], ['2026-11-05', 3]]) };
+  const shm = { A: { '2026-11-03': 200, '2026-11-04': 220, '2026-11-05': 180 }, B: { '2026-11-03': 10 } };
+  const rows = U.buildIntChartRows(all, twrCum, [{ code: 'A', active: true }, { code: 'B', active: false }], shm);
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  ok('#R8 차트 행(PC와 같은 함수) — 신뢰 못 하는 첫 행 빼고 · 누적 TWR을 조회 시작 기준으로 · 비교 종목은 첫 종가 대비 · 끈 종목은 null',
+    rows.length === 3 && rows[0].date === '2026-11-03' && near(rows[0].returnRate, 0) && near(rows[1].returnRate, 10) && near(rows[2].returnRate, 21)
+    && rows[2].costAmount === 110 && rows[2].evalAmount === 121 && rows[2].cumProfit === 11
+    && near(rows[0].comp1Rate, 0) && near(rows[1].comp1Rate, 10) && near(rows[2].comp1Rate, -10) && rows.every(r => r.comp2Rate === null));
+  const idx = U.buildIndexRates(rows, { kospi: { '2026-11-03': 2500, '2026-11-05': 2750 }, sp500: {}, nasdaq: { '2026-11-04': 100, '2026-11-05': 110 } });
+  ok('#R9 비교 지수 수익률 — 구간 첫 실데이터가 0% · 빠진 날은 앞 종가 · 시세가 없으면 null(합성 금지)',
+    near(idx.kospi[0], 0) && near(idx.kospi[1], 0) && near(idx.kospi[2], 10) && idx.sp500.every(v => v === null)
+    && idx.nasdaq[0] === null && near(idx.nasdaq[1], 0) && near(idx.nasdaq[2], 10) && U.buildIndexRates(rows, null).kospi.every(v => v === null));
+  const monthly = [
+    { date: '2026-12-01', evalAmount: 130, effectivePrincipal: 110 },
+    { date: '2026-11-05', evalAmount: 121, effectivePrincipal: 110 },
+    { date: '2026-11-04', evalAmount: 110, effectivePrincipal: 100 },
+  ];
+  const tc2 = { twr: new Map([['2026-11-04', 10], ['2026-11-05', 21], ['2026-12-01', 30]]), cumProfit: new Map([['2026-11-04', 10], ['2026-11-05', 11], ['2026-12-01', 20]]), okCount: new Map([['2026-11-04', 1], ['2026-11-05', 2], ['2026-12-01', 3]]) };
+  const pm = U.buildIntPeriodRows(monthly, tc2, 'month', 999);
+  ok('#R10 평가액 추이 표(PC와 같은 함수) — 일간은 원본 그대로 · 월간은 대표일 압축 + 누적 차분 · 첫 기간은 산출 불가(-)',
+    U.buildIntPeriodRows(monthly, tc2, 'day', 999) === monthly && pm.length === 2 && pm[0].date === '2026-12-01' && pm[1].date === '2026-11-05'
+    && pm[0].dodAbsChange === 9 && pm[1].dodAbsChange === null && near(pm[0].monthlyChange, (130 - 110) / 110 * 100));
+}
+{
+  const rc = read('src/components/MobileReturnChart.tsx');
+  const intHook = read('src/hooks/useIntegratedData.ts');
+  const dash = read('src/components/IntegratedDashboard.tsx');
+  const app2 = read('src/App.tsx');
+  const hookSrc = read('src/hooks/useMobileView.ts');
+  ok('#R11 투자수익 화면의 숫자 = PC와 같은 함수뿐(차트 행·지수·표) · 따로 계산·브라우저 저장소 직접 쓰기 없음',
+    /import \{[^}]*\bbuildIntChartRows\b[^}]*\bbuildIndexRates\b[^}]*\bbuildIntPeriodRows\b[^}]*\} from '\.\.\/utils';/.test(rc)
+    && /buildIntChartRows\(all, twrCum, comps, stockHistoryMap\)/.test(rc) && /buildIndexRates\(rows, marketIndices\)/.test(rc)
+    && /buildIntPeriodRows\(monthly \|\| \[\], twrCum, prefs\.period, totalPrincipal\)/.test(rc)
+    && !/computeDailyMetricsSeries|rebaseTwr\(|compressPeriodRows\(|localStorage|sessionStorage/.test(rc) && /useMobileReturnPrefs\(\)/.test(rc));
+  ok('#R12 PC 통합 차트·평가액 추이 표도 같은 함수 — 한쪽만 고쳐지지 않게(단일 소스)',
+    /return buildIntChartRows\(all, intTwrCumByDate, compStocks, stockHistoryMap\);/.test(intHook)
+    && /buildIntPeriodRows\(intMonthlyHistory, intTwrCumByDate, intHistPeriod, intTotals\.totalPrincipal\)/.test(dash));
+  ok('#R13 고른 기간 = PC 기간 계산(calcPeriodStart) · 비교 종목 켜짐은 이 화면 값(retCompOn)으로 PC 상태는 안 바꿈',
+    /calcPeriodStart\(prefs\.win, latest, earliest\)/.test(rc) && /active: retCompOn\(prefs, c\)/.test(rc) && !/setCompStocks|onCompStocks/.test(rc));
+  ok('#R14 바꿀 때마다 이 기기에 바로 저장(앱을 다시 열어도 마지막 상태)',
+    /export function useMobileReturnPrefs\(\)/.test(hookSrc) && /readMobileRet\(safeLocal\(\)\)/.test(hookSrc) && /writeMobileRet\(safeLocal\(\), n\);/.test(hookSrc));
+  ok('#R15 대시보드 「투자수익」 단추 → 화면 · 휴대폰 뒤로 가기 = 대시보드(기록 한 칸) · 대시보드에서만',
+    /onClick=\{openReturns\}/.test(mv) && />투자수익<\/span>/.test(mv) && /if \(retPushedRef\.current\) \{ retPushedRef\.current = false; setRetOpen\(false\); return; \}/.test(mv)
+    && /\{retOpen && showDashboard && \(\s*<MobileReturnChart /.test(mv) && /onClose=\{closeReturns\}/.test(mv));
+  ok('#R16 App이 PC 값을 그대로 넘긴다(통합 이력·누적 TWR·비교 종목·종가·지수)',
+    /intSortedHistory=\{intSortedHistory\}\s*intTwrCumByDate=\{intTwrCumByDate\}\s*compStocks=\{compStocks\}\s*stockHistoryMap=\{stockHistoryMap\}\s*marketIndices=\{marketIndices\}/.test(app2));
+  ok('#R17 금액 숨김이면 차트·표·십자선 창의 금액도 가림', /const Wn = \(v\) => \(hideAmounts \? MASK/.test(rc) && /const Sn = \(v\) => \(hideAmounts \? MASK/.test(rc)
+    && /!hideAmounts && <text/.test(rc));
+}
+
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

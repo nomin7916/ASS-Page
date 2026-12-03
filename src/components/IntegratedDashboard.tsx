@@ -10,7 +10,7 @@ import {
 } from 'recharts';
 import { UI_CONFIG } from '../config';
 import { MARK_COLOR_CYCLE, MARK_STRIP_BG } from '../constants';
-import { formatCurrency, formatPercent, formatShortDate, formatPeriodRange, formatVeryShortDate, cleanNum, recessionBandsForDates, selectionDimBands, buildHistDetailRows, compressPeriodRows, periodRangeLabel, periodNoun, rebaseTwr, periodGapLines, periodRateGapLine, periodBasisLines, holdReasonText, spanFromText } from '../utils';
+import { formatCurrency, formatPercent, formatShortDate, formatPeriodRange, formatVeryShortDate, cleanNum, recessionBandsForDates, selectionDimBands, buildHistDetailRows, buildIntPeriodRows, periodRangeLabel, periodNoun, periodGapLines, periodRateGapLine, periodBasisLines, holdReasonText, spanFromText } from '../utils';
 import { CHART_SELECTION } from '../design';
 
 const ROW_COLOR_CYCLE: string[] = MARK_COLOR_CYCLE.map(k => MARK_STRIP_BG[k]);
@@ -292,55 +292,10 @@ export default function IntegratedDashboard({
   //    기간 입력에서 동시에 무너진다(utils.accumulateDailySeries 주석의 실측 4종).
   //    여기서는 훅이 이미 만들어 둔 intTwrCumByDate(cumProfit·twr)를 경계 차분으로 읽기만 한다 —
   //    **수익률 차트 라인과 같은 Map**이라 표와 차트의 구간 수익률이 구조적으로 정합한다.
-  const histRows = useMemo(() => {
-    // 화이트리스트 fail-safe: 'day'는 물론 미지의 값도 원본 배열을 그대로 반환한다(참조 동일).
-    if (intHistPeriod !== 'week' && intHistPeriod !== 'month' && intHistPeriod !== 'year') return intMonthlyHistory;
-    const asc = [...intMonthlyHistory].reverse();
-    const packed = compressPeriodRows(asc, intHistPeriod);
-    const cumProfit = intTwrCumByDate?.cumProfit;
-    const twr = intTwrCumByDate?.twr;
-    const okCount = intTwrCumByDate?.okCount;
-    // ⚠️ 커서는 루프 **밖**에 둔다 — 안에 두면 기간마다 전체 배열을 다시 훑어 O(기간수 × 전체행수)가
-    //    되고(주간 3년치면 회당 ~17만 회) 그 비용을 시세 갱신마다 치른다. packed도 asc도 오름차순이라
-    //    단조 포인터로 O(n)에 끝난다(HistoryPanel의 periodModifiedCount 루프와 같은 규약).
-    let fi = 0;
-    const rows = packed.map((r, i) => {
-      const prev = i > 0 ? packed[i - 1] : null;
-      const ep = r.effectivePrincipal > 0 ? r.effectivePrincipal : intTotals.totalPrincipal;
-      // 기간 흐름 = 그 기간 일별 흐름의 **부호 있는 합**(⚠️ Math.abs 금지 — 음수 정정 행이
-      // 유입으로 뒤집히면 오차가 원장 금액의 2배가 된다). 툴팁·진단 전용이며 산식에 쓰지 않는다.
-      let pIn = 0, pOut = 0, pLedger = 0;
-      while (fi < asc.length && asc[fi].date < r.periodStart) fi += 1;
-      for (let k = fi; k < asc.length && asc[k].date <= r.periodEnd; k += 1) {
-        const h = asc[k];
-        pIn += h.netFlowIn || 0; pOut += h.netFlowOut || 0; pLedger += h.ledgerFlow || 0;
-      }
-      const cp = cumProfit?.get(r.date), cpP = prev ? cumProfit?.get(prev.date) : 0;
-      const t = twr?.get(r.date), tP = prev ? twr?.get(prev.date) : 0;
-      // 비교 대상(직전 기간)이 없거나 누적값을 못 구하면 '산출 불가'(null 계약).
-      // ⚠️ **그 기간의 모든 날이 보류된 경우도 산출 불가다** — 누적이 갱신되지 않아 차분이 정확히
-      //    0이 되지만 그건 '변동 없음'이 아니라 '아직 반영 안 됨'이고, 같은 순간 헤더 '오늘 수익'
-      //    카드는 '-'를 띄운다. 기여일 카운트(okCount) 차분이 0이면 보류로 본다.
-      //    (okCount 미제공이면 이 조건이 자동으로 꺼져 종전 동작 — 하위호환 fail-safe)
-      const n = okCount?.get(r.date), nP = prev ? okCount?.get(prev.date) : 0;
-      const noBase = !prev || cp == null || cpP == null || (n != null && nP != null && n === nP);
-      return {
-        ...r,
-        monthlyChange: ep > 0 ? ((r.evalAmount - ep) / ep) * 100 : 0,
-        dodAbsChange: noBase ? null : cp - cpP,
-        dodChange: noBase ? 0 : (rebaseTwr(t, tP) ?? 0),
-        // ⚠️ 압축 전 '대표일 하루치' 스칼라가 남지 않게 반드시 덮어쓴다.
-        netFlowIn: pIn, netFlowOut: pOut, ledgerFlow: pLedger, netFlow: pLedger,
-        // 직전 대표일의 평가금액 — 셀 툴팁이 '평가금액 차이 = 손익 + 순입출금'을 분해할 때 쓴다
-        // (표에 실제로 그려진 두 칸으로 사용자가 검산할 수 있게). 일간 모드에는 없는 필드다.
-        periodPrevEval: prev ? prev.evalAmount : null,
-        // 직전 대표일 **날짜** — 측정 구간이 (직전 대표일, 이번 대표일] 반개구간임을 툴팁이 못 박을 때 쓴다.
-        // ⚠️ 라벨(periodRangeLabel)은 '버킷 범위'라 시작값의 날짜가 아니다. 그 오독이 이 필드의 존재 이유다.
-        periodPrevDate: prev ? prev.date : null,
-      };
-    });
-    return rows.reverse();
-  }, [intMonthlyHistory, intTwrCumByDate, intHistPeriod, intTotals.totalPrincipal]);
+  // 행 만들기(대표일 압축 · 누적 차분 · 보류 판정 · 기간 흐름) = utils.buildIntPeriodRows —
+  // 휴대폰 「투자수익」 화면의 평가액 추이 표와 같은 함수다(손복제 금지).
+  const histRows = useMemo(() => buildIntPeriodRows(intMonthlyHistory, intTwrCumByDate, intHistPeriod, intTotals.totalPrincipal),
+    [intMonthlyHistory, intTwrCumByDate, intHistPeriod, intTotals.totalPrincipal]);
 
   // ⚠️ '오늘' 판정은 달력상 오늘(getTodayKST)이 아니라 **최신 기록일**이다.
   //    행 날짜의 출처인 computedIntHistory의 today는 getEffectiveDate() 기준이라 KST 00:00~07:30에는

@@ -1753,6 +1753,127 @@ export const getClosestValue = (dataObj, targetDateStr) => {
   return null;
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 통합 수익률 차트·평가액 추이 표 — PC 통합 대시보드와 휴대폰 「투자수익」 화면이 **같이** 쓰는 단일 소스.
+//   (2026-12-03 휴대폰 투자수익 화면 — 두 화면이 같은 날 같은 값을 보이게 PC 코드를 그대로 옮겨 왔다. 손복제 금지)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// 통합 수익률 차트의 행. all = 조회구간 안의 통합 이력(날짜 오름차순 — useIntegratedData intSortedHistory를 날짜로 거른 것).
+// twrCum = useIntegratedData intTwrCumByDate({ twr, cumProfit }).
+export const buildIntChartRows = (all, twrCum, compStocks, stockHistoryMap) => {
+  if (!Array.isArray(all) || all.length === 0) return [];
+  // 조회구간 내 원금·평가가 신뢰 가능한 첫 행부터 그린다(과거 zero-base 모드 유효성 필터를 상시 적용).
+  const filtered = (() => { const valid = all.filter(h => h.effectivePrincipal > 0 && h.evalAmount >= h.effectivePrincipal * 0.7); return valid.length > 0 ? valid : all; })();
+  // 라인 = 누적 TWR을 조회시작(=filtered[0]) 기준으로 재베이스. 입출금이 있어도 곡선이 왜곡되지 않는다.
+  const baseTwr = twrCum?.twr?.get(filtered[0].date) ?? 0;
+
+  const comps = compStocks || [];
+  const compBases = comps.map(comp => {
+    if (!comp?.active || !comp?.code) return null;
+    const series = stockHistoryMap?.[comp.code];
+    if (!series) return null;
+    for (let i = 0; i < filtered.length; i++) {
+      const v = getClosestValue(series, filtered[i].date);
+      if (v != null && v > 0) return v;
+    }
+    return null;
+  });
+
+  return filtered.map(h => {
+    const t = twrCum?.twr?.get(h.date);
+    const row = {
+      date: h.date,
+      evalAmount: h.evalAmount,
+      costAmount: h.effectivePrincipal,
+      // 라인 = 재베이스 누적 TWR(입출금 보정). 구간 선택은 두 끝점 TWR의 비 + 누적 실손익 차분을 쓴다.
+      returnRate: t != null ? rebaseTwr(t, baseTwr) : 0,
+      cumProfit: twrCum?.cumProfit?.get(h.date) ?? null,
+    };
+    comps.forEach((comp, ci) => {
+      const key = `comp${ci + 1}Rate`;
+      const base = compBases[ci];
+      if (!comp?.active || !comp?.code || base == null) {
+        row[key] = null;
+        return;
+      }
+      const v = getClosestValue(stockHistoryMap?.[comp.code], h.date);
+      row[key] = (v != null && v > 0) ? ((v / base) - 1) * 100 : null;
+    });
+    return row;
+  });
+};
+
+// 비교 지수(KOSPI·S&P500·NASDAQ) 수익률 — 차트 행 날짜에 맞춰 그날(없으면 직전) 종가 ÷ 구간 첫 실데이터 − 1.
+// 기준은 각 지수의 구간 안 **첫 실데이터**(PC 계좌 차트 finalChartData의 firstBase 규약 — 조회시작이 0%).
+// ⚠️ 받은 시세가 없는 날은 null(합성값 금지 — 휴대폰은 실데이터만 그린다).
+export const INT_INDEX_KEYS = ['kospi', 'sp500', 'nasdaq'];
+export const buildIndexRates = (rows, marketIndices) => {
+  const out = {};
+  INT_INDEX_KEYS.forEach(k => {
+    const series = marketIndices?.[k];
+    const pts = (rows || []).map(r => (series ? getClosestValue(series, r.date) : null));
+    const base = pts.find(v => v != null && v > 0);
+    out[k] = pts.map(v => (base > 0 && v != null && v > 0 ? ((v / base) - 1) * 100 : null));
+  });
+  return out;
+};
+
+// 평가액 추이 표의 행(일간 = intMonthlyHistory 그대로 · 주/월/년 = 대표일 압축 + 누적 차분).
+// ⚠️ 기간 값은 **일별 지표의 누적 차분**이다. 압축한 행을 computeDailyMetricsSeries에 다시
+//    넣지 말 것 — 그 함수의 상수와 bookDelta 관측이 전부 '하루치' 스케일 가정이라
+//    기간 입력에서 동시에 무너진다(accumulateDailySeries 주석의 실측 4종).
+//    여기서는 훅이 이미 만들어 둔 intTwrCumByDate(cumProfit·twr)를 경계 차분으로 읽기만 한다 —
+//    **수익률 차트 라인과 같은 Map**이라 표와 차트의 구간 수익률이 구조적으로 정합한다.
+export const buildIntPeriodRows = (intMonthlyHistory, intTwrCumByDate, intHistPeriod, totalPrincipal) => {
+  // 화이트리스트 fail-safe: 'day'는 물론 미지의 값도 원본 배열을 그대로 반환한다(참조 동일).
+  if (intHistPeriod !== 'week' && intHistPeriod !== 'month' && intHistPeriod !== 'year') return intMonthlyHistory;
+  const asc = [...(intMonthlyHistory || [])].reverse();
+  const packed = compressPeriodRows(asc, intHistPeriod);
+  const cumProfit = intTwrCumByDate?.cumProfit;
+  const twr = intTwrCumByDate?.twr;
+  const okCount = intTwrCumByDate?.okCount;
+  // ⚠️ 커서는 루프 **밖**에 둔다 — 안에 두면 기간마다 전체 배열을 다시 훑어 O(기간수 × 전체행수)가
+  //    되고(주간 3년치면 회당 ~17만 회) 그 비용을 시세 갱신마다 치른다. packed도 asc도 오름차순이라
+  //    단조 포인터로 O(n)에 끝난다(HistoryPanel의 periodModifiedCount 루프와 같은 규약).
+  let fi = 0;
+  const rows = packed.map((r, i) => {
+    const prev = i > 0 ? packed[i - 1] : null;
+    const ep = r.effectivePrincipal > 0 ? r.effectivePrincipal : totalPrincipal;
+    // 기간 흐름 = 그 기간 일별 흐름의 **부호 있는 합**(⚠️ Math.abs 금지 — 음수 정정 행이
+    // 유입으로 뒤집히면 오차가 원장 금액의 2배가 된다). 툴팁·진단 전용이며 산식에 쓰지 않는다.
+    let pIn = 0, pOut = 0, pLedger = 0;
+    while (fi < asc.length && asc[fi].date < r.periodStart) fi += 1;
+    for (let k = fi; k < asc.length && asc[k].date <= r.periodEnd; k += 1) {
+      const h = asc[k];
+      pIn += h.netFlowIn || 0; pOut += h.netFlowOut || 0; pLedger += h.ledgerFlow || 0;
+    }
+    const cp = cumProfit?.get(r.date), cpP = prev ? cumProfit?.get(prev.date) : 0;
+    const t = twr?.get(r.date), tP = prev ? twr?.get(prev.date) : 0;
+    // 비교 대상(직전 기간)이 없거나 누적값을 못 구하면 '산출 불가'(null 계약).
+    // ⚠️ **그 기간의 모든 날이 보류된 경우도 산출 불가다** — 누적이 갱신되지 않아 차분이 정확히
+    //    0이 되지만 그건 '변동 없음'이 아니라 '아직 반영 안 됨'이고, 같은 순간 헤더 '오늘 수익'
+    //    카드는 '-'를 띄운다. 기여일 카운트(okCount) 차분이 0이면 보류로 본다.
+    //    (okCount 미제공이면 이 조건이 자동으로 꺼져 종전 동작 — 하위호환 fail-safe)
+    const n = okCount?.get(r.date), nP = prev ? okCount?.get(prev.date) : 0;
+    const noBase = !prev || cp == null || cpP == null || (n != null && nP != null && n === nP);
+    return {
+      ...r,
+      monthlyChange: ep > 0 ? ((r.evalAmount - ep) / ep) * 100 : 0,
+      dodAbsChange: noBase ? null : cp - cpP,
+      dodChange: noBase ? 0 : (rebaseTwr(t, tP) ?? 0),
+      // ⚠️ 압축 전 '대표일 하루치' 스칼라가 남지 않게 반드시 덮어쓴다.
+      netFlowIn: pIn, netFlowOut: pOut, ledgerFlow: pLedger, netFlow: pLedger,
+      // 직전 대표일의 평가금액 — 셀 툴팁이 '평가금액 차이 = 손익 + 순입출금'을 분해할 때 쓴다
+      // (표에 실제로 그려진 두 칸으로 사용자가 검산할 수 있게). 일간 모드에는 없는 필드다.
+      periodPrevEval: prev ? prev.evalAmount : null,
+      // 직전 대표일 **날짜** — 측정 구간이 (직전 대표일, 이번 대표일] 반개구간임을 툴팁이 못 박을 때 쓴다.
+      // ⚠️ 라벨(periodRangeLabel)은 '버킷 범위'라 시작값의 날짜가 아니다. 그 오독이 이 필드의 존재 이유다.
+      periodPrevDate: prev ? prev.date : null,
+    };
+  });
+  return rows.reverse();
+};
+
 export const getIndexLatest = (histObj) => {
   if (!histObj || Object.keys(histObj).length === 0) return { val: null, chg: null };
   const dates = Object.keys(histObj).sort();

@@ -132,6 +132,85 @@ export function maColorOf(line: any, scheme: unknown): string {
   return scheme === 'light' ? c[1] : c[0];
 }
 
+// 대시보드 「투자수익」 화면(사용자 확정 2026-12-03 — 시안 승인 뒤 「자산·비교지수·차트 고르기 · 나의 수익률만 또는 비교만 ·
+// 평가자산·투자원금 켜고 끄기 · 앱을 다시 열어도 마지막 상태」). 이 기기의 브라우저 저장소 한 칸(화면 모양 설정 — 계좌 데이터 아님 ·
+// Drive·STATE 금지 · 비교 종목은 코드와 켜짐만) · 기본값이면 칸을 지운다. 숫자는 PC와 같은 함수(utils buildIntChartRows·buildIntPeriodRows).
+export const MOBILE_RET_KEY = 'assPage:mobileReturns:v1';
+export const MOBILE_RET_WINDOWS: [string, string][] = [['1m', '1개월'], ['3m', '3개월'], ['6m', '6개월'], ['1y', '1년'], ['all', '전체']];
+export const MOBILE_RET_PERIODS: [string, string, string, string][] = [['day', '일', '일간', '오늘'], ['week', '주', '주간', '이번 주'], ['month', '월', '월간', '이번 달'], ['year', '년', '연간', '올해']];
+export const MOBILE_RET_INDEXES: [string, string][] = [['kospi', 'KOSPI'], ['sp500', 'S&P 500'], ['nasdaq', 'NASDAQ']];
+// 선 색 — [어두운 배경, 밝은 배경]. 나의 수익률은 마지막 값의 색(상승·하락)이라 여기 없다.
+export const MOBILE_RET_COLORS: Record<string, [string, string]> = {
+  kospi: ['#38BDF8', '#0369A1'], sp500: ['#BF5AF2', '#7E22CE'], nasdaq: ['#30D158', '#15803D'],
+  ev: ['#F4F4F5', '#1F1B16'], pr: ['#93C5FD', '#1D4ED8'],
+};
+export const MOBILE_RET_CMP_MAX = 40;
+export type MobileRetPrefs = { my: boolean; ev: boolean; pr: boolean; idx: Record<string, boolean>; cmp: Record<string, boolean>; win: string; period: string; sheet: boolean };
+export const MOBILE_RET_DEFAULT: MobileRetPrefs = {
+  my: true, ev: true, pr: true, idx: { kospi: true, sp500: false, nasdaq: false }, cmp: {}, win: '6m', period: 'day', sheet: false,
+};
+
+// 저장값·손으로 고친 값 → 모양을 맞춘 설정(틀린 칸은 기본값). 모든 선을 꺼도 된다(빈 차트 = 「차트 항목」 안내).
+export function normalizeMobileRet(v: unknown): MobileRetPrefs {
+  const x: any = v && typeof v === 'object' ? v : {};
+  const D = MOBILE_RET_DEFAULT;
+  const b = (val: unknown, d: boolean) => (typeof val === 'boolean' ? val : d);
+  const idxIn: any = x.idx && typeof x.idx === 'object' ? x.idx : {};
+  const idx: Record<string, boolean> = {};
+  MOBILE_RET_INDEXES.forEach(([k]) => { idx[k] = b(idxIn[k], D.idx[k]); });
+  const cmp: Record<string, boolean> = {};
+  const cmpIn: any = x.cmp && typeof x.cmp === 'object' && !Array.isArray(x.cmp) ? x.cmp : {};
+  Object.keys(cmpIn).filter((k) => typeof k === 'string' && k.length > 0 && k.length <= 24 && typeof cmpIn[k] === 'boolean')
+    .slice(0, MOBILE_RET_CMP_MAX).forEach((k) => { cmp[k] = cmpIn[k]; });
+  return {
+    my: b(x.my, D.my), ev: b(x.ev, D.ev), pr: b(x.pr, D.pr), idx, cmp,
+    win: MOBILE_RET_WINDOWS.some(([k]) => k === x.win) ? x.win : D.win,
+    period: MOBILE_RET_PERIODS.some(([k]) => k === x.period) ? x.period : D.period,
+    sheet: b(x.sheet, D.sheet),
+  };
+}
+
+export function sameMobileRet(a: unknown, b: unknown): boolean {
+  return JSON.stringify(normalizeMobileRet(a)) === JSON.stringify(normalizeMobileRet(b));
+}
+
+export function readMobileRet(storage: any): MobileRetPrefs {
+  try {
+    const raw = storage ? storage.getItem(MOBILE_RET_KEY) : null;
+    return normalizeMobileRet(raw ? JSON.parse(raw) : null);
+  } catch { return normalizeMobileRet(null); }
+}
+
+export function writeMobileRet(storage: any, v: unknown): void {
+  try {
+    if (!storage) return;
+    const n = normalizeMobileRet(v);
+    if (sameMobileRet(n, MOBILE_RET_DEFAULT)) storage.removeItem(MOBILE_RET_KEY); else storage.setItem(MOBILE_RET_KEY, JSON.stringify(n));
+  } catch { /* 저장소를 못 쓰는 창에서는 이번 화면에서만 */ }
+}
+
+// 비교 종목이 이 화면에서 켜져 있는가 — 고른 적이 없으면 PC 차트의 켜짐(comp.active)을 따른다.
+export function retCompOn(prefs: any, comp: any): boolean {
+  const code = comp && comp.code ? String(comp.code) : '';
+  if (!code) return false;
+  const m = prefs && prefs.cmp ? prefs.cmp : {};
+  return typeof m[code] === 'boolean' ? m[code] : !!(comp && comp.active);
+}
+
+export function retColor(key: string, scheme: unknown): string {
+  const c = MOBILE_RET_COLORS[key] || MOBILE_RET_COLORS.ev;
+  return scheme === 'light' ? c[1] : c[0];
+}
+
+// 금액 눈금(억·만) — PC 통합 차트 오른쪽 눈금과 같은 모양.
+export function fmtEokMan(v: unknown): string {
+  const n = num(v);
+  const a = Math.abs(n);
+  if (a >= 1e8) return `${(n / 1e8).toFixed(a >= 1e10 ? 0 : a >= 1e9 ? 1 : 2)}억`;
+  if (a >= 1e4) return `${FMT_WON.format(Math.round(n / 1e4))}만`;
+  return FMT_WON.format(Math.round(n));
+}
+
 // 넓은 화면(PC 브라우저)에서는 휴대폰 화면을 가운데 한 줄로 — 계좌 줄의 이름과 금액이 화면 양 끝으로 벌어지지 않게.
 export const MOBILE_COL_MAX = 560;
 

@@ -1648,10 +1648,10 @@ if (C) {
     JSON.stringify([[false, false, true], [true], false, false, false]));
   const MV = stripComments(src('src/components/MobileView.tsx')), MSC = stripComments(src('src/components/MobileStockChart.tsx')), WQ = stripComments(src('src/watchlistQuote.ts'));
   ok('#T17 휴대폰 화면 — 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades · 평균단가·현재가 = 잔고 줄 값 · 뒤로 가기 = 차트 → 잔고',
-    /trades=\{activeTrades\}\s*\n\s*\/>/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
+    /<MobileView\b(?:(?!<[A-Z])[\s\S])*?\btrades=\{activeTrades\}/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
     && /chartMarketOf\(r\) && \(\s*<button type="button" onClick=\{\(\) => openChart\(r\.id\)\}/.test(MV)
     && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} \/>/.test(MV)
-    && /if \(chartPushedRef\.current\) \{ chartPushedRef\.current = false; setChartId\(''\); return; \}\s*if \(!pushedRef\.current\) return;/.test(MV)
+    && /if \(chartPushedRef\.current\) \{ chartPushedRef\.current = false; setChartId\(''\); return; \}\s*(?:if \(retPushedRef\.current\) \{ retPushedRef\.current = false; setRetOpen\(false\); return; \}\s*)?if \(!pushedRef\.current\) return;/.test(MV)
     && /r\.kind !== 'stock' \|\| !r\.code \|\| activeAccountType === 'gold' \|\| activeAccountType === 'crypto'/.test(MV));
   ok('#T18 휴대폰 종목 차트 — 일봉 = fetchWatchCandles(국내 fchart 600일을 실제 종가(trend→KIS)로 되돌림 · 못 받으면 수정주가 표시 · 해외 야후 2년 분할 되돌림 · 못 받으면 종가) 메모리에만(브라우저 저장소 없음) · 깃발 = candleTradeDots · 공용 깃발·창(계좌 줄 없음) · 끌기·두 손가락은 그림만(touchAction none)',
     /export async function fetchWatchCandles\(/.test(WQ) && /key: 'stock', code: code\.toUpperCase\(\), count: '600'/.test(WQ) && /parseFchartCandles\(await res\.text\(\)\)/.test(WQ)

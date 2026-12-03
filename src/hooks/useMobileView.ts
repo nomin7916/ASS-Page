@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useEffect, useState } from 'react';
-import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn, readMobileMa, writeMobileMa, normalizeMobileMa } from '../mobileView';
+import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn, readMobileMa, writeMobileMa, normalizeMobileMa, readMobileRet, writeMobileRet, normalizeMobileRet } from '../mobileView';
 
 // 휴대폰 화면 켜짐 판단('PC 화면으로 보기'를 고르지 않았으면 늘) + 배경 고르기. narrow = 화면 폭(돌아가기 단추 모양만). 규칙은 src/mobileView.ts.
 const safeLocal = () => { try { return window.localStorage; } catch { return null; } };
@@ -42,4 +42,17 @@ export function useMobileChartMa() {
     return n;
   });
   return [lines, setLines];
+}
+
+// 「투자수익」 화면의 보기 설정(보일 선 · 기간 · 표 단위 · 표 펼침) — 이 기기 저장소 한 칸(규칙·모양은 src/mobileView.ts).
+// 바꿀 때마다 바로 적는다 → 앱을 닫았다 다시 열어도 마지막 상태. [prefs, patch((앞 값) => 새 값 또는 일부 칸)].
+export function useMobileReturnPrefs() {
+  const [prefs, setPrefsState] = useState(() => readMobileRet(safeLocal()));
+  const patch = (v) => setPrefsState((prev) => {
+    const raw = typeof v === 'function' ? v(prev) : { ...prev, ...v };
+    const n = normalizeMobileRet(raw);
+    writeMobileRet(safeLocal(), n);
+    return n;
+  });
+  return [prefs, patch];
 }

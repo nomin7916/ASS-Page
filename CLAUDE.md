@@ -49,7 +49,7 @@ src/
 ├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings · known 함께)·「순서대로」용 지난번 튼 영상 `introLastPlayed_v1`
 ├── apiAuth.ts           # /api/… fetch 관문(로그인 토큰 탑재·401 재발급 1회·별도 창 토큰 전달) (⚠️ import 0 — verify:api-auth)
 ├── sessionKeepAlive.ts  # 로그인 유지: 비활동 로그아웃(4시간)·조작 목록·토큰 미리 받기(40분) 판정·별도 창 활동/토큰 중계 (⚠️ import 0 — verify:session)
-├── mobileView.ts        # 휴대폰 화면(폭과 상관없이 기본 · PC는 고를 때만) 순수 로직: 가운데 한 줄 폭·배경 4종(시스템 기본·블랙·밝은 베이지·남색, 이 기기 저장소)·PC 화면 보기(세션)·종목 차트 이동평균선 설정(6줄 — 켜기·기간 1~500·굵기 1~3·색, 이 기기 저장소 `assPage:mobileChartMa:v1` · 기본이면 지움)·계좌 배지·숫자 모양·계좌 목록/잔고 표/보유종목 줄(PC 계산값을 받아 모양만) (⚠️ import 0 — verify:mobile-view)
+├── mobileView.ts        # 휴대폰 화면(폭과 상관없이 기본 · PC는 고를 때만) 순수 로직: 가운데 한 줄 폭·배경 4종(시스템 기본·블랙·밝은 베이지·남색, 이 기기 저장소)·PC 화면 보기(세션)·종목 차트 이동평균선 설정(6줄 — 켜기·기간 1~500·굵기 1~3·색, 이 기기 저장소 `assPage:mobileChartMa:v1` · 기본이면 지움)·대시보드 「투자수익」 보기 설정(보일 선 — 나의 수익률·평가자산·투자원금·KOSPI·S&P 500·NASDAQ·비교 종목 코드별 · 기간 · 표 단위 · 표 펼침, 이 기기 저장소 `assPage:mobileReturns:v1` · 기본이면 지움 · 비교 종목은 고른 적 없으면 PC 켜짐 `retCompOn`)·계좌 배지·숫자 모양·계좌 목록/잔고 표/보유종목 줄(PC 계산값을 받아 모양만) (⚠️ import 0 — verify:mobile-view)
 ├── brokerApps.ts        # 증권사 앱 열기(이 기기 localStorage 두 칸 — 계좌→앱 · 사용자가 더한 앱 12개까지): 처음 넷(M-STOCK·영웅문S#·한국투자·토스증권) + 「+」로 App Store·Play 링크·앱 주소(xxx://, http·javascript 거절) 더하기 · 아이폰 = App Store 화면(공개 스킴 없음, 토스만 supertoss://) · 안드로이드 = 패키지 intent · 사진 맞추기 창 = 이 계좌 앱 큰 단추(누른 앱이 이 계좌 앱) + 다른 앱 · 휴대폰·태블릿 위 카메라 = 이 창 · 돌아오면 카메라 칸이 빛남 (⚠️ import 0 · App Store 번호는 확인값 — verify:mobile-view #BA)
 ├── shareTarget.ts       # 안드로이드 「공유」로 캡처 받기: 홈 화면 앱(public/manifest.webmanifest share_target) → public/sw.js(POST /share-target만 · 캐시 없음)가 사진을 이 기기 Cache Storage에 잠깐 → 앱이 부팅 정착 뒤 takeSharedPhotos(꺼내며 지움 · 30분 넘으면 버림) → 휴대폰 화면이 계좌를 묻고 바로 읽기 · 서비스 워커는 안드로이드만 등록 (⚠️ import 0 — verify:mobile-view #SH가 sw.js를 그대로 돌린다)
 ├── uiTheme.ts           # 새 디자인(인디고 나이트) 시범: 관리자만 켬(UserInfoBar '새 디자인' 버튼)·이 기기 저장소 한 칸·?ui=classic 탈출 · 켜면 html.ui-indigo → index.css가 색만 바꿔 칠함(클래스는 그대로) (⚠️ import 0 — verify:ui-theme)
@@ -57,7 +57,7 @@ src/
 ├── config.ts            # UI_CONFIG, GOOGLE_CLIENT_ID, ADMIN_EMAIL
 ├── constants.ts         # INT_CATEGORIES, ACCOUNT_TYPE_CONFIG, 차트 키 상수
 ├── design.ts            # 디자인 토큰: BG, NOTIFY_CLASS, RULED_BG_STYLE, Z, BORDER
-├── utils.ts             # 순수 유틸 (generateId, cleanNum, hexToRgba, blendWithDarkBg 등)
+├── utils.ts             # 순수 유틸 (generateId, cleanNum, hexToRgba, blendWithDarkBg 등) · 통합 수익률 차트 행 `buildIntChartRows`·비교 지수 수익률 `buildIndexRates`·평가액 추이 표 `buildIntPeriodRows` — PC 통합 대시보드와 휴대폰 「투자수익」이 같이 쓰는 단일 소스(⚠️ 화면마다 따로 계산 금지 — verify:mobile-view #R11·#R12 · verify:period #G2c)
 ├── chartUtils.tsx       # 차트 컴포넌트/유틸 (PieLabelOutside, CustomChartTooltip, 매입가 태그 AvgTag·stackAvgTags 등)
 ├── chartHover.ts        # 수익률 차트 마우스 위치(호버) 저장소 createHoverStore — App state 아님(성능 2-2) (⚠️ import 0 — verify:chart-sel #H0)
 ├── driveStorage.ts      # Google Drive 저장/불러오기
@@ -84,6 +84,7 @@ src/
     ├── Header.tsx                # 상단 헤더
     ├── AccountTabBar.tsx         # 계좌 탭 바
     ├── MobileView.tsx            # 휴대폰 화면 덮개(z=250) — 대시보드(총자산·오늘의 수익·계좌/보유종목) ↔ 계좌 잔고(미래에셋식 두 줄 표) · 위 오른쪽 카메라(누르면 바로 사진 고르기 + 사진 맞추기 창 → 고르면 곧바로 읽기)·◐ 배경·⋯ 메뉴 (hooks/useMobileView)
+    ├── MobileReturnChart.tsx     # 휴대폰 대시보드 「투자수익」 화면(2026-12-03 사용자 요청 — 미래에셋 MY자산 「투자수익」 · 시안 승인): 위 = PC 통합 수익률 차트(나의 기간 수익률 · 비교 지수 KOSPI·S&P 500·NASDAQ · 비교 종목 · 아래 칸 평가자산·투자원금 — 칸마다 켜고 끄기, 모두 꺼도 됨) · 누름·끌기 = 십자선 창(수익률·평가자산·투자원금·그날 일간 수익) · + − 기간 · 1개월~전체 · 차트를 위로 밀기(손잡이) = 「자산 평가액 추이」 표(일·주·월·년 — PC 표 그대로 · 3칸 요약 · 120줄씩 · 줄 누르면 그날 십자선) · 아래로 밀면 접힘 · 보기 설정은 hooks/useMobileView `useMobileReturnPrefs`(바꿀 때마다 이 기기에 저장 → 다시 열어도 마지막 상태) · ⚠️ 숫자 = utils builders뿐 · 휴대폰 뒤로 가기 = 대시보드(기록 한 칸)
     ├── MobileStockChart.tsx      # 휴대폰 화면 종목 차트 화면(2026-12-03 사용자 영상 — M-STOCK 잔고 → 종목 → 「차트」): 잔고 줄을 펼친 칸의 「차트」로 엶 · 봉·거래량·이동평균 5·20·60·100·200·평균단가(평단가 켜기)·현재가·보이는 구간 최고/최저(현재가 대비 %)·매수·매도 깃발(매매 가격 자리) · 일·주·월 · 끌기·두 손가락·+ − · 깃발 켜기/끄기 · 휴대폰 뒤로 가기 = 차트 → 잔고(기록 한 칸) · 일봉 = watchlistQuote `fetchWatchCandles`(그날의 실제 가격 — 국내 fchart 600일을 실제 종가로 되돌림 · 해외 야후 2년 분할 되돌림 · 못 받으면 종가 · 수정주가뿐이면 「수정주가」 표시) 메모리 10분 · 매매 = App `activeTrades` → candleTradeDots · 십자선(2026-12-03 둘째 영상 — 누름 = 그날 · 꾹 누름·십자선이 있을 때 끌기 = 날을 따라 + 날마다 손끝 진동 `haptic`(안드로이드 vibrate · 아이폰 숨긴 switch 칸, 누름은 창으로 안 올림) · 창 = 날짜·시가·고가·저가·종가·거래량(사용자 요청 2026-12-03 셋째 — 종가만 → 다 · 종가만 있는 봉 `candleCloseOnly`은 시가·고가·저가 「-」)·앞 봉 대비·켠 이동평균 · ✕ = 끄면 끌기 = 차트 옮기기) · 이동평균선 설정 창 `MaSheet`(켜기·기간 − n +·굵기·색·초기화 — hooks/useMobileView `useMobileChartMa`)
     ├── UserInfoBar.tsx           # 로그인 정보 바
     ├── PinChangeModal.tsx        # PIN 변경 모달
@@ -198,7 +199,7 @@ src/
 - **모양만 다르다**: 숫자는 portfolioSummaries·intTotals·intMonthlyHistory[0]·intHoldingsDonutData·totals.calcPortfolio 그대로(새로 계산 금지). 대시보드 = `showIntegratedDashboard`,
   계좌 = 활성 계좌(`switchToPortfolioWithSnapshot`) · 카메라 = `setHoldPhotoPid`(금현물 제외) · 금액 보이기 = PIN 창 · 로그아웃 = `handleLogout` 하나 · 뒤로 가기 = 계좌 → 대시보드.
 - 숨긴 것(사용자 확정): 위쪽 단추 줄 전체·차트·추이 표·입출금·리밸런싱·분배금 표. 필요하면 요청받아 하나씩 더한다.
-  더한 것: 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(`MobileStockChart`, 2026-12-03 사용자 영상 — 주식 행만, 금현물·코인 제외 · 평균단가·현재가 = 잔고 줄 값 · 매매 = PC 계좌 차트와 같은 `activeTrades` · 시세 이력은 그 화면 메모리에만 · ⚠️ 차트 가격 = 그날의 실제 가격(수정주가로 되돌리지 말 것 — 사용자 확정 2026-12-03) · 십자선·손끝 진동·이동평균선 설정). ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
+  더한 것: 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(`MobileStockChart`, 2026-12-03 사용자 영상 — 주식 행만, 금현물·코인 제외 · 평균단가·현재가 = 잔고 줄 값 · 매매 = PC 계좌 차트와 같은 `activeTrades` · 시세 이력은 그 화면 메모리에만 · ⚠️ 차트 가격 = 그날의 실제 가격(수정주가로 되돌리지 말 것 — 사용자 확정 2026-12-03) · 십자선·손끝 진동·이동평균선 설정). 대시보드 「투자수익」 단추 → `MobileReturnChart`(2026-12-03 사용자 요청 — PC 통합 수익률 차트 + 평가액 추이 표 · ⚠️ 행은 PC와 같은 utils builders(`buildIntChartRows`·`buildIndexRates`·`buildIntPeriodRows`)로만 · App이 intSortedHistory·intTwrCumByDate·compStocks·stockHistoryMap·marketIndices를 그대로 넘김 · 비교 종목 켜짐은 이 화면 설정만 바꾸고 PC 상태는 안 바꿈). ⋯ 메뉴 = 새로고침·PC 화면으로 보기·로그아웃뿐.
   배경 = 이 기기 `localStorage` 한 칸(기본 시스템 연동) · PC 화면 보기 = `sessionStorage`(탭을 닫으면 다시 휴대폰 화면 · 돌아오기 = 「휴대폰 화면」 단추, 넓은 화면도) — Drive·STATE 금지. 검증: `verify:mobile-view`.
 - 계좌 이름 옆 「리밸런싱」(금현물 없음) = 보기 전용 표: 종목명·코드 | 현재·예상 수량 | 매수·매도(action + 추가 수량) | 예상 투자금(= `expEval`, PC 예상평가금) + 매수·매도·잔액.
   ⚠️ 값은 PC와 같은 `rebalanceData`·`rebalExtraQty`·`rebalCashSummary`(RebalancingPanel도 이 함수) — 휴대폰에서 수량·잔액 식을 따로 굴리지 말 것. 목표 비중·추가 수량 편집은 PC에서만.
@@ -469,6 +470,7 @@ ETF 구성종목 비중(holdings)과 PER 데이터는 **JavaScript 메모리(Map
 - `src/introSettingsApi.ts` — `introSettingsCache_v1`: 관리자 인트로 설정(모든 사용자 공통 — 켜기·처음 영상·게시 id)이라 예외 허용. 서버가 3초 안에 답하지 않을 때만 쓴다 · `introLastPlayed_v1`: 이 기기에서 지난번 튼 인트로 id(「순서대로」 차례 — 영상 id뿐, 사용자 데이터 아님)
 - `src/etfBrand.ts` — `etfBrandLearned_v1`: 종목 새로고침에서 배운 ETF 상표 바뀜(`{b: 상표, id: 운용사 표시}` 60개까지 — 공개 상표 글자뿐, 종목 이름·수량 없음)이라 예외 허용
 - `src/mobileView.ts` — `assPage:mobileChartMa:v1`: 휴대폰 종목 차트의 이동평균선 표시 설정(줄마다 켜기·기간·굵기·색 번호 — 사용자 데이터 아님, 이 기기 표시 설정)이라 예외 허용
+- `src/mobileView.ts` — `assPage:mobileReturns:v1`: 휴대폰 「투자수익」 화면의 보기 설정(보일 선 켜짐 · 비교 종목은 코드와 켜짐만 · 기간 · 표 단위 · 표 펼침 — 금액·수량 없음, 이 기기 표시 설정)이라 예외 허용
 - `src/etfBrand.ts` — `etfPhotoName_v1`: 분배금 사진에서 사용자가 「넣을 종목」으로 고른 증권사 화면의 펀드 이름 글자 → 공개 종목 코드(`{n, c}` 80개까지 — 수량·금액 없음)라 예외 허용
 
 ---

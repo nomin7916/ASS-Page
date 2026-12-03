@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useMemo } from 'react';
-import { cleanNum, getClosestValue, calcPortfolioEvalDetail, resolveHoldings, savingsEval, savingsInvest, buildCloseEvalSeries, evalSeriesDates, computeDailyMetricsSeries, accumulateDailySeries, rebaseTwr, buildBookCostSeries, depositEvalOf, depositAmountAt, depositRowEval, isKrwLedgerRow, krwFlowRateOf, isManualCashRow, manualCashEval, MANUAL_CASH_CATEGORY, depositKrwTotalOf, overseasKrwPrincipalAt } from '../utils';
+import { cleanNum, getClosestValue, calcPortfolioEvalDetail, resolveHoldings, savingsEval, savingsInvest, buildCloseEvalSeries, evalSeriesDates, computeDailyMetricsSeries, accumulateDailySeries, buildIntChartRows, buildBookCostSeries, depositEvalOf, depositAmountAt, depositRowEval, isKrwLedgerRow, krwFlowRateOf, isManualCashRow, manualCashEval, MANUAL_CASH_CATEGORY, depositKrwTotalOf, overseasKrwPrincipalAt } from '../utils';
 import { getEffectiveDate, isKrCutoffAccount } from './useMarketCalendar';
 import { CATEGORY_DISPLAY_ORDER } from '../constants';
 
@@ -605,46 +605,8 @@ export function useIntegratedData({
     const all = intFilteredDates.length > 0
       ? intSortedHistory.filter(h => dateSet.has(h.date))
       : intSortedHistory;
-    if (all.length === 0) return [];
-    // 조회구간 내 원금·평가가 신뢰 가능한 첫 행부터 그린다(과거 zero-base 모드 유효성 필터를 상시 적용).
-    const filtered = (() => { const valid = all.filter(h => h.effectivePrincipal > 0 && h.evalAmount >= h.effectivePrincipal * 0.7); return valid.length > 0 ? valid : all; })();
-    // 라인 = 누적 TWR을 조회시작(=filtered[0]) 기준으로 재베이스. 입출금이 있어도 곡선이 왜곡되지 않는다.
-    const baseTwr = intTwrCumByDate.twr.get(filtered[0].date) ?? 0;
-
-    const comps = compStocks || [];
-    const compBases = comps.map(comp => {
-      if (!comp?.active || !comp?.code) return null;
-      const series = stockHistoryMap?.[comp.code];
-      if (!series) return null;
-      for (let i = 0; i < filtered.length; i++) {
-        const v = getClosestValue(series, filtered[i].date);
-        if (v != null && v > 0) return v;
-      }
-      return null;
-    });
-
-    return filtered.map(h => {
-      const t = intTwrCumByDate.twr.get(h.date);
-      const row = {
-        date: h.date,
-        evalAmount: h.evalAmount,
-        costAmount: h.effectivePrincipal,
-        // 라인 = 재베이스 누적 TWR(입출금 보정). 구간 선택은 두 끝점 TWR의 비 + 누적 실손익 차분을 쓴다.
-        returnRate: t != null ? rebaseTwr(t, baseTwr) : 0,
-        cumProfit: intTwrCumByDate.cumProfit.get(h.date) ?? null,
-      };
-      comps.forEach((comp, ci) => {
-        const key = `comp${ci + 1}Rate`;
-        const base = compBases[ci];
-        if (!comp?.active || !comp?.code || base == null) {
-          row[key] = null;
-          return;
-        }
-        const v = getClosestValue(stockHistoryMap?.[comp.code], h.date);
-        row[key] = (v != null && v > 0) ? ((v / base) - 1) * 100 : null;
-      });
-      return row;
-    });
+    // 행 만들기(유효성 필터·TWR 재베이스·비교종목) = utils.buildIntChartRows — 휴대폰 「투자수익」 화면과 같은 함수(손복제 금지).
+    return buildIntChartRows(all, intTwrCumByDate, compStocks, stockHistoryMap);
   }, [intSortedHistory, intFilteredDates, intTwrCumByDate, compStocks, stockHistoryMap]);
 
   // 일간 지표는 순 외부현금흐름을 제거한 뒤 산출한다 — ₩49,118,578이 입금된 날 옛 식은 +9.10%를

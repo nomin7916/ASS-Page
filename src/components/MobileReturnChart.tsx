@@ -1,0 +1,547 @@
+// @ts-nocheck
+// 휴대폰 대시보드 「투자수익」 화면(사용자 요청 2026-12-03 — 미래에셋 MY자산 「투자수익」처럼 · 시안 승인 뒤 확정):
+//   위 = PC 통합 「총자산현황 수익율」 차트(나의 기간 수익률 · 비교 지수 · 비교 종목 · 평가자산 · 투자원금 — 칸마다 켜고 끄기) ·
+//   차트를 위로 밀면(또는 아래 손잡이) = PC 「평가액 추이」 표(일·주·월·년 수익).
+// ⚠️ 숫자 계산 금지 — 행은 PC와 같은 함수(utils.buildIntChartRows · buildIntPeriodRows · buildIndexRates)로만 만든다.
+//    여기서 하는 일은 고른 기간으로 자르기·그리기뿐이다(src/mobileView.ts 머리말 규약).
+// 보기 설정(보일 선 · 기간 · 표 단위 · 표 펼침) = 이 기기 저장소 한 칸(hooks/useMobileView useMobileReturnPrefs) — 앱을 다시 열어도 마지막 상태.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronUp, Plus, Minus, X } from 'lucide-react';
+import { calcPeriodStart, buildIntChartRows, buildIndexRates, buildIntPeriodRows, periodRangeLabel } from '../utils';
+import { niceTicks } from '../watchlistChart';
+import {
+  MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan,
+  MOBILE_RET_WINDOWS, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor,
+} from '../mobileView';
+import { useMobileReturnPrefs } from '../hooks/useMobileView';
+
+const RESET = { border: 0, margin: 0, padding: 0, background: 'none', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' };
+const ELLIPSIS = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const AX = 60;            // 오른쪽 눈금 칸
+const LEGEND_H = 30;      // 위 선 이름 줄
+const X_ROW = 18;         // 아래 날짜 줄
+const AMT_HEAD = 24;      // 「평가자산 · 투자원금」 줄
+const CROSS_LINE = '#fb923c';
+const CROSS_TAG = '#facc15';
+const SHEET_CHART_H = 200;
+const ROW_STEP = 120;     // 표는 120줄씩(더 보기)
+const DOW = '일월화수목금토';
+
+const ymd = (d) => (d ? `${d.slice(2, 4)}.${d.slice(5, 7)}.${d.slice(8, 10)}` : '');
+const md = (d) => (d ? `${d.slice(5, 7)}.${d.slice(8, 10)}` : '');
+const ym = (d) => (d ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : '');
+const dowOf = (d) => { const t = new Date(`${d}T12:00:00`); return Number.isNaN(t.getTime()) ? '' : DOW[t.getDay()]; };
+const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+
+function AxisTag({ x, y, text, bg, fg = '#ffffff' }) {
+  const h = 18, top = y - h / 2;
+  return (
+    <g pointerEvents="none">
+      <path d={`M${x} ${y} L${x + 5} ${top} H${x + AX - 2} V${top + h} H${x + 5} Z`} fill={bg} />
+      <text x={x + 8} y={top + 13} fill={fg} fontSize={Math.min(11.5, (AX - 12) / (String(text).length * 0.58))} fontWeight={700}>{text}</text>
+    </g>
+  );
+}
+
+// 오른쪽 가격표가 겹치지 않게 위아래로 민다(가까운 것끼리 최소 간격).
+function spreadTags(tags, lo, hi, gap = 19) {
+  const out = tags.filter((t) => fin(t.y)).map((t) => ({ ...t, y: Math.max(lo, Math.min(hi, t.y)) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < out.length; i++) if (out[i].y - out[i - 1].y < gap) out[i].y = out[i - 1].y + gap;
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].y > hi) out[i].y = hi;
+    if (i < out.length - 1 && out[i + 1].y - out[i].y < gap) out[i].y = out[i + 1].y - gap;
+  }
+  return out;
+}
+
+const pathOf = (vals, xOf, yOf) => {
+  let d = '', pen = false;
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i];
+    if (!fin(v)) { pen = false; continue; }
+    d += `${pen ? 'L' : 'M'}${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`;
+    pen = true;
+  }
+  return d;
+};
+
+export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCum, monthly, totalPrincipal, compStocks, stockHistoryMap, marketIndices, onClose }) {
+  const [prefs, patch] = useMobileReturnPrefs();
+  const [cross, setCross] = useState(null);     // 차트 행 번호 | null
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [shown, setShown] = useState(ROW_STEP);
+  const boxRef = useRef(null);
+  const tableRef = useRef(null);
+  const scheme = C.scheme;
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return undefined;
+    const fit = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    fit();
+    if (typeof ResizeObserver === 'undefined') { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape') { if (cross != null) setCross(null); else onClose(); } };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [cross, onClose]);
+
+  // ── 행(PC와 같은 함수) ──
+  const hist = Array.isArray(sortedHistory) ? sortedHistory : [];
+  const latest = hist.length ? hist[hist.length - 1].date : '';
+  const earliest = hist.length ? hist[0].date : '';
+  const winStart = !hist.length ? '' : prefs.win === 'all' ? earliest : (calcPeriodStart(prefs.win, latest, earliest) || earliest);
+  const comps = useMemo(() => (compStocks || []).filter((c) => c && c.code).map((c) => ({ ...c, active: retCompOn(prefs, c) })), [compStocks, prefs]);
+  const compsKey = comps.map((c) => `${c.code}:${c.active ? 1 : 0}`).join(',');
+  const rows = useMemo(() => {
+    const all = hist.filter((h) => h.date >= winStart);
+    return buildIntChartRows(all, twrCum, comps, stockHistoryMap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hist, winStart, twrCum, compsKey, stockHistoryMap]);
+  const idxRates = useMemo(() => buildIndexRates(rows, marketIndices), [rows, marketIndices]);
+  const periodRows = useMemo(() => buildIntPeriodRows(monthly || [], twrCum, prefs.period, totalPrincipal), [monthly, twrCum, prefs.period, totalPrincipal]);
+  const dayByDate = useMemo(() => new Map((monthly || []).map((h) => [h.date, h])), [monthly]);
+  useEffect(() => { setCross(null); }, [prefs.win]);
+  useEffect(() => { setShown(ROW_STEP); if (tableRef.current) tableRef.current.scrollTop = 0; }, [prefs.period]);
+
+  const n = rows.length;
+  const myVals = useMemo(() => rows.map((r) => r.returnRate), [rows]);
+  const myLast = n ? myVals[n - 1] : 0;
+  const myColor = myLast >= 0 ? C.up : C.down;
+
+  // 켜 둔 수익률 선(나의 수익률 · 비교 지수 · 비교 종목)
+  const rateSeries = [];
+  if (prefs.my) rateSeries.push({ key: 'my', name: '기간 수익률', color: myColor, vals: myVals, w: 2.2 });
+  MOBILE_RET_INDEXES.forEach(([k, name]) => { if (prefs.idx[k]) rateSeries.push({ key: k, name, color: retColor(k, scheme), vals: idxRates[k] || [], w: 1.5 }); });
+  comps.forEach((c, ci) => { if (c.active) rateSeries.push({ key: `c:${c.code}`, name: c.name || c.code, color: c.color || '#10b981', vals: rows.map((r) => r[`comp${ci + 1}Rate`]), w: 1.5 }); });
+  const amtOn = { ev: prefs.ev, pr: prefs.pr };
+  const hasRate = rateSeries.length > 0;
+  const hasAmt = prefs.ev || prefs.pr;
+
+  // ── 그림 좌표 ──
+  const sheetOpen = prefs.sheet;
+  const W = size.w, H = size.h, plotW = Math.max(0, W - AX);
+  const bodyBottom = H - X_ROW;
+  let rateTop = LEGEND_H, rateBottom = bodyBottom - 6, amtTop = 0, amtBottom = 0;
+  if (hasRate && hasAmt) {
+    const span = bodyBottom - LEGEND_H - AMT_HEAD - 8;
+    rateBottom = LEGEND_H + Math.round(span * (sheetOpen ? 0.62 : 0.6));
+    amtTop = rateBottom + AMT_HEAD + 8;
+    amtBottom = bodyBottom - 4;
+  } else if (hasAmt) {
+    amtTop = LEGEND_H + AMT_HEAD - 4;
+    amtBottom = bodyBottom - 4;
+  }
+  const xOf = (i) => (n <= 1 ? plotW / 2 : 6 + (i * (plotW - 12)) / (n - 1));
+
+  const geom = useMemo(() => {
+    if (!(n > 0) || !(W > 0) || !(H > 0)) return null;
+    let rate = null, amt = null;
+    if (hasRate) {
+      let lo = 0, hi = 0;
+      rateSeries.forEach((s) => s.vals.forEach((v) => { if (fin(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }));
+      if (!(hi > lo)) { hi = lo + 1; }
+      const pad = (hi - lo) * 0.08;
+      const top = hi + pad, bot = lo - pad;
+      const per = (top - bot) / Math.max(1, rateBottom - rateTop - 8);
+      const yOf = (v) => rateTop + 4 + (top - v) / per;
+      const ticks = niceTicks(bot, top, 4).map((v) => ({ v, y: yOf(v) })).filter((t) => t.y > rateTop + 2 && t.y < rateBottom - 2);
+      rate = { yOf, ticks, zeroY: yOf(0) };
+    }
+    if (hasAmt) {
+      let lo = Infinity, hi = -Infinity;
+      rows.forEach((r) => {
+        if (amtOn.ev && fin(r.evalAmount)) { lo = Math.min(lo, r.evalAmount); hi = Math.max(hi, r.evalAmount); }
+        if (amtOn.pr && fin(r.costAmount) && r.costAmount > 0) { lo = Math.min(lo, r.costAmount); hi = Math.max(hi, r.costAmount); }
+      });
+      if (!(hi >= lo)) { lo = 0; hi = 1; }
+      if (!(hi > lo)) { const m = hi > 0 ? hi : 1; hi = m * 1.01; lo = m * 0.99; }
+      const pad = (hi - lo) * 0.08;
+      const top = hi + pad, bot = lo - pad;
+      const per = (top - bot) / Math.max(1, amtBottom - amtTop - 8);
+      const yOf = (v) => amtTop + 4 + (top - v) / per;
+      const ticks = niceTicks(bot, top, 3).map((v) => ({ v, y: yOf(v) })).filter((t) => t.y > amtTop + 2 && t.y < amtBottom - 2);
+      amt = { yOf, ticks };
+    }
+    return { rate, amt };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, n, W, H, hasRate, hasAmt, prefs, compsKey, idxRates, rateTop, rateBottom, amtTop, amtBottom, scheme]);
+
+  // ── 누름 · 끌기(십자선) · 위아래로 밀기(표 펼치기/접기) ──
+  const geo = useRef({});
+  geo.current = { n, plotW };
+  const gest = useRef(null);
+  const handlers = useMemo(() => {
+    const crossTo = (clientX) => {
+      const box = boxRef.current?.getBoundingClientRect();
+      const g = geo.current;
+      if (!box || !(g.n > 0)) return;
+      const x = clientX - box.left;
+      if (x > g.plotW + 4) return;
+      const i = g.n <= 1 ? 0 : Math.round(((x - 6) / Math.max(1, g.plotW - 12)) * (g.n - 1));
+      setCross(Math.max(0, Math.min(g.n - 1, i)));
+    };
+    const move = (e) => {
+      const s = gest.current;
+      if (!s || s.id !== e.pointerId) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (s.mode === 'wait') {
+        if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+          s.mode = 'swipe';
+          patch({ sheet: dy < 0 });
+          return;
+        }
+        if (Math.abs(dx) > 6) s.mode = 'cross';
+      }
+      if (s.mode === 'cross') crossTo(e.clientX);
+    };
+    const up = (e) => {
+      const s = gest.current;
+      if (!s || s.id !== e.pointerId) return;
+      gest.current = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (e.type === 'pointerup' && s.mode === 'wait') crossTo(e.clientX);   // 누름 = 그날 십자선
+    };
+    const down = (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (gest.current) return;
+      gest.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: 'wait' };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    };
+    return { down, move, up };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => () => {
+    window.removeEventListener('pointermove', handlers.move);
+    window.removeEventListener('pointerup', handlers.up);
+    window.removeEventListener('pointercancel', handlers.up);
+  }, [handlers]);
+  // 손잡이 — 누르면 펼치기/접기 · 위아래로 밀어도
+  const grab = useRef(null);
+  const grabDown = (e) => { grab.current = { y: e.clientY, done: false }; };
+  const grabMove = (e) => {
+    const g = grab.current;
+    if (!g || g.done) return;
+    const dy = e.clientY - g.y;
+    if (Math.abs(dy) > 24) { g.done = true; patch({ sheet: dy < 0 }); }
+  };
+  const grabUp = () => { const g = grab.current; grab.current = null; if (g && !g.done) patch({ sheet: !sheetOpen }); };
+
+  const winIdx = Math.max(0, MOBILE_RET_WINDOWS.findIndex(([k]) => k === prefs.win));
+  const winLabel = MOBILE_RET_WINDOWS[winIdx][1];
+  const stepWin = (d) => patch({ win: MOBILE_RET_WINDOWS[Math.max(0, Math.min(MOBILE_RET_WINDOWS.length - 1, winIdx + d))][0] });
+  const pd = MOBILE_RET_PERIODS.find(([k]) => k === prefs.period) || MOBILE_RET_PERIODS[0];
+  const toneOfV = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
+  const Wn = (v) => (hideAmounts ? MASK : fmtWon(v));
+  const Sn = (v) => (hideAmounts ? MASK : fmtSigned(v));
+  const Eok = (v) => (hideAmounts ? '••••' : fmtEokMan(v));
+
+  const g = geom;
+  const ci = cross != null && cross < n ? cross : null;
+  const at = ci != null ? ci : n - 1;
+  const row = n ? rows[at] : null;
+  const day = row ? dayByDate.get(row.date) : null;
+  const longWin = prefs.win === '1y' || prefs.win === 'all';
+  const xLabel = longWin ? ym : md;
+  const xIdx = useMemo(() => {
+    if (!(n > 1)) return [];
+    const k = Math.max(2, Math.min(5, Math.floor(plotW / 78)));
+    const out = [];
+    for (let j = 1; j < k; j++) out.push(Math.round((j * (n - 1)) / k));
+    return out;
+  }, [n, plotW]);
+
+  const chip = (on) => ({ ...RESET, height: 34, minWidth: 54, padding: '0 11px', borderRadius: 17, fontSize: 14.5, fontWeight: on ? 700 : 500, background: on ? C.segOn : 'transparent', color: on ? C.text : C.sub });
+  const roundBtn = { ...RESET, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, color: C.text };
+
+  // 항목 고르기(한 번 누르면 켜고/끄기 — 바로 이 기기에 저장)
+  const pickItems = [
+    { key: 'my', label: '나의 수익률', on: prefs.my, color: myColor, dash: false, flip: () => patch((p) => ({ ...p, my: !p.my })) },
+    { key: 'ev', label: '평가자산', on: prefs.ev, color: retColor('ev', scheme), dash: false, flip: () => patch((p) => ({ ...p, ev: !p.ev })) },
+    { key: 'pr', label: '투자원금', on: prefs.pr, color: retColor('pr', scheme), dash: true, flip: () => patch((p) => ({ ...p, pr: !p.pr })) },
+    ...MOBILE_RET_INDEXES.map(([k, label]) => ({ key: k, label, on: !!prefs.idx[k], color: retColor(k, scheme), dash: false, flip: () => patch((p) => ({ ...p, idx: { ...p.idx, [k]: !p.idx[k] } })) })),
+    ...comps.map((c) => ({ key: `c:${c.code}`, label: c.name || c.code, on: c.active, color: c.color || '#10b981', dash: false, flip: () => patch((p) => ({ ...p, cmp: { ...p.cmp, [c.code]: !retCompOn(p, c) } })) })),
+  ];
+
+  // 십자선 창의 줄
+  const popRows = [];
+  if (row) {
+    rateSeries.forEach((s) => { const v = s.vals[at]; popRows.push({ label: s.name, val: fin(v) ? `${fmtPct(v)}%` : '-', color: fin(v) ? toneOfV(v) : C.sub, dot: s.color, strong: s.key === 'my' }); });
+    popRows.push({ line: true, label: '평가자산', val: Wn(row.evalAmount), color: C.text, strong: true });
+    popRows.push({ label: '투자원금', val: Wn(row.costAmount), color: C.text });
+    const held = !day || day.dodAbsChange == null;
+    popRows.push({ label: '일간 수익', val: held ? '-' : `${fmtPct(day.dodChange)}%`, color: held ? C.sub : toneOfV(day.dodChange), strong: true });
+    popRows.push({ label: '수익금', val: held ? '-' : Sn(day.dodAbsChange), color: held ? C.sub : toneOfV(day.dodAbsChange) });
+  }
+
+  // 오른쪽 가격표 — 수익률 선의 끝값(또는 십자선 자리 값) · 평가자산
+  const rateTags = g && g.rate ? spreadTags(rateSeries.map((s) => {
+    const v = s.vals[at];
+    return fin(v) ? { y: g.rate.yOf(v), text: `${fmtPct(v)}%`, bg: s.color, fg: '#ffffff' } : null;
+  }).filter(Boolean), rateTop + 10, rateBottom - 10) : [];
+  const amtTags = g && g.amt && row ? spreadTags([
+    amtOn.ev && fin(row.evalAmount) ? { y: g.amt.yOf(row.evalAmount), text: Eok(row.evalAmount), bg: scheme === 'light' ? '#1F1B16' : '#52525B', fg: '#ffffff' } : null,
+    amtOn.pr && fin(row.costAmount) && row.costAmount > 0 ? { y: g.amt.yOf(row.costAmount), text: Eok(row.costAmount), bg: retColor('pr', scheme), fg: scheme === 'light' ? '#ffffff' : '#0B1120' } : null,
+  ].filter(Boolean), amtTop + 10, amtBottom - 10) : [];
+
+  // 기간 수익률 최고·최저(보이는 기간) — 나의 수익률 선만
+  let ext = null;
+  if (g && g.rate && prefs.my && n > 2 && ci == null) {
+    let hiI = -1, loI = -1;
+    myVals.forEach((v, i) => { if (!fin(v)) return; if (hiI < 0 || v > myVals[hiI]) hiI = i; if (loI < 0 || v < myVals[loI]) loI = i; });
+    if (hiI >= 0 && loI >= 0 && hiI !== loI) ext = { hiI, loI };
+  }
+
+  const crossDate = row ? `${row.date.replace(/-/g, '.')} (${dowOf(row.date)})` : '';
+  const legendVals = rateSeries.map((s) => ({ ...s, v: s.vals[at] }));
+  const tableRows = periodRows.slice(0, shown);
+  const r0 = periodRows[0];
+  const ep0 = r0 ? (r0.effectivePrincipal > 0 ? r0.effectivePrincipal : totalPrincipal) : 0;
+  const held0 = !r0 || r0.dodAbsChange == null;
+  const oldest = periodRows.length ? periodRows[periodRows.length - 1] : null;
+  const rowLabel = (h, i) => {
+    if (prefs.period === 'day') return { label: ymd(h.date), sub: dowOf(h.date) };
+    const lab = periodRangeLabel(h, prefs.period);
+    return { label: prefs.period === 'month' ? lab.replace('-', '.') : lab, sub: i === 0 ? `진행 중 · ${md(h.date)}` : `대표 ${md(h.date)}` };
+  };
+  const pickRow = (h) => {
+    const i = rows.findIndex((r) => r.date === h.date);
+    setCross(i >= 0 ? i : null);
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="투자수익" style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column', background: C.bg, color: C.text }}>
+      <div style={{ height: 56, flex: 'none', display: 'flex', alignItems: 'center', gap: 2, padding: '0 4px', borderBottom: `1px solid ${C.line}` }}>
+        <button type="button" aria-label="뒤로" title="뒤로" onClick={onClose} style={{ ...RESET, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ChevronLeft size={26} /></button>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span style={{ fontSize: 16, fontWeight: 700, ...ELLIPSIS }}>투자수익 · 전체 계좌</span>
+          {n > 0 && (
+            <span style={{ fontSize: 13.5, fontWeight: 600, ...ELLIPSIS }}>
+              <span>{Wn(rows[n - 1].evalAmount)}원</span>{' '}
+              <span style={{ color: toneOfV(myLast) }}>{winLabel} {fmtPct(myLast)}%</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div role="group" aria-label="차트 항목" style={{ height: 48, flex: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', overflowX: 'auto', overflowY: 'hidden', borderBottom: `1px solid ${C.line}`, scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' }}>
+        {pickItems.map((it) => (
+          <button key={it.key} type="button" role="switch" aria-checked={it.on} onClick={() => { it.flip(); setCross(null); }}
+            style={{ ...RESET, flex: 'none', height: 32, display: 'flex', alignItems: 'center', gap: 6, padding: '0 11px', borderRadius: 16, border: `1px solid ${it.on ? C.line2 : C.line}`, background: it.on ? C.pill : 'transparent', color: it.on ? C.text : C.sub, fontSize: 13.5, fontWeight: it.on ? 700 : 500, maxWidth: 160 }}>
+            <span aria-hidden="true" style={{ flex: 'none', width: 12, height: 0, borderTop: `${it.dash ? 2 : 3}px ${it.dash ? 'dashed' : 'solid'} ${it.color}`, opacity: it.on ? 1 : 0.4 }} />
+            <span style={ELLIPSIS}>{it.label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div ref={boxRef} className="select-none" style={{ position: 'relative', flex: sheetOpen ? 'none' : 1, height: sheetOpen ? SHEET_CHART_H : undefined, minHeight: 0, overflow: 'hidden' }}>
+        {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub, fontSize: 14 }}>기록이 없습니다</div>}
+        {n > 0 && !hasRate && !hasAmt && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: C.sub, fontSize: 14 }}>위에서 차트에 보일 항목을 골라 주세요</div>}
+        {n > 0 && g && (hasRate || hasAmt) && (
+          <svg width={W} height={H} role="img" aria-label="기간 수익률 차트" onPointerDown={handlers.down}
+            style={{ position: 'absolute', left: 0, top: 0, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}>
+            <rect x={0} y={0} width={W} height={H} fill={C.bg} />
+            {xIdx.map((i) => (
+              <g key={`x${i}`}>
+                <line x1={xOf(i)} x2={xOf(i)} y1={LEGEND_H} y2={bodyBottom} stroke={C.line} strokeWidth={1} />
+                <text x={xOf(i)} y={bodyBottom + 13} textAnchor="middle" fill={C.sub} fontSize={11}>{xLabel(rows[i].date)}</text>
+              </g>
+            ))}
+            <line x1={plotW} x2={plotW} y1={0} y2={bodyBottom} stroke={C.line2} strokeWidth={1} />
+            <line x1={0} x2={W} y1={bodyBottom} y2={bodyBottom} stroke={C.line2} strokeWidth={1} />
+
+            {g.rate && (
+              <g>
+                {g.rate.ticks.map((t) => (
+                  <g key={`r${t.v}`}>
+                    <line x1={0} x2={plotW} y1={t.y} y2={t.y} stroke={C.line} strokeWidth={1} />
+                    <text x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={10.5}>{`${t.v > 0 ? '+' : ''}${Math.abs(t.v) >= 100 ? t.v.toFixed(0) : t.v.toFixed(1)}%`}</text>
+                  </g>
+                ))}
+                {g.rate.zeroY > rateTop && g.rate.zeroY < rateBottom && <line x1={0} x2={plotW} y1={g.rate.zeroY} y2={g.rate.zeroY} stroke={C.line2} strokeWidth={1} strokeDasharray="3 3" />}
+                {[...rateSeries].reverse().map((s) => <path key={s.key} d={pathOf(s.vals, xOf, g.rate.yOf)} fill="none" stroke={s.color} strokeWidth={s.w} strokeLinejoin="round" />)}
+                {ext && [['hi', ext.hiI, C.up], ['lo', ext.loI, C.down]].map(([kd, i, col]) => {
+                  const x = xOf(i);
+                  const y = kd === 'hi' ? g.rate.yOf(myVals[i]) - 7 : g.rate.yOf(myVals[i]) + 15;
+                  const right = x < plotW * 0.55;
+                  const t = `${fmtPct(myVals[i])}% (${ymd(rows[i].date)})`;
+                  return <text key={kd} x={right ? x + 2 : x - 2} y={Math.max(rateTop + 10, Math.min(rateBottom - 2, y))} textAnchor={right ? 'start' : 'end'} fill={col} fontSize={11} pointerEvents="none">{right ? `← ${t}` : `${t} →`}</text>;
+                })}
+                {rateTags.map((t, i) => <AxisTag key={`rt${i}`} x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />)}
+              </g>
+            )}
+
+            {g.amt && (
+              <g>
+                {hasRate && <line x1={0} x2={W} y1={amtTop - AMT_HEAD - 4} y2={amtTop - AMT_HEAD - 4} stroke={C.line2} strokeWidth={1} />}
+                <text x={10} y={amtTop - 9} fill={C.sub} fontSize={12}>
+                  {amtOn.ev && <>평가자산 <tspan fill={C.text} fontWeight={700}>{Eok(row.evalAmount)}</tspan></>}
+                  {amtOn.ev && amtOn.pr && '  ·  '}
+                  {amtOn.pr && <>투자원금 <tspan fill={retColor('pr', scheme)} fontWeight={700}>{Eok(row.costAmount)}</tspan></>}
+                </text>
+                {g.amt.ticks.map((t) => (
+                  <g key={`a${t.v}`}>
+                    <line x1={0} x2={plotW} y1={t.y} y2={t.y} stroke={C.line} strokeWidth={1} />
+                    {!hideAmounts && <text x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={10.5}>{fmtEokMan(t.v)}</text>}
+                  </g>
+                ))}
+                {amtOn.pr && <path d={pathOf(rows.map((r) => (r.costAmount > 0 ? r.costAmount : null)), xOf, g.amt.yOf)} fill="none" stroke={retColor('pr', scheme)} strokeWidth={1.3} strokeDasharray="5 3" />}
+                {amtOn.ev && <path d={pathOf(rows.map((r) => r.evalAmount), xOf, g.amt.yOf)} fill="none" stroke={retColor('ev', scheme)} strokeWidth={1.6} strokeLinejoin="round" />}
+                {amtTags.map((t, i) => <AxisTag key={`at${i}`} x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />)}
+              </g>
+            )}
+
+            {ci != null && (
+              <g pointerEvents="none">
+                <line x1={xOf(ci)} x2={xOf(ci)} y1={LEGEND_H} y2={bodyBottom} stroke={CROSS_LINE} strokeWidth={1} />
+                {g.rate && rateSeries.map((s) => (fin(s.vals[ci]) ? <circle key={`d${s.key}`} cx={xOf(ci)} cy={g.rate.yOf(s.vals[ci])} r={s.key === 'my' ? 4 : 3} fill={s.color} stroke={C.bg} strokeWidth={1.5} /> : null))}
+                {g.amt && amtOn.ev && fin(row.evalAmount) && <circle cx={xOf(ci)} cy={g.amt.yOf(row.evalAmount)} r={3} fill={retColor('ev', scheme)} stroke={C.bg} strokeWidth={1.5} />}
+                {(() => {
+                  const t = ymd(row.date), w = t.length * 6.6 + 12;
+                  const x = Math.max(0, Math.min(plotW - w, xOf(ci) - w / 2));
+                  return (
+                    <g>
+                      <rect x={x} y={bodyBottom + 1} width={w} height={16} rx={3} fill={CROSS_TAG} />
+                      <text x={x + w / 2} y={bodyBottom + 13} textAnchor="middle" fill="#111827" fontSize={11} fontWeight={700}>{t}</text>
+                    </g>
+                  );
+                })()}
+              </g>
+            )}
+          </svg>
+        )}
+        {n > 0 && g && hasRate && (
+          <div style={{ position: 'absolute', left: 8, top: 6, right: AX + 4, display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 11.5, pointerEvents: 'none' }}>
+            {legendVals.map((s) => (
+              <span key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 4, color: s.color, whiteSpace: 'nowrap' }}>
+                <span style={{ width: 10, height: 3, borderRadius: 1, background: s.color }} />{s.name} <b>{fin(s.v) ? `${fmtPct(s.v)}%` : '-'}</b>
+              </span>
+            ))}
+          </div>
+        )}
+        {n > 0 && g && !sheetOpen && (
+          <div style={{ position: 'absolute', left: 6, top: (hasRate ? rateBottom : amtBottom) - 38, display: 'flex', gap: 4 }}>
+            <button type="button" aria-label="기간 줄이기" title="기간 줄이기" disabled={winIdx === 0} onClick={() => stepWin(-1)} style={{ ...roundBtn, opacity: winIdx === 0 ? 0.35 : 1 }}><Plus size={20} /></button>
+            <button type="button" aria-label="기간 늘리기" title="기간 늘리기" disabled={winIdx === MOBILE_RET_WINDOWS.length - 1} onClick={() => stepWin(1)} style={{ ...roundBtn, opacity: winIdx === MOBILE_RET_WINDOWS.length - 1 ? 0.35 : 1 }}><Minus size={20} /></button>
+          </div>
+        )}
+        {ci != null && row && !sheetOpen && (
+          <div role="status" aria-live="polite"
+            style={{ position: 'absolute', top: LEGEND_H + 22, left: xOf(ci) > plotW / 2 ? 8 : undefined, right: xOf(ci) > plotW / 2 ? undefined : AX + 8, width: 178, padding: '7px 10px 8px', borderRadius: 10,
+              background: C.sheet, border: `1px solid ${C.line2}`, boxShadow: '0 4px 14px rgba(0,0,0,0.28)', fontSize: 12.5, pointerEvents: 'none', zIndex: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+              <span style={{ fontWeight: 700, ...ELLIPSIS }}>{crossDate}</span>
+              <button type="button" aria-label="십자선 닫기" onClick={() => setCross(null)}
+                style={{ ...RESET, pointerEvents: 'auto', width: 30, height: 26, marginRight: -6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={16} /></button>
+            </div>
+            {popRows.map((p, i) => (
+              <React.Fragment key={i}>
+                {p.line && <div style={{ height: 1, background: C.line, margin: '5px 0' }} />}
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, lineHeight: '19px' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: C.sub, minWidth: 0 }}>
+                    {p.dot && <span style={{ flex: 'none', width: 8, height: 8, borderRadius: 4, background: p.dot }} />}<span style={ELLIPSIS}>{p.label}</span>
+                  </span>
+                  <span style={{ flex: 'none', fontWeight: p.strong ? 700 : 500, color: p.color }}>{p.val}</span>
+                </div>
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {sheetOpen ? (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: C.sheet, borderRadius: '16px 16px 0 0', boxShadow: '0 -6px 20px rgba(0,0,0,0.22)', borderTop: `1px solid ${C.line}` }}>
+          <button type="button" aria-label="일·주·월·년 수익 접기" aria-expanded="true" onPointerDown={grabDown} onPointerMove={grabMove} onPointerUp={grabUp}
+            style={{ ...RESET, height: 24, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', touchAction: 'none' }}>
+            <span style={{ width: 36, height: 4, borderRadius: 2, background: C.line2 }} />
+          </button>
+          <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 14px 0 18px' }}>
+            <span style={{ fontSize: 17, fontWeight: 700, whiteSpace: 'nowrap' }}>자산 평가액 추이</span>
+            <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 20, background: C.chip }}>
+              {MOBILE_RET_PERIODS.map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={prefs.period === k} onClick={() => patch({ period: k })} style={{ ...chip(prefs.period === k), height: 32, minWidth: 42, padding: '0 10px', borderRadius: 16 }}>{l}</button>
+              ))}
+            </div>
+          </div>
+          {oldest && r0 && <div style={{ flex: 'none', padding: '4px 18px 0', fontSize: 12.5, color: C.sub }}>{oldest.date.replace(/-/g, '.')} ~ {r0.date.replace(/-/g, '.')}</div>}
+
+          {r0 && (
+            <div style={{ flex: 'none', margin: '10px 14px', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', background: C.card, borderRadius: 12, padding: '11px 0', border: `1px solid ${C.line}` }}>
+              {[
+                { label: '평가자산', v1: `${Wn(r0.evalAmount)}`, v2: `원금 ${Wn(ep0)}`, c1: C.text, c2: C.sub },
+                { label: '누적 수익', v1: Sn(r0.evalAmount - ep0), v2: `${fmtPct(r0.monthlyChange)}%`, c1: toneOfV(r0.evalAmount - ep0), c2: toneOfV(r0.monthlyChange) },
+                { label: `${pd[3]} 수익`, v1: held0 ? '-' : Sn(r0.dodAbsChange), v2: held0 ? '-' : `${fmtPct(r0.dodChange)}%`, c1: held0 ? C.sub : toneOfV(r0.dodAbsChange), c2: held0 ? C.sub : toneOfV(r0.dodChange) },
+              ].map((s, i) => (
+                <div key={s.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, minWidth: 0, padding: '0 4px', borderLeft: i ? `1px solid ${C.line}` : 'none' }}>
+                  <span style={{ fontSize: 12.5, color: C.sub }}>{s.label}</span>
+                  <span style={{ fontSize: 13.5, fontWeight: 700, color: s.c1, ...ELLIPSIS, maxWidth: '100%' }}>{s.v1}</span>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: s.c2, ...ELLIPSIS, maxWidth: '100%' }}>{s.v2}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div ref={tableRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+            <div style={{ position: 'sticky', top: 0, zIndex: 2, display: 'grid', gridTemplateColumns: 'minmax(0, 0.95fr) minmax(0, 1.2fr) minmax(0, 1fr)', background: C.head, borderTop: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, color: C.sub, fontSize: 13, textAlign: 'center' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '8px 4px', borderRight: `1px solid ${C.line}` }}>일자</div>
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 3, padding: '8px 4px' }}><span>평가자산</span><span>누적 수익률</span></div>
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 3, padding: '8px 4px' }}><span>{pd[2]} 수익</span><span>수익금</span></div>
+            </div>
+            {periodRows.length === 0 && <div style={{ padding: '28px 20px', textAlign: 'center', color: C.sub }}>기록이 없습니다</div>}
+            {tableRows.map((h, i) => {
+              const { label, sub } = rowLabel(h, i);
+              const held = h.dodAbsChange == null;
+              const sel = ci != null && rows[ci] && rows[ci].date === h.date;
+              return (
+                <button key={h.date} type="button" aria-pressed={sel} onClick={() => (sel ? setCross(null) : pickRow(h))}
+                  style={{ ...RESET, width: '100%', display: 'grid', gridTemplateColumns: 'minmax(0, 0.95fr) minmax(0, 1.2fr) minmax(0, 1fr)', borderBottom: `1px solid ${C.line}`, background: sel ? C.selRow : 'transparent', textAlign: 'left', color: C.text }}>
+                  <span style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, padding: '11px 6px 11px 16px', borderRight: `1px solid ${C.line}`, minWidth: 0 }}>
+                    <span style={{ fontSize: 14.5, fontWeight: 600, ...ELLIPSIS }}>{label}</span>
+                    {sub && <span style={{ fontSize: 12, color: C.sub, ...ELLIPSIS }}>{sub}</span>}
+                  </span>
+                  <span style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-end', gap: 4, padding: '11px 8px 11px 0', minWidth: 0, fontSize: 13.5 }}>
+                    <span style={{ fontWeight: 600, ...ELLIPSIS, maxWidth: '100%' }}>{Wn(h.evalAmount)}</span>
+                    <span style={{ color: toneOfV(h.monthlyChange) }}>{fmtPct(h.monthlyChange)}%</span>
+                  </span>
+                  <span style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-end', gap: 4, padding: '11px 12px 11px 0', minWidth: 0, fontSize: 13.5 }}>
+                    <span style={{ fontWeight: 700, color: held ? C.sub : toneOfV(h.dodChange) }}>{held ? '-' : `${fmtPct(h.dodChange)}%`}</span>
+                    <span style={{ color: held ? C.sub : toneOfV(h.dodAbsChange), ...ELLIPSIS, maxWidth: '100%' }}>{held ? '-' : Sn(h.dodAbsChange)}</span>
+                  </span>
+                </button>
+              );
+            })}
+            {periodRows.length > shown && (
+              <button type="button" onClick={() => setShown((v) => v + ROW_STEP)} style={{ ...RESET, width: '100%', height: 52, color: C.sub, fontSize: 14 }}>
+                더 보기 ({periodRows.length - shown}줄)
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <button type="button" aria-label="일·주·월·년 수익 펼치기" aria-expanded="false" onPointerDown={grabDown} onPointerMove={grabMove} onPointerUp={grabUp}
+            style={{ ...RESET, height: 42, flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, borderTop: `1px solid ${C.line}`, color: C.sub, fontSize: 13, touchAction: 'none' }}>
+            <span style={{ width: 36, height: 4, borderRadius: 2, background: C.line2 }} />
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><ChevronUp size={15} />일·주·월·년 수익</span>
+          </button>
+          <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '10px 14px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${C.line}` }}>
+            <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 20, background: C.chip, maxWidth: '100%', overflowX: 'auto' }}>
+              {MOBILE_RET_WINDOWS.map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={prefs.win === k} onClick={() => patch({ win: k })} style={chip(prefs.win === k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+

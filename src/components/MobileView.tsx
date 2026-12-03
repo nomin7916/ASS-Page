@@ -16,6 +16,7 @@ import { rebalCashSummary } from '../rebalPreview';
 import { cleanNum } from '../utils';
 import { detectMarket } from '../watchlistQuote';
 import MobileStockChart from './MobileStockChart';
+import MobileReturnChart from './MobileReturnChart';
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 // 종목명 칸은 미래에셋처럼 약 38% — 나머지 세 칸은 숫자 길이에 맞춰(평가금액 9자리까지 한 줄)
@@ -50,6 +51,7 @@ export default function MobileView({
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
   rebalanceData, rebalExtraQty, rebalSettings, trades,
+  intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -57,6 +59,7 @@ export default function MobileView({
   const [more, setMore] = useState(false);
   const [openRow, setOpenRow] = useState('');
   const [chartId, setChartId] = useState('');   // 종목 차트 화면(잔고 줄 id) — MobileStockChart
+  const [retOpen, setRetOpen] = useState(false);   // 대시보드 「투자수익」 화면 — MobileReturnChart
   const [rebal, setRebal] = useState(false);
   const scrollRef = useRef(null);
   const metaOrigRef = useRef(null);
@@ -89,10 +92,12 @@ export default function MobileView({
   const pushedRef = useRef(false);
   const ignorePopRef = useRef(false);
   const chartPushedRef = useRef(false);   // 종목 차트 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 차트 → 잔고
+  const retPushedRef = useRef(false);     // 「투자수익」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 투자수익 → 대시보드
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
       if (chartPushedRef.current) { chartPushedRef.current = false; setChartId(''); return; }
+      if (retPushedRef.current) { retPushedRef.current = false; setRetOpen(false); return; }
       if (!pushedRef.current) return;
       pushedRef.current = false;
       setSheet('');
@@ -128,6 +133,21 @@ export default function MobileView({
     setChartId('');
     if (chartPushedRef.current) {
       chartPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  };
+  // 대시보드 「투자수익」 → PC 통합 수익률 차트 + 평가액 추이 표(사용자 요청 2026-12-03 — 미래에셋 MY자산 「투자수익」)
+  const openReturns = () => {
+    setRetOpen(true);
+    if (!retPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); retPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  const closeReturns = () => {
+    setRetOpen(false);
+    if (retPushedRef.current) {
+      retPushedRef.current = false;
       ignorePopRef.current = true;
       try { window.history.back(); } catch { ignorePopRef.current = false; }
     }
@@ -336,7 +356,16 @@ export default function MobileView({
               </div>
             )}
 
-            <div style={{ margin: '18px 20px 10px', padding: 4, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4, background: C.chip, borderRadius: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 20px 4px' }}>
+              <button type="button" aria-haspopup="dialog" onClick={openReturns} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><path d="M8 16.5v-3M12 16.5V8.5M16 16.5v-5.5" /></svg>
+                </span>
+                <span style={{ fontSize: 15, fontWeight: 500 }}>투자수익</span>
+              </button>
+            </div>
+
+            <div style={{ margin: '16px 20px 10px', padding: 4, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4, background: C.chip, borderRadius: 16 }}>
               <button type="button" aria-pressed={tab === 'holdings'} onClick={() => setTab('holdings')} style={segStyle(tab === 'holdings')}>보유종목</button>
               <button type="button" aria-pressed={tab !== 'holdings'} onClick={() => setTab('accounts')} style={segStyle(tab !== 'holdings')}>계좌</button>
             </div>
@@ -539,6 +568,10 @@ export default function MobileView({
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
           trades={trades} C={C} onClose={closeChart} />
+      )}
+      {retOpen && showDashboard && (
+        <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}
+          totalPrincipal={intTotals?.totalPrincipal || 0} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeReturns} />
       )}
       </div>
 

@@ -6110,6 +6110,11 @@ export default function App() {
             rebalExtraQty={rebalExtraQty}
             rebalSettings={settings}
             trades={activeTrades}
+            intSortedHistory={intSortedHistory}
+            intTwrCumByDate={intTwrCumByDate}
+            compStocks={compStocks}
+            stockHistoryMap={stockHistoryMap}
+            marketIndices={marketIndices}
           />
         </ErrorBoundary>
       )}

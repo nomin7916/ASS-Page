@@ -284,10 +284,22 @@ ok('#G1 useIntegratedData는 압축 함수를 쓰지 않는다(공유 소스 보
 // #G2 ⚠️ 압축 행을 computeDailyMetricsSeries에 재투입 금지 — 그 함수의 상수·bookDelta 관측이
 //     전부 '하루치' 스케일 가정이라 기간 입력에서 동시에 무너진다(실측 4종).
 const dashNoC = stripComments(intDash);
+// 2026-12-03: 통합 표의 행 만들기(압축·누적 차분·보류 판정·기간 흐름)는 utils.buildIntPeriodRows로 옮겼다 —
+//   휴대폰 「투자수익」 화면의 평가액 추이 표가 같은 함수를 쓴다(손복제 금지). 행 산식 가드는 그 함수 본문 + 대시보드를 함께 본다.
+const intRowsFn = (() => {
+  const u = stripComments(utils);
+  const i = u.indexOf('export const buildIntPeriodRows = ');
+  const j = i >= 0 ? u.indexOf('\n};', i) : -1;
+  return i >= 0 && j > i ? u.slice(i, j + 3) : '';
+})();
+const dashHist = dashNoC + '\n' + intRowsFn;
+ok('#G2c 통합 표 histRows = utils.buildIntPeriodRows(일별 이력·누적 Map·기간·원금)',
+  intRowsFn.length > 500 &&
+  /const histRows = useMemo\(\(\) => buildIntPeriodRows\(intMonthlyHistory, intTwrCumByDate, intHistPeriod, intTotals\.totalPrincipal\)/.test(dashNoC));
 ok('#G2 통합 표는 computeDailyMetricsSeries를 부르지 않는다',
-  !/computeDailyMetricsSeries/.test(dashNoC));
+  !/computeDailyMetricsSeries/.test(dashNoC) && !/computeDailyMetricsSeries\(/.test(intRowsFn));
 ok('#G2b 통합 표는 누적 차분(intTwrCumByDate)을 쓴다',
-  /intTwrCumByDate\?\.cumProfit/.test(dashNoC) && /rebaseTwr\(/.test(dashNoC));
+  /intTwrCumByDate\?\.cumProfit/.test(dashHist) && /rebaseTwr\(/.test(dashHist));
 
 // #G3 개별 계좌: dailyMetricsByDate(일별)는 그대로 두고 그 위에 누적을 얹는다
 const histNoC = stripComments(hist);
@@ -392,17 +404,17 @@ ok('#G12 개별 카드 높이 보정', /'h-\[552px\]' : 'h-\[392px\]'/.test(hist
 ok('#G13 compressPeriodRows 화이트리스트',
   /if \(mode !== 'week' && mode !== 'month' && mode !== 'year'\) return rows;/.test(utils));
 ok('#G13b 통합 호출부 fail-safe',
-  /if \(intHistPeriod !== 'week' && intHistPeriod !== 'month' && intHistPeriod !== 'year'\) return intMonthlyHistory;/.test(dashNoC));
+  /if \(intHistPeriod !== 'week' && intHistPeriod !== 'month' && intHistPeriod !== 'year'\) return intMonthlyHistory;/.test(dashHist));
 ok('#G13c 개별 호출부 fail-safe',
   /const isPeriodMode = histPeriod === 'week' \|\| histPeriod === 'month' \|\| histPeriod === 'year';/.test(histNoC) &&
   /if \(!isPeriodMode\) return sortedHistoryDesc;/.test(histNoC));
 
 // #G14 ⚠️ 흐름 합산은 **부호 있는 합**(Math.abs 금지 — 음수 정정 행이 유입으로 뒤집히면 오차가 2배)
 ok('#G14 통합 기간 흐름 합산에 Math.abs가 없다',
-  /pIn \+= h\.netFlowIn \|\| 0; pOut \+= h\.netFlowOut \|\| 0; pLedger \+= h\.ledgerFlow \|\| 0;/.test(dashNoC));
+  /pIn \+= h\.netFlowIn \|\| 0; pOut \+= h\.netFlowOut \|\| 0; pLedger \+= h\.ledgerFlow \|\| 0;/.test(dashHist));
 // ⚠️ 압축 전 '대표일 하루치' 스칼라가 남으면 진단 문구가 기간 합이 아니라 하루치를 표시한다
 ok('#G14b 압축 행의 흐름 필드를 명시적으로 덮어쓴다',
-  /netFlowIn: pIn, netFlowOut: pOut, ledgerFlow: pLedger, netFlow: pLedger,/.test(dashNoC));
+  /netFlowIn: pIn, netFlowOut: pOut, ledgerFlow: pLedger, netFlow: pLedger,/.test(dashHist));
 
 // #G15 문구 — 모드별 분기가 실제 렌더 지점에 붙어 있는가(선언이 아니라 사용부)
 ok('#G15 통합 th가 periodNoun을 쓴다', /\{histNoun\.prev\}대비/.test(dashNoC) && /\{histNoun\.unit\} 손익/.test(dashNoC));
@@ -415,8 +427,8 @@ ok('#G15c 거짓 툴팁 문장이 제거됐다(주석 인용은 제외)', !/입�
 //     누적이 갱신되지 않아 경계 차분이 정확히 0이 되므로 차분만으로는 구분할 수 없다 →
 //     기여일 카운트(okCount/count) 차분이 0이면 '산출 불가'로 본다. 같은 순간 헤더 카드는 '-'다.
 ok('#G16 통합: 기여일 카운트로 전 구간 보류 판정',
-  /const n = okCount\?\.get\(r\.date\), nP = prev \? okCount\?\.get\(prev\.date\) : 0;/.test(dashNoC) &&
-  /noBase = !prev \|\| cp == null \|\| cpP == null \|\| \(n != null && nP != null && n === nP\)/.test(dashNoC));
+  /const n = okCount\?\.get\(r\.date\), nP = prev \? okCount\?\.get\(prev\.date\) : 0;/.test(dashHist) &&
+  /noBase = !prev \|\| cp == null \|\| cpP == null \|\| \(n != null && nP != null && n === nP\)/.test(dashHist));
 ok('#G16b 개별: 같은 규약', /noBase = !prev \|\| cp == null \|\| cpP == null \|\| \(c != null && cP != null && c === cP\)/.test(histNoC));
 ok('#G16c utils가 count를 낸다', /return \{ profit, twr, count \};/.test(utils));
 // ⚠️ 2026-09부터 통합 누적은 손복제 대신 공용 `accumulateDailySeries`(profit/twr/count)를 쓴다 —
@@ -439,7 +451,7 @@ ok('#G19 도움말에 마크다운 강조가 없다', !/\*\*대표일 하루\*\*
 
 // #G20 ⚠️ 흐름 합산은 단조 포인터로 O(n) — 루프 안에서 전체 배열을 다시 훑으면
 //     주간 3년치에 회당 ~17만 회가 시세 갱신마다 돈다.
-ok('#G20 흐름 합산 커서가 map 밖에 있다', /let fi = 0;\s*\n\s*const rows = packed\.map/.test(dashNoC));
+ok('#G20 흐름 합산 커서가 map 밖에 있다', /let fi = 0;\s*\n\s*const rows = packed\.map/.test(dashHist));
 
 // #G21 ⚠️ date 없는 이력 행이 커서를 영구 정지시키지 않는다(그 이후 전 기간의 표시가 조용히 사라진다).
 ok('#G21 압축 입력에서 date 없는 행 제거',
@@ -489,7 +501,7 @@ ok('#G25c 개별 표도 같은 두 포매터를 쓴다',
 
 // ⚠️ 분해의 기준 평가액은 **표가 실제로 그리는 값**이어야 검산이 된다(저장 evalAmount 직접 사용 금지 —
 //    시장 계좌 평가액은 '수량 × 종가' 재계산이 권위값이다).
-ok('#G26 통합은 직전 대표일 평가액을 행에 싣는다', /periodPrevEval: prev \? prev\.evalAmount : null,/.test(dashNoC));
+ok('#G26 통합은 직전 대표일 평가액을 행에 싣는다', /periodPrevEval: prev \? prev\.evalAmount : null,/.test(dashHist));
 ok('#G26b 개별은 평가자산 셀과 같은 소스(shownEvalOf)를 쓴다',
   /const shownEvalOf = \(r\) => \{/.test(histNoC) &&
   /const o = isOverseasAcct && overseasEvalByDate \? overseasEvalByDate\.get\(r\.date\) : null;/.test(histNoC) &&
@@ -503,8 +515,8 @@ ok('#G27 통합 손익 툴팁이 hideAmounts를 존중한다',
   /title=\{hideAmounts \? undefined[\s\S]{0,80}?isHistPeriodMode \? periodGapLines\(/.test(dashNoC));
 // ⚠️ 툴팁 추가가 **값을 바꾸지 않았는지** 재확인(사용자 확정: 산식 무변경).
 ok('#G27b 통합 기간 값은 여전히 누적 차분이다',
-  /dodAbsChange: noBase \? null : cp - cpP,/.test(dashNoC) &&
-  /dodChange: noBase \? 0 : \(rebaseTwr\(t, tP\) \?\? 0\),/.test(dashNoC));
+  /dodAbsChange: noBase \? null : cp - cpP,/.test(dashHist) &&
+  /dodChange: noBase \? 0 : \(rebaseTwr\(t, tP\) \?\? 0\),/.test(dashHist));
 ok('#G27c 개별 기간 값도 여전히 누적 차분이다', /dodAbsChange: noBase \? null : cp - cpP,/.test(histNoC));
 
 // ── 기간 행의 '측정 기준일' 노출 (사용자 문의 2026-08) ─────────────────────────────────
@@ -513,7 +525,7 @@ ok('#G27c 개별 기간 값도 여전히 누적 차분이다', /dodAbsChange: no
 //    문구는 utils 공유 포매터로만 만든다 — 화면마다 따로 들고 있으면 한 곳만 고쳐진다.
 ok('#G28 utils가 기준 포매터를 내보낸다',
   /export const periodBucketSpan = /.test(utils) && /export const periodBasisLines = /.test(utils));
-ok('#G28b 통합 histRows가 직전 대표일 **날짜**를 싣는다', /periodPrevDate: prev \? prev\.date : null,/.test(dashNoC));
+ok('#G28b 통합 histRows가 직전 대표일 **날짜**를 싣는다', /periodPrevDate: prev \? prev\.date : null,/.test(dashHist));
 // ⚠️ **사용부**를 단언한다 — 선언만 보면 셀에서 호출을 통째로 지워도 통과한다.
 ok('#G28c 통합 일자 셀 툴팁이 기준을 노출한다',
   /periodBasisLines\(\{ prevDate: h\.periodPrevDate, curDate: h\.date, mode: intHistPeriod \}\)\]\.join/.test(dashNoC));
