@@ -141,7 +141,8 @@ export function taxPlanFor(acct: any, stock: { code: string; name: string }, per
   const kind = photoOutcome(parsed, plan);
   const exFill = taxExFills(acct, stock.code, ocr.exs);
   return { code: stock.code, name: stock.name, before, plan, kind, counts: pasteCounts(plan), exFill,
-    checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length };
+    checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length,
+    same: plan.filter(r => r.status === 'same' && !r.note).length };
 }
 // 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown).
 // 주문·체결내역만 있는 종목도 그 종목 계산기 매매로(사용자 요청 2026-12-03 「과표 계산기에 매수 수량과 평균 단가를 기입하기 위한 사진도」) —

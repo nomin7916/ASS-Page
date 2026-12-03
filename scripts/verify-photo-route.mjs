@@ -39,7 +39,7 @@ try {
   else { fail++; console.log(`  ✗ 모듈 로드 실패 — ${e && (e.code || e.message)}`); }
 }
 if (R && O && P && HP && U && B0) {
-  ok('#R0 고정본 사진 20장을 읽었다', Object.keys(FX).length >= 20);
+  ok('#R0 고정본 사진 21장을 읽었다', Object.keys(FX).length >= 21);
   // ── 사진 한 장의 갈 곳(실제 사진 글자 인식 결과) ──
   const kindOf = (k) => {
     const r = R.photoRouteOf(L(k), CANDS, TODAY);
@@ -51,10 +51,10 @@ if (R && O && P && HP && U && B0) {
     hold: 'holdings', mirae_card1: 'holdings', mirae_card2: 'holdings', mirae_fund: 'holdings', mirae_dc_cards: 'holdings', kw_hold_usd: 'holdings', kw_hold_krw: 'holdings', kw_hold_krw_real: 'holdings',
     kw_cash: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
     mirae_div_p1: 'divs', mirae_div_p3: 'divNoName',
-    mock: 'trades', mock2: 'trades', kw_trades: 'trades', mirae_orders_rise: 'trades',
+    mock: 'trades', mock2: 'trades', kw_trades: 'trades', mirae_orders_rise: 'trades', mirae_orders_kodex: 'trades',
     tax: 'tax', tax2: 'tax',
   };
-  eq('#R1 화면 종류 — 잔고 8 · 예수금 4 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 4 · 과표 2', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
+  eq('#R1 화면 종류 — 잔고 8 · 예수금 4 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
   eq('#R2 예수금 상세 창(popup) 뒤의 잔고 표는 보유 종목이 아니다 · 주문 화면의 「매수가능금액」은 매매가 아니라 예수금', [R.photoRouteOf(L('mirae_cash_dc'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).other], [10596, 10596, null]);
   eq('#R3 잔고 화면은 잔고(분배금·매매로 읽지 않음) · 잔고 밖 화면은 otherPhotoOf가 null이 아님', [R.otherPhotoOf(L('hold'), CANDS, TODAY) === null || R.photoRouteOf(L('hold'), CANDS, TODAY).kind === 'holdings', R.otherPhotoOf(L('kw_cash'), CANDS, TODAY), R.otherPhotoOf(L('mirae_div_p1'), CANDS, TODAY).divs.length], [true, null, 2]);
 
@@ -184,6 +184,17 @@ if (R && O && P && HP && U && B0) {
       rTax.stocks.map(s => [s.code, s.kind, s.counts, s.checks, s.plan.map(r => [r.date, r.status, r.side, r.qty, r.price])])],
     ['other', [['2026-11-24', '490590', 'sell', 80, 10615, 0], ['2026-11-23', '490590', 'buy', 100, 9890, 0], ['2026-11-23', '490590', 'buy', 13, 9860, 0], ['2026-11-17', '490590', 'buy', 8, 10700, 0], ['2026-11-16', '490590', 'buy', 6, 10890, 0]],
       [['490590', 'apply', { add: 4, fill: 0 }, 0, [['2026-11-16', 'add', 'buy', 6, 10890], ['2026-11-17', 'add', 'buy', 8, 10700], ['2026-11-23', 'add', 'buy', 113, 9886.55], ['2026-11-24', 'add', 'sell', 80, 10615]]]]]);
+  // 사용자 사진 그대로(FX7 — 종합 KODEX 반도체타겟위클리커버드콜 주문내역 창 · 아주 흐린 제목) + 사용자 계산기 화면(2026-12-03)의 11월 행 그대로
+  const kEv = [['2026-11-02', 580, 7429], ['2026-11-03', 1, 7170], ['2026-11-04', 663, 7032], ['2026-11-05', 662, 6474], ['2026-11-06', 390, 6089], ['2026-11-11', -800, 6795], ['2026-11-17', 30, 6057], ['2026-11-20', 100, 5930], ['2026-11-23', 273, 5875], ['2026-11-24', -400, 6160]]
+    .map(([d, c, p], i) => (c > 0 ? { id: `k${i}`, date: d, prevQty: 0, change: c, purchasePrice: p, taxBasePrice: 0 } : { id: `k${i}`, date: d, prevQty: 0, change: c, sellPrice: p, taxBasePrice: 0 }));
+  const kRoute = R.photoRouteOf(L('mirae_orders_kodex'), tc.map(c => ({ code: c.code, name: c.name })), '2026-12-03');
+  const kHas = R.planTaxPhotos(tAcct({ taxBaseHistory: { '0190G0': { events: kEv } } }), [], [L('mirae_orders_kodex')], '2026-12-03').stocks;
+  const kNew = R.planTaxPhotos(tAcct({ taxBaseHistory: {} }), [], [L('mirae_orders_kodex')], '2026-12-03').stocks;
+  eq('#R33 실제 사진(흐린 제목) → 체결 5줄 모두 KODEX 반도체타겟위클리커버드콜(「KODEX 반도체」 아님) · 계산기에 이미 있는 화면 그대로면 넣을 것 없음(같음 3행 · 11/17은 계산기 30주라 넣지 않음) · 빈 계산기면 4행',
+    [kRoute.kind, (kRoute.other?.trades || []).map(t => [t.date, t.code, t.side, t.qty, t.price]),
+      kHas.map(s => [s.code, s.kind, s.counts, s.same, s.kept]), kNew.map(s => [s.code, s.counts.add])],
+    ['other', [['2026-11-24', '0190G0', 'sell', 400, 6160], ['2026-11-23', '0190G0', 'buy', 5, 5875], ['2026-11-23', '0190G0', 'buy', 268, 5875], ['2026-11-20', '0190G0', 'buy', 100, 5930], ['2026-11-17', '0190G0', 'buy', 20, 6045]],
+      [['0190G0', 'same', { add: 0, fill: 0 }, 3, 1]], [['0190G0', 4]]]);
   eq('#R31 계산기가 있는 계좌만(분배금 현황 과표 탭과 같은 표 TAX_CALC_TYPES) — 국내·배당·ISA·연금저축·퇴직연금',
     ['portfolio', 'dividend', 'isa', 'pension', 'dc-irp', 'cma', 'overseas', undefined].map(t => TP.taxCalcOn({ accountType: t })).concat(TP.taxCalcOn(null)), [true, true, true, true, true, false, false, false, false]);
 }
@@ -257,6 +268,9 @@ ok('#W11 App — 과표 계산기 쓰기 = 계산기와 같은 두 함수(update
     && (dst.match(/TAX_CALC_TYPES\.includes\(nonGoldPortfolios\[0\]\?\.accountType\)/g) || []).length === 2 && !/'dc-irp'\]\.includes\(/.test(dst)
     && /import \{[^}]*\bTAX_CALC_TYPES\b[^}]*\} from '\.\.\/taxCalcPaste';/.test(dst));
 }
+ok('#W14 과표 계산기 결과 줄 — 이미 같은 행 수(same)를 창이 넘기고 결과 줄이 「이미 같음 N행」으로 보인다(넣을 것 없을 때 까닭)',
+  /same: t\.same, checks: t\.checks, undo \};/.test(othFn) && /same: plan\.filter\(r => r\.status === 'same' && !r\.note\)\.length/.test(pr)
+  && /t\.same > 0 \? `이미 같음 \$\{t\.same\}행` : ''/.test(stripComments(read('src/components/PhotoExtraResult.tsx'))));
 ok('#W9 package.json에 verify:photo-route 등록', JSON.parse(read('package.json')).scripts['verify:photo-route'] === 'node scripts/verify-photo-route.mjs');
 
 console.log(`\n  총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);

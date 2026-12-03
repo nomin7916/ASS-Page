@@ -485,7 +485,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           if (next) onTaxEvents(acct.id, t.code, next);
           exNew.forEach(x => onTaxEx(acct.id, t.code, x.ym, x.value));
           const undo = next || exNew.length ? { prev: next ? t.before : null, ex: exNew.map(x => x.ym) } : null;
-          return { code: t.code, name: t.name, counts: t.counts, exNew: exNew.length, exDiffer: t.exFill.filter(x => x.status === 'differ').length, noRow: t.noRow, kept: t.kept, checks: t.checks, undo };
+          return { code: t.code, name: t.name, counts: t.counts, exNew: exNew.length, exDiffer: t.exFill.filter(x => x.status === 'differ').length, noRow: t.noRow, kept: t.kept, same: t.same, checks: t.checks, undo };
         });
         ex.taxPlan = { stocks, unknown: tx.unknown };
       } else ex.taxSkip = taxLines.length;

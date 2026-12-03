@@ -9,7 +9,7 @@ import { TRADE_STATUS_TEXT } from '../tradePhoto';
 const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d).slice(5).replace('-', '.') : String(d || '') || '-');
 const won = (n) => `${formatNumber(Math.round(Number(n) || 0))}원`;
 
-// 과표 계산기 한 종목의 결과 줄 — 넣은 것(매매 추가·빈칸 채움·배당 과표) · 넣지 않은 까닭(그날 계산기 매매 행 없음·이미 매매가 있는 날·확인 필요)
+// 과표 계산기 한 종목의 결과 줄 — 넣은 것(매매 추가·빈칸 채움·배당 과표) · 넣지 않은 까닭(이미 같음·그날 계산기 매매 행 없음·이미 매매가 있는 날·확인 필요)
 const taxLine = (t) => {
   const done = [
     t.counts.add > 0 ? `매매 ${t.counts.add}행 추가` : '',
@@ -17,6 +17,7 @@ const taxLine = (t) => {
     t.exNew > 0 ? `배당 과표 ${t.exNew}달` : '',
   ].filter(Boolean);
   const why = [
+    t.same > 0 ? `이미 같음 ${t.same}행` : '',
     t.noRow > 0 ? `그날 매매 행 없는 과표 ${t.noRow}일` : '',
     t.kept > 0 ? `이미 매매가 있는 날 ${t.kept}건` : '',
     t.exDiffer > 0 ? `배당 과표가 이미 다른 값 ${t.exDiffer}달` : '',
