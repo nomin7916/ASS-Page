@@ -42,6 +42,23 @@ if (M) {
   ok('#P3 화면 폭과 상관없이 휴대폰 화면이 기본 — PC 화면은 고른 탭만(사용자 확정 2026-11-28)', M.isMobileViewOn(false) === true && M.isMobileViewOn(true) === false);
   ok('#P4 넓은 화면은 가운데 한 줄(최대 폭) · 좁은 화면 기준 768px 미만(돌아가기 단추 모양만)', M.MOBILE_COL_MAX >= 360 && M.MOBILE_COL_MAX <= 720 && M.MOBILE_QUERY === '(max-width: 767px)');
   ok('#P5 덮개 z는 PIN 창(500)·사진 맞추기(1000)보다 아래, PC 고정 메뉴(100)보다 위', M.MOBILE_Z > 100 && M.MOBILE_Z < 300);
+  // 종목 차트 이동평균선 설정(사용자 영상 2026-12-03 — M-STOCK 「주가이동평균」: 켜기 · 기간 · 굵기 · 색 · 초기화) — 이 기기 저장소 한 칸
+  const ms = mem();
+  const D = M.MOBILE_MA_DEFAULT;
+  ok('#MA1 기본 = 5·20·60·100·200 켬 + 250 끔 · 굵기 1 · 색 0~5', D.map((l) => `${l.on ? 1 : 0}${l.n}w${l.w}c${l.color}`).join() === '15w1c0,120w1c1,160w1c2,1100w1c3,1200w1c4,0250w1c5'
+    && M.sameMobileMa(M.readMobileMa(ms), D) && M.sameMobileMa(M.readMobileMa(null), D));
+  const mine = D.map((l, i) => (i === 0 ? { ...l, on: false } : i === 1 ? { ...l, n: 33, w: 3, color: 8 } : l));
+  M.writeMobileMa(ms, mine);
+  ok('#MA2 바꾼 설정을 이 기기에 저장·읽기', ms.m.has(M.MOBILE_MA_KEY) && M.sameMobileMa(M.readMobileMa(ms), mine) && M.MOBILE_MA_KEY === 'assPage:mobileChartMa:v1');
+  M.writeMobileMa(ms, D);
+  ok('#MA3 초기화(기본값)면 저장 칸을 지운다', !ms.m.has(M.MOBILE_MA_KEY));
+  ms.setItem(M.MOBILE_MA_KEY, '{망가짐');
+  const bad = M.normalizeMobileMa([{ on: false, n: '7', w: 3, color: 9 }, { n: 0 }, null, { color: 99 }, { n: 9999 }, { w: 7 }, { n: 5 }]);
+  ok('#MA4 망가진 값은 칸마다 기본값 · 기간 1~500 · 줄 6개',
+    M.sameMobileMa(M.readMobileMa(ms), D) && bad.length === 6 && bad[0].on === false && bad[0].n === 7 && bad[0].w === 3 && bad[0].color === 9
+    && bad[1].n === 20 && bad[2].n === 60 && bad[3].color === 3 && bad[4].n === M.MOBILE_MA_MAX && bad[5].w === 1 && M.clampMaPeriod('abc', 12) === 12 && M.clampMaPeriod('0', 12) === 12 && M.clampMaPeriod('12.7', 5) === 13);
+  ok('#MA5 굵기 1·2·3 → 선 굵기 · 색은 배경(어두움/밝음)에 맞춰', M.maStrokeWidth(1) < M.maStrokeWidth(2) && M.maStrokeWidth(2) < M.maStrokeWidth(3)
+    && M.maColorOf({ color: 0 }, 'dark') === M.MOBILE_MA_COLORS[0][0] && M.maColorOf({ color: 0 }, 'light') === M.MOBILE_MA_COLORS[0][1] && M.MOBILE_MA_COLORS.length >= 6);
 }
 
 console.log('\n── 파트② 숫자 모양 ──');

@@ -1225,22 +1225,113 @@ export function parseFchartCandles(text: any): Candle[] {
   return candleSort(byDate);
 }
 
-/** 야후 chart 응답(interval=1d) → 일봉. 날짜는 거래소 시간(meta.gmtoffset) · 종가 없는 칸은 뺀다. */
+/**
+ * 야후 chart 응답(interval=1d) → 일봉. 날짜는 거래소 시간(meta.gmtoffset) · 종가 없는 칸은 뺀다.
+ * 야후의 시가·고가·저가·종가는 주식 분할을 과거로 소급한 값이다 — 응답에 분할(events.splits, `events=split`로 받음)이 있으면
+ * 분할 날짜 앞의 봉에 분할 비율(numerator/denominator)을 곱해 **그날의 실제 가격**으로 되돌린다(사용자 요구 2026-12-03 — 수정주가 말고 실제 종가).
+ */
 export function parseYahooCandles(json: any): Candle[] {
   const r = json && json.chart && Array.isArray(json.chart.result) ? json.chart.result[0] : null;
   const ts = r && Array.isArray(r.timestamp) ? r.timestamp : [];
   const q = r && r.indicators && Array.isArray(r.indicators.quote) ? r.indicators.quote[0] || {} : {};
   const off = Number(r && r.meta && r.meta.gmtoffset) || 0;
   const at = (a: any, i: number) => (Array.isArray(a) && a[i] != null ? Number(a[i]) : 0);
+  const dayOf = (t: number) => new Date((t + off) * 1000).toISOString().slice(0, 10);
+  const splits: { d: string; f: number }[] = [];
+  const ev = r && r.events && r.events.splits && typeof r.events.splits === 'object' ? r.events.splits : null;
+  if (ev) {
+    for (const s of Object.values(ev) as any[]) {
+      const t = Number(s && s.date), num = Number(s && s.numerator), den = Number(s && s.denominator);
+      if (Number.isFinite(t) && num > 0 && den > 0 && Number.isFinite(num / den) && num !== den) splits.push({ d: dayOf(t), f: num / den });
+    }
+  }
   const byDate = new Map<string, Candle>();
   for (let i = 0; i < ts.length; i++) {
     const t = Number(ts[i]);
     if (!Number.isFinite(t)) continue;
-    const d = new Date((t + off) * 1000).toISOString().slice(0, 10);
-    const k = candleOf(d, at(q.open, i), at(q.high, i), at(q.low, i), at(q.close, i), at(q.volume, i));
-    if (k) byDate.set(d, k);
+    const d = dayOf(t);
+    let f = 1;
+    for (const s of splits) if (d < s.d) f *= s.f;
+    const k = candleOf(d, at(q.open, i) * f, at(q.high, i) * f, at(q.low, i) * f, at(q.close, i) * f, at(q.volume, i));
+    if (k) {
+      if (f !== 1) { k.o = r6(k.o); k.h = r6(k.h); k.l = r6(k.l); k.c = r6(k.c); }
+      byDate.set(d, k);
+    }
   }
   return candleSort(byDate);
+}
+
+/**
+ * 수정주가 봉(네이버 fchart — 뒤에 생긴 분배금·권리락·분할을 과거로 소급해 낮춘 값) → **그날의 실제 가격** 봉.
+ * 같은 날 실제 종가 a ÷ 수정 종가 c 를 그날 시가·고가·저가에도 곱한다(수정주가는 그날 네 값에 같은 비율을 곱한 것이다).
+ * 실제 종가가 없는 날은 앞·뒤 가장 가까운 날의 비율 가운데 그날 값이 두 이웃 날의 실제 종가와 더 이어지는 쪽(실제 가격은 수정 사유가 생긴 날에도
+ * 끊기지 않는다 — 수정주가만 그날 뚝 떨어진다) · 한쪽만 있으면 그쪽 · 실제 종가가 하나도 없으면 그대로(matched 0).
+ * 마지막 봉은 비율 1(그 뒤에 생긴 일이 없으니 수정주가 = 실제 가격 · 장중이면 현재가) — 실제 종가 자료의 같은 날 값보다 봉을 믿는다.
+ * 봉에 없는 날의 실제 종가(첫 봉 이후)는 종가만 있는 봉으로 더한다. 거래량은 그대로. round = 원 단위 반올림(국내).
+ * closes = [[YYYY-MM-DD, 종가], …] 또는 { YYYY-MM-DD: 종가 }.
+ */
+export function rebaseCandles(candles: any, closes: any, round: any = false): { rows: Candle[]; matched: number } {
+  const list: Candle[] = (Array.isArray(candles) ? candles : []).filter((k: any) => k && ISO_D.test(k.d) && k.c > 0 && Number.isFinite(k.c));
+  const raw = Array.isArray(closes) ? closes : closes && typeof closes === 'object' ? Object.entries(closes).map(([d, v]) => [d, Number(v)]) : [];
+  const act = new Map<string, number>();
+  for (const p of goodPairs(raw)) if (ISO_D.test(p[0])) act.set(p[0], p[1]);
+  const rnd = (v: number) => (round ? Math.round(v) : r6(v));
+  const last = list.length - 1;
+  const fac: (number | null)[] = list.map((k, i) => (i < last && act.has(k.d) ? (act.get(k.d) as number) / k.c : null));
+  const matched = fac.filter((f) => f != null).length;
+  if (!matched) return { rows: list.map((k) => ({ ...k })), matched: 0 };
+  fac[last] = 1;
+  const known = fac.slice();
+  const prevAt: number[] = [], nextAt: number[] = [];
+  for (let i = 0, j = -1; i < known.length; i++) { prevAt.push(j); if (known[i] != null) j = i; }
+  for (let i = known.length - 1, j = -1; i >= 0; i--) { nextAt[i] = j; if (known[i] != null) j = i; }
+  const gap = (v: number, idx: number) => Math.abs(Math.log(v / (list[idx].c * (known[idx] as number))));
+  for (let i = 0; i < fac.length; i++) {
+    if (known[i] != null) continue;
+    const j = prevAt[i], m = nextAt[i];
+    if (j < 0 || m < 0) { fac[i] = known[j < 0 ? m : j]; continue; }
+    const fj = known[j] as number, fm = known[m] as number;
+    const cost = (f: number) => gap(list[i].c * f, j) + gap(list[i].c * f, m);
+    fac[i] = Math.abs(fj / fm - 1) < 1e-9 || cost(fm) <= cost(fj) ? fm : fj;
+  }
+  const byDate = new Map<string, Candle>();
+  list.forEach((k, i) => {
+    const f = fac[i] as number;
+    const c = i < last && act.has(k.d) ? (act.get(k.d) as number) : rnd(k.c * f);
+    const o = rnd(k.o * f), h = rnd(k.h * f), l = rnd(k.l * f);
+    byDate.set(k.d, { d: k.d, end: k.end || k.d, o, h: Math.max(h, o, c), l: Math.min(l, o, c), c, v: k.v });
+  });
+  const first = list.length ? list[0].d : '';
+  for (const [d, v] of act) if (d >= first && !byDate.has(d)) byDate.set(d, { d, end: d, o: v, h: v, l: v, c: v, v: 0 });
+  return { rows: candleSort(byDate), matched };
+}
+
+/** 십자선 봉 자리 — 그림 안 x(px) → 보이는 구간 [start, end) 안의 봉 번호(가장자리는 끝 봉). 봉이 없으면 -1. */
+export function crossIndexAt(x: any, start: any, end: any, sw: any): number {
+  const a = Math.floor(Number(start)), b = Math.floor(Number(end)), w = Number(sw);
+  if (!(b > a) || !(w > 0) || !Number.isFinite(Number(x))) return -1;
+  return Math.max(a, Math.min(b - 1, a + Math.floor(Number(x) / w)));
+}
+
+const WEEK_KO = ['일', '월', '화', '수', '목', '금', '토'];
+/** 십자선 창의 날짜 — 일봉 = 2026.11.17 (화) · 주봉 = 2026.11.17 ~ 11.21 · 월봉 = 2026.11. */
+export function candleDateLabel(k: any, unit: any): string {
+  const d = k && typeof k.d === 'string' && ISO_D.test(k.d) ? k.d : '';
+  if (!d) return '';
+  const end = typeof k.end === 'string' && ISO_D.test(k.end) ? k.end : d;
+  const dot = (s: string) => s.replace(/-/g, '.');
+  if (unit === 'month') return dot(d.slice(0, 7));
+  if (unit === 'week') return end !== d ? `${dot(d)} ~ ${end.slice(5, 7)}.${end.slice(8, 10)}` : dot(d);
+  return `${dot(d)} (${WEEK_KO[new Date(`${d}T00:00:00Z`).getUTCDay()]})`;
+}
+
+/** 앞 봉 종가 대비 등락률(%) — 첫 봉·값이 없으면 null. */
+export function candleChange(candles: any, i: any): number | null {
+  const list = Array.isArray(candles) ? candles : [];
+  const j = Math.floor(Number(i));
+  if (!(j >= 1) || j >= list.length) return null;
+  const a = Number(list[j - 1] && list[j - 1].c), b = Number(list[j] && list[j].c);
+  return a > 0 && b > 0 ? r6((b / a - 1) * 100) : null;
 }
 
 /** 종가만 있을 때(봉 자료를 못 받음) — 시가·고가·저가 = 종가 · 거래량 0. */

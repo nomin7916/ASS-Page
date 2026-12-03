@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useEffect, useState } from 'react';
-import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn } from '../mobileView';
+import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn, readMobileMa, writeMobileMa, normalizeMobileMa } from '../mobileView';
 
 // 휴대폰 화면 켜짐 판단('PC 화면으로 보기'를 고르지 않았으면 늘) + 배경 고르기. narrow = 화면 폭(돌아가기 단추 모양만). 규칙은 src/mobileView.ts.
 const safeLocal = () => { try { return window.localStorage; } catch { return null; } };
@@ -31,4 +31,15 @@ export function useMobileView() {
   const setThemePref = (v) => { writeMobileTheme(safeLocal(), v); setThemePrefState(normalizeThemePref(v)); };
 
   return { narrow, sysDark, pcView, setPcView, themePref, setThemePref, active: isMobileViewOn(pcView) };
+}
+
+// 종목 차트 이동평균선 설정 — 이 기기 저장소 한 칸(규칙·모양은 src/mobileView.ts). [lines, setLines(값 또는 (앞 값) => 새 값)].
+export function useMobileChartMa() {
+  const [lines, setLinesState] = useState(() => readMobileMa(safeLocal()));
+  const setLines = (v) => setLinesState((prev) => {
+    const n = normalizeMobileMa(typeof v === 'function' ? v(prev) : v);
+    writeMobileMa(safeLocal(), n);
+    return n;
+  });
+  return [lines, setLines];
 }

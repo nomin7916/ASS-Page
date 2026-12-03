@@ -67,6 +67,71 @@ export function isMobileViewOn(pcView: boolean): boolean {
   return !pcView;
 }
 
+// 종목 차트의 이동평균선 설정(사용자 영상 2026-12-03 — M-STOCK 「주가이동평균」 창: 켜기 · 기간 − n + · 굵기 · 색).
+// 이 기기의 브라우저 저장소 한 칸(배경 고르기와 같은 규칙 — 화면 모양 설정이라 계좌 데이터가 아니다 · Drive·STATE 금지) · 기본값이면 칸을 지운다.
+export const MOBILE_MA_KEY = 'assPage:mobileChartMa:v1';
+export const MOBILE_MA_MIN = 1;
+export const MOBILE_MA_MAX = 500;
+export const MOBILE_MA_WIDTHS = [1, 2, 3];
+// 선 색 — [어두운 배경, 밝은 배경] (처음 다섯 = 바꾸기 전 차트의 5·20·60·100·200 색)
+export const MOBILE_MA_COLORS: [string, string][] = [
+  ['#c4b5fd', '#7c3aed'], ['#93c5fd', '#2563eb'], ['#fdba74', '#ea580c'], ['#bef264', '#65a30d'], ['#f472b6', '#db2777'],
+  ['#5eead4', '#0d9488'], ['#fde047', '#a16207'], ['#f87171', '#dc2626'], ['#67e8f9', '#0891b2'], ['#e4e4e7', '#52525b'],
+];
+export type MobileMaLine = { on: boolean; n: number; w: number; color: number };
+export const MOBILE_MA_DEFAULT: MobileMaLine[] = [
+  { on: true, n: 5, w: 1, color: 0 }, { on: true, n: 20, w: 1, color: 1 }, { on: true, n: 60, w: 1, color: 2 },
+  { on: true, n: 100, w: 1, color: 3 }, { on: true, n: 200, w: 1, color: 4 }, { on: false, n: 250, w: 1, color: 5 },
+];
+
+export function clampMaPeriod(v: unknown, fallback: number): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= MOBILE_MA_MIN ? Math.min(MOBILE_MA_MAX, n) : fallback;
+}
+
+// 저장값·손으로 고친 값 → 여섯 줄(줄마다 틀린 칸은 그 줄의 기본값). 모두 꺼도 된다.
+export function normalizeMobileMa(v: unknown): MobileMaLine[] {
+  const arr = Array.isArray(v) ? v : [];
+  return MOBILE_MA_DEFAULT.map((d, i) => {
+    const x: any = arr[i] && typeof arr[i] === 'object' ? arr[i] : {};
+    return {
+      on: typeof x.on === 'boolean' ? x.on : d.on,
+      n: clampMaPeriod(x.n, d.n),
+      w: MOBILE_MA_WIDTHS.includes(Number(x.w)) ? Number(x.w) : d.w,
+      color: Number.isInteger(x.color) && x.color >= 0 && x.color < MOBILE_MA_COLORS.length ? x.color : d.color,
+    };
+  });
+}
+
+export function sameMobileMa(a: unknown, b: unknown): boolean {
+  return JSON.stringify(normalizeMobileMa(a)) === JSON.stringify(normalizeMobileMa(b));
+}
+
+export function readMobileMa(storage: any): MobileMaLine[] {
+  try {
+    const raw = storage ? storage.getItem(MOBILE_MA_KEY) : null;
+    return normalizeMobileMa(raw ? JSON.parse(raw) : null);
+  } catch { return normalizeMobileMa(null); }
+}
+
+export function writeMobileMa(storage: any, v: unknown): void {
+  try {
+    if (!storage) return;
+    const n = normalizeMobileMa(v);
+    if (sameMobileMa(n, MOBILE_MA_DEFAULT)) storage.removeItem(MOBILE_MA_KEY); else storage.setItem(MOBILE_MA_KEY, JSON.stringify(n));
+  } catch { /* 저장소를 못 쓰는 창에서는 이번 화면에서만 */ }
+}
+
+// 굵기 1·2·3 → 선 두께(px). 1 = 바꾸기 전 차트의 선(1.2).
+export function maStrokeWidth(w: unknown): number {
+  return Number(w) === 3 ? 2.7 : Number(w) === 2 ? 1.9 : 1.2;
+}
+
+export function maColorOf(line: any, scheme: unknown): string {
+  const c = MOBILE_MA_COLORS[line && Number.isInteger(line.color) ? line.color : 0] || MOBILE_MA_COLORS[0];
+  return scheme === 'light' ? c[1] : c[0];
+}
+
 // 넓은 화면(PC 브라우저)에서는 휴대폰 화면을 가운데 한 줄로 — 계좌 줄의 이름과 금액이 화면 양 끝으로 벌어지지 않게.
 export const MOBILE_COL_MAX = 560;
 

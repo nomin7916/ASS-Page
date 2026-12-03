@@ -3,9 +3,9 @@
 // api.ts의 4개 fetcher는 모두 { name, price, changeRate } 동일 shape 반환(Mirae만 추가 필드).
 import {
   fetchStockInfo, fetchUsStockInfo, fetchFundInfo, fetchMiraeFundInfo,
-  fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory,
+  fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,
 } from './api';
-import { pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses } from './watchlistChart';
+import { pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles } from './watchlistChart';
 import { formatNumber, formatFundPrice } from './utils';
 import { pickYahooDividendEvents } from './rateAssets';
 
@@ -114,32 +114,54 @@ export async function fetchWatchDaily(market: WatchMarket, code: string, fromDat
   return pairs.length ? pairs : null;
 }
 
-// 휴대폰 화면 종목 차트(봉 차트)용 일봉 약 2.4년 — 국내 = 네이버 fchart(/api/history key=stock, fetchNaverStockHistory와 같은 글) ·
-// 해외 = 야후 chart(range 2y) · 못 받으면 fetchWatchDaily 종가로(시가·고가·저가 = 종가). [{ d, end, o, h, l, c, v }] 오름차순 | null.
+// 휴대폰 화면 종목 차트(봉 차트)용 일봉 약 2.4년 — **그날의 실제 가격**(사용자 요구 2026-12-03 — 수정주가 말고 매일의 실제 종가).
+// 국내 = 네이버 fchart 봉(/api/history key=stock — 수정주가: 뒤의 분배금·권리락·분할을 과거로 소급해 낮춘 값)을
+//        실제 종가(/api/history key=domestic — 네이버 trend → KIS 원주가, 앱 시세 이력과 같은 실제 종가 창구)에 맞춰 되돌린다(rebaseCandles).
+//        실제 종가를 못 받으면 수정주가 봉 그대로(basis 'adjusted' — 화면이 「수정주가」로 알린다).
+// 해외 = 야후 chart(range 2y · events=split — 분할을 되돌림, 분배금은 빼지 않은 종가) · 못 받으면 fetchWatchDaily 종가로(시가·고가·저가 = 종가).
+// 반환 = { rows: [{ d, end, o, h, l, c, v }] 오름차순, basis: 'actual' | 'adjusted' | 'close' } | null.
 // ⚠️ 반환값은 그 차트 조각의 메모리에만(브라우저 저장소·Drive·stockHistoryMap 금지 — fetchWatchDaily와 같은 규약).
-export async function fetchWatchCandles(market: WatchMarket, code: string): Promise<any[] | null> {
+const KR_ACTUAL_WAIT_MS = 25000;
+async function krActualCloses(code: string): Promise<Record<string, number> | null> {
+  const r = await Promise.race([
+    fetchNaverDomesticHistory(code, daysAgo(900)).catch(() => null),
+    new Promise<null>((res) => setTimeout(() => res(null), KR_ACTUAL_WAIT_MS)),
+  ]);
+  return r && r.data ? r.data : null;
+}
+async function krFchartCandles(code: string): Promise<any[]> {
+  try {
+    const params = new URLSearchParams({ key: 'stock', code: code.toUpperCase(), count: '600' });
+    const res = await fetch(`/api/history?${params}`, { signal: AbortSignal.timeout(15000) });
+    if (res.ok) return parseFchartCandles(await res.text());
+  } catch { /* 실제 종가로 */ }
+  return [];
+}
+
+export async function fetchWatchCandles(market: WatchMarket, code: string): Promise<{ rows: any[]; basis: 'actual' | 'adjusted' | 'close' } | null> {
   const c = (code || '').trim();
   if (!c) return null;
   try {
     if (market === 'kr') {
-      const params = new URLSearchParams({ key: 'stock', code: c.toUpperCase(), count: '600' });
-      const res = await fetch(`/api/history?${params}`, { signal: AbortSignal.timeout(15000) });
-      if (res.ok) {
-        const rows = parseFchartCandles(await res.text());
-        if (rows.length >= 2) return rows;
+      const [fx, actual] = await Promise.all([krFchartCandles(c), krActualCloses(c)]);
+      if (fx.length >= 2) {
+        const r = rebaseCandles(fx, actual, true);
+        return r.matched > 0 ? { rows: r.rows, basis: 'actual' } : { rows: fx, basis: 'adjusted' };
       }
+      const only = candlesFromCloses(Object.entries(actual || {}));
+      if (only.length >= 2) return { rows: only, basis: 'actual' };
     } else if (market === 'us') {
       const t = c.toUpperCase();
       const base = t.includes('.') ? t.split('.')[0] : t;
-      const rows = await firstPicked(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(base)}?range=2y&interval=1d`, (j: any) => {
+      const rows = await firstPicked(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(base)}?range=2y&interval=1d&events=split`, (j: any) => {
         const r = parseYahooCandles(j);
         return r.length >= 2 ? r : null;
       }, 10000);
-      if (rows) return rows;
+      if (rows) return { rows, basis: 'actual' };
     }
   } catch { /* 종가로 */ }
   const rows = candlesFromCloses(await fetchWatchDaily(market, c));
-  return rows.length >= 2 ? rows : null;
+  return rows.length >= 2 ? { rows, basis: market === 'kr' ? 'adjusted' : 'close' } : null;
 }
 
 // '1일' 인트라데이 종가 배열(오늘 장중, 오름차순) | null. US=Yahoo 5분봉, KR=네이버 today, 펀드=없음.
