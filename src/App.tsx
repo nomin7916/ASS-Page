@@ -6065,6 +6065,8 @@ export default function App() {
         stockHistoryMap={stockHistoryMap}
         divExYm={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pf, code, date, year) => divPayExYm(pf, code, date, marketHolidays?.kr || [], year) : null}
         onDividend={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pid, code, ym, amt, tax) => { updatePortfolioActualDividend(pid, code, ym, amt); updatePortfolioDividendTaxAmount(pid, code, ym, tax); } : null}
+        onTaxEvents={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? updateTaxBaseEvents : null}
+        onTaxEx={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? updateTaxBaseExPrice : null}
       />
       <TradePhotoSync
         open={!!tradePhotoPid}

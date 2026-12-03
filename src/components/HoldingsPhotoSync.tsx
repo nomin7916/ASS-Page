@@ -17,7 +17,7 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf } from '../photoRoute';
+import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
@@ -104,8 +104,9 @@ function PickCard({ p, targets, extra, onChoose, disabled }) {
 // 화면(사용자 요청 2026-11-28 「글을 읽지 않고 감각적으로」): 큰 카메라 칸 하나(누르면 사진 고르기 · PC는 끌어 놓기·붙여넣기도) →
 // 프로그램 읽기(OCR). 설명·주의·AI로 읽기(내 키)는 머리줄 ⓘ를 눌렀을 때만(more). initialFiles = 휴대폰 화면 카메라로 이미 고른 사진(열리자마자 읽기).
 // 어떤 사진이든(사용자 요청 2026-12-03 — src/photoRoute.ts): 잔고·예수금 밖의 사진도 알아보고 그 카드에 넣는다 —
-//   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 지난 날짜 매매).
-export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null }) {
+//   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 지난 날짜 매매) ·
+//   과세(과표) 화면(onTaxEvents·onTaxEx — 과표 계산기, 분배금 현황과 같은 계정만).
+export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null, onTaxEvents = null, onTaxEx = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
   const [more, setMore] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -449,14 +450,16 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   };
   const applyOthers = (others, holds, today) => {
     const acct = acctNow();
-    const ex = { div: null, trade: null, tax: others.filter(o => o.tax).length, divNoName: others.filter(o => o.divNoName).length, divSkip: 0 };
+    const ex = { div: null, trade: null, taxPlan: null, taxSkip: 0, divNoName: others.filter(o => o.divNoName).length, divSkip: 0 };
     const per = others.filter(o => o.trades).map(o => o.trades);
+    let after = acct;
     if (per.length && acct) {
       const tp = ocrTradePlan(acct, per, holds, closeOfMap(shmRef.current), { today });
       let undo = null;
       if (tp.out.applied > 0 && patchAccount) {
         undo = tradePhotoUndo(acct);
         patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
+        after = tp.out.next;
       }
       ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo };
     }
@@ -466,6 +469,23 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
         const plan = putDivRows(planDivRows(rows, acct, divOptsNow()));
         ex.div = { plan, cands: divCandsOf(acct) };
       } else ex.divSkip = rows.length;
+    }
+    // 과세(과표) 화면 → 과표 계산기(그 종목) — 같은 묶음의 주문·체결내역은 그 종목 체결만 함께(계산기 머리 카메라와 같은 읽기) ·
+    // 새 행의 전일 수량은 위 매매를 넣은 뒤의 계좌(after)에서 · 배당 과표는 빈 달만.
+    const taxLines = others.filter(o => o.tax).map(o => o.lines);
+    if (taxLines.length) {
+      if (!usd && acct && onTaxEvents && onTaxEx) {
+        const tx = planTaxPhotos(acct, taxLines, others.filter(o => o.trades).map(o => o.lines), today);
+        const stocks = tx.stocks.map(t => {
+          const next = taxNextEvents(t, after, generateId);
+          const exNew = t.exFill.filter(x => x.status === 'fill');
+          if (next) onTaxEvents(acct.id, t.code, next);
+          exNew.forEach(x => onTaxEx(acct.id, t.code, x.ym, x.value));
+          const undo = next || exNew.length ? { prev: next ? t.before : null, ex: exNew.map(x => x.ym) } : null;
+          return { code: t.code, name: t.name, counts: t.counts, exNew: exNew.length, exDiffer: t.exFill.filter(x => x.status === 'differ').length, noRow: t.noRow, kept: t.kept, checks: t.checks, undo };
+        });
+        ex.taxPlan = { stocks, unknown: tx.unknown };
+      } else ex.taxSkip = taxLines.length;
     }
     return ex;
   };
@@ -493,11 +513,13 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const u = run.undo, cp = run.cashPlan && !run.cashPlan.same ? run.cashPlan : null;
     const tu = run.ocr && run.ocr.trade ? run.ocr.trade.undo : null;
     const dv = run.ocr && run.ocr.div ? divDone(run.ocr.div.plan) : [];
-    if ((!u && !cp && !tu && !dv.length) || !applyItems) return;
+    const txu = run.ocr && run.ocr.taxPlan ? run.ocr.taxPlan.stocks.filter(t => t.undo) : [];
+    if ((!u && !cp && !tu && !dv.length && !txu.length) || !applyItems) return;
     if (u) applyItems(prev => undoHoldingsPlan(prev, u));
     if (cp) applyItems(prev => undoCashPlan(prev, cp));
     if (tu && patchAccount) patchAccount(p => undoTradePhoto(p, tu));
     if (dv.length && onDividend) [...dv].reverse().forEach(r => onDividend(r.pid, r.code, r.exYm, r.before?.amt ?? null, r.before?.tax ?? null));
+    if (txu.length && onTaxEvents && onTaxEx) txu.forEach(t => { if (t.undo.prev) onTaxEvents(accountId, t.code, t.undo.prev); t.undo.ex.forEach(ym => onTaxEx(accountId, t.code, ym, null)); });
     setRun(r => ({ ...r, phase: 'undone', undo: null }));
   };
 
@@ -603,7 +625,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           )}
           <label
             className={`flex flex-col items-center justify-center gap-2 w-full min-h-[190px] sm:min-h-[210px] rounded-2xl border-2 border-dashed transition select-none ${reading ? 'border-sky-500/60 bg-sky-950/40 cursor-wait' : drag ? 'border-sky-300 bg-sky-900/50 cursor-copy' : glow ? 'border-sky-300 bg-sky-900/40 ring-4 ring-sky-400/50 animate-pulse cursor-pointer' : 'border-sky-600/60 bg-sky-950/20 hover:border-sky-400 hover:bg-sky-950/40 active:bg-sky-900/40 cursor-pointer'}`}
-            title="잔고·예수금·거래내역·주문내역 캡처를 고르거나 끌어 놓기 · 붙여넣기(Ctrl+V) — 이 기기에서 글자를 읽어 바로 맞춥니다(AI 없이)" aria-label="사진 고르기(프로그램)"
+            title="잔고·예수금·거래내역·주문내역·과세 화면 캡처를 고르거나 끌어 놓기 · 붙여넣기(Ctrl+V) — 이 기기에서 글자를 읽어 바로 맞춥니다(AI 없이)" aria-label="사진 고르기(프로그램)"
             onDragOver={(e) => { e.preventDefault(); if (!drag && !reading) setDrag(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDrag(false); }}>
             <Camera size={46} strokeWidth={1.6} className={`text-sky-300 ${reading ? 'animate-pulse' : ''}`} />
             {reading && <span className="text-[12.5px] text-sky-200 tabular-nums">{boxText}</span>}
@@ -614,7 +636,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           {more && (<>
           <div className="space-y-1">
             <p>증권사 앱의 <b className="text-gray-100">잔고(보유종목) 화면</b>을 캡처해 위 칸을 눌러 고르면(PC는 끌어 놓기·붙여넣기도), 이 계좌 종목의 <b className="text-blue-200">보유수량·투자금액(매입금액)</b>을 사진대로 맞춥니다. 고르는 창에는 방금 찍은 캡처가 맨 앞에 있습니다.</p>
-            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 지난 날짜 매매)에 넣습니다. 함께 고른 잔고 사진이 있으면 매매는 그 보유수량에 맞는 것(아직 표에 없는 매매)만 넣습니다.</p>
+            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역 · 과세(과표) 화면</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 지난 날짜 매매 · 과표 계산기)에 넣습니다. 함께 고른 잔고 사진이 있으면 매매는 그 보유수량에 맞는 것(아직 표에 없는 매매)만 넣습니다. 과세 화면은 화면 위 종목 이름으로 그 종목의 과표 계산기에 넣고, 함께 고른 그 종목의 주문내역도 계산기 매매로 넣습니다(이미 매매가 있는 날은 넣지 않고 빈 과표만 채움 · 배당 과표는 빈 달만).</p>
             {usd && <p className="text-amber-200/90">해외 계좌 — 키움 해외잔고에서 「원화」 버튼을 눌러 <b>「외화」</b>로 바꾼 화면(매입금액이 달러)을 찍어 주세요. 원화 화면은 넣지 않습니다(원화 매입금액은 환율에 따라 바뀌어서). 종목은 한글 이름 아래 티커(예: GPIQ)로 맞춥니다.</p>}
             <p className="text-gray-400">목록이 길면 내려 가며 찍은 사진을 <b className="text-gray-200">한 번에 모두</b> 고르세요.</p>
           </div>
@@ -765,7 +787,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           )}
           {(run.phase === 'done' || run.phase === 'undone') && run.ocr && (
             <PhotoExtraResult ex={run.ocr} phase={run.phase} usd={usd} onPickDiv={pickDivRow} onYearDiv={yearDivRow}
-              onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0)) ? undoApply : null} />
+              onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0) || (run.ocr.taxPlan && run.ocr.taxPlan.stocks.some(t => t.undo))) ? undoApply : null} />
           )}
           {(run.phase === 'done' || run.phase === 'undone') && !run.plan && run.ocr && run.ocr.unknown > 0 && (
             <p className="text-[11.5px] text-amber-300/90">어떤 화면인지 알아보지 못한 사진 {run.ocr.unknown}장은 건너뛰었습니다.</p>

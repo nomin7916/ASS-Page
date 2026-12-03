@@ -24,6 +24,7 @@ import {
 } from '../krEtfTaxHelpers';
 import { taxRowMonth, groupTaxRowsByMonth, taxMonthOpen, showTaxMonthHeads, taxMonthLabel, taxMonthSummary } from '../taxCalcMonths';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, pasteCounts, buildPastePrompt, mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoFitSize, PHOTO_TRIES, photoReadInit, photoReadStep, photoErrorText, photoOutcome } from '../taxCalcPaste';
+import { taxExFills } from '../taxCalcPaste';
 import TaxPhotoJobs from './TaxPhotoJobs';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { ocrTaxRead } from '../tradeOcr';
@@ -763,23 +764,8 @@ export default function KrEtfTaxMatrix({
     });
   };
 
-  // 과세 화면 사진의 전일배당전과표기준가격(배당락일) → 그 달 「배당 과표」. 달 = 이 종목 배당락일 표(dividendExDate)에서 그 날짜인 달, 없으면 그 날짜의 달.
-  // 빈 달만 넣는다(이미 있는 값은 덮지 않음 — 다르면 표시만).
-  const exFillsOf = (stock, exs) => {
-    const rec = getCodeTaxBase(portfolioRef.current, stock.code);
-    const exMap = (portfolioRef.current?.dividendExDate || {})[stock.code] || {};
-    const out = [];
-    const seen = new Set();
-    for (const x of exs || []) {
-      if (!ISO_DATE.test(String(x.date || ''))) continue;
-      const ym = Object.keys(exMap).find(k => exMap[k] === x.date) || x.date.slice(0, 7);
-      if (seen.has(ym)) continue;
-      seen.add(ym);
-      const cur = safeNum((rec.exTaxBase || {})[ym]);
-      out.push({ ym, date: x.date, value: x.value, cur, status: !(cur > 0) ? 'fill' : Math.abs(cur - x.value) < 0.01 ? 'same' : 'differ' });
-    }
-    return out;
-  };
+  // 과세 화면 사진의 배당 과표(빈 달만) — 사진 맞추기 창과 같은 함수(taxCalcPaste.taxExFills)
+  const exFillsOf = (stock, exs) => taxExFills(portfolioRef.current, stock.code, exs);
 
   // 사진으로 넣은 것을 넣기 전으로 — 넣기 직전의 이벤트를 그대로 되돌려 쓴다(사진으로 채운 「배당 과표」 달은 다시 비운다).
   const undoPhotoApply = () => {

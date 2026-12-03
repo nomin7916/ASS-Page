@@ -321,9 +321,9 @@ ok('#W9 과표 계산기 사진 = 프로그램 읽기 1순위 · AI(/api/tax-pho
   && /if \(!opts\.ai\) \{/.test(rfn) && /if \(ocr && ocr\.okN > 0\) \{[\s\S]{0,2400}?\n        return;\n      \}/.test(rfn)
   && /onClick=\{\(\) => readPhotosAndApply\(stock, pastePhotos\.map\(p => p\.file\), \{ ai: true \}\)\}/.test(mxo));
 ok('#W10 배당 과표는 빈 달만 채운다(입력된 값은 덮지 않음) · 되돌리기는 채운 달을 비운다 · 달 = 배당락일 표에서 그 날짜인 달',
-  /status: !\(cur > 0\) \? 'fill'/.test(mxo) && /exNew\.forEach\(x => updateTaxBaseExPrice\(portfolio\.id, stock\.code, x\.ym, x\.value\)\)/.test(mxo)
+  /status: !\(cur > 0\) \? 'fill'/.test(stripComments(read('src/taxCalcPaste.ts'))) && /const exFillsOf = \(stock, exs\) => taxExFills\(portfolioRef\.current, stock\.code, exs\);/.test(mxo) && /exNew\.forEach\(x => updateTaxBaseExPrice\(portfolio\.id, stock\.code, x\.ym, x\.value\)\)/.test(mxo)
   && /\(u\.ex \|\| \[\]\)\.forEach\(ym => updateTaxBaseExPrice\(portfolio\.id, u\.code, ym, null\)\)/.test(mxo)
-  && /Object\.keys\(exMap\)\.find\(k => exMap\[k\] === x\.date\) \|\| x\.date\.slice\(0, 7\)/.test(mxo));
+  && /Object\.keys\(exMap\)\.find\(k => exMap\[k\] === x\.date\) \|\| x\.date\.slice\(0, 7\)/.test(stripComments(read('src/taxCalcPaste.ts'))));
 ok('#W11 주문내역 창 — 프로그램이 표를 하나도 못 찾으면 AI(2순위) 자동 · 이름 없는 체결은 종가로 종목 찾기 · 해외는 AI에 달러(cur usd)',
   /if \(perTrades\.every\(list => list\.length === 0\) && holds\.length === 0 && !needKey\) \{ readAndApply\(add\); return; \}/.test(tw)
   && /import \{[^}]*guessOcrCodes[^}]*\} from '\.\/tradeOcr\.ts'/.test(pr) && /cur: accountRef\.current\?\.accountType === 'overseas' \? 'usd' : ''/.test(tw));

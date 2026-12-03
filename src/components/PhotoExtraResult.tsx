@@ -9,8 +9,24 @@ import { TRADE_STATUS_TEXT } from '../tradePhoto';
 const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d).slice(5).replace('-', '.') : String(d || '') || '-');
 const won = (n) => `${formatNumber(Math.round(Number(n) || 0))}원`;
 
+// 과표 계산기 한 종목의 결과 줄 — 넣은 것(매매 추가·빈칸 채움·배당 과표) · 넣지 않은 까닭(그날 계산기 매매 행 없음·이미 매매가 있는 날·확인 필요)
+const taxLine = (t) => {
+  const done = [
+    t.counts.add > 0 ? `매매 ${t.counts.add}행 추가` : '',
+    t.counts.fill > 0 ? `빈칸 ${t.counts.fill}행 채움` : '',
+    t.exNew > 0 ? `배당 과표 ${t.exNew}달` : '',
+  ].filter(Boolean);
+  const why = [
+    t.noRow > 0 ? `그날 매매 행 없는 과표 ${t.noRow}일` : '',
+    t.kept > 0 ? `이미 매매가 있는 날 ${t.kept}건` : '',
+    t.exDiffer > 0 ? `배당 과표가 이미 다른 값 ${t.exDiffer}달` : '',
+    t.checks > 0 ? `확인 필요 ${t.checks}줄` : '',
+  ].filter(Boolean);
+  return { done: done.join(' · '), why: why.join(' · ') };
+};
+
 export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onUndo = null }) {
-  if (!ex || !(ex.div || ex.trade || ex.tax > 0 || ex.divNoName > 0 || ex.divSkip > 0)) return null;
+  if (!ex || !(ex.div || ex.trade || ex.taxPlan || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0)) return null;
   const undone = phase === 'undone';
   const canPick = phase === 'done';
   const money = (n) => (usd ? `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : won(n));
@@ -89,11 +105,31 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
           </div>
         </div>
       )}
-      {(ex.divNoName > 0 || ex.divSkip > 0 || ex.tax > 0) && (
+      {ex.taxPlan && (ex.taxPlan.stocks.length > 0 || ex.taxPlan.unknown > 0) && (
+        <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 space-y-1">
+          <p className={undone ? 'text-gray-400' : ex.taxPlan.stocks.some(t => t.undo) ? 'text-emerald-300 font-semibold' : 'text-gray-300'}>
+            {undone ? '과표 계산기를 되돌렸습니다' : ex.taxPlan.stocks.some(t => t.undo) ? '과표 계산기에 넣었습니다' : '과표 계산기 — 넣은 것 없음'}
+          </p>
+          <div className="divide-y divide-gray-800">
+            {ex.taxPlan.stocks.map((t, i) => {
+              const { done, why } = taxLine(t);
+              return (
+                <div key={i} className="py-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <span className="text-gray-200 break-keep">{t.name || t.code}</span>
+                  <span className={done ? 'text-emerald-400' : 'text-gray-500'}>{done || '넣을 것 없음'}</span>
+                  {why && <span className="text-gray-500 basis-full">{why}</span>}
+                </div>
+              );
+            })}
+          </div>
+          {ex.taxPlan.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">이 계좌 종목을 찾지 못한 과세 화면 {ex.taxPlan.unknown}장은 넣지 않았습니다</p>}
+        </div>
+      )}
+      {(ex.divNoName > 0 || ex.divSkip > 0 || ex.taxSkip > 0) && (
         <div className="text-[11.5px] text-amber-300/90 space-y-0.5">
           {ex.divNoName > 0 && <p>종목명 칸이 안 보이는 분배금 사진 {ex.divNoName}장은 건너뛰었습니다</p>}
           {ex.divSkip > 0 && <p>분배금 {ex.divSkip}줄은 넣지 않았습니다{usd ? ' (해외 계좌)' : ''}</p>}
-          {ex.tax > 0 && <p>과표 화면 {ex.tax}장은 넣지 않았습니다 — 과표 계산기에서 넣어 주세요</p>}
+          {ex.taxSkip > 0 && <p>과세 화면 {ex.taxSkip}장은 넣지 않았습니다{usd ? ' (해외 계좌)' : ''}</p>}
         </div>
       )}
     </div>

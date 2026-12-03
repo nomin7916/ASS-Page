@@ -3,11 +3,13 @@
 // 사진마다 글자 인식 결과(screenOcr)로 화면 종류를 가린다. 잔고·예수금은 창이 종전대로(HoldingsPhotoSync) · 그 밖은 여기서:
 //   분배금 입금(거래내역 「분배금입」 줄 → 분배금 현황 세후·세금 — 분배금 현황 머리 카메라와 같은 planDivPhoto)
 //   주문·체결내역(→ 지난 날짜 매매 — 주문내역 사진 창과 같은 넣기 ocrTradePlan · 같은 묶음의 잔고 사진 = 기준 수량)
-//   과세(과표) 화면(알아보기만 — 과표 계산기는 종목마다 넣는다)
-// ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan } from './tradeOcr.ts';
+//   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
+// ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
+import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, taxExFills } from './taxCalcPaste.ts';
+import { resolveHoldings } from './utils.ts';
 
 // ── 사진 한 장의 갈 곳 ──
 // 'holdings' = 잔고 표(+ 같은 화면에 보이는 예수금 cash — 잔고 사진의 예수금은 따로 찍은 예수금 사진보다 뒤) ·
@@ -25,8 +27,9 @@ export function photoRouteOf(lines: any[], cands: { code: string; name: string }
 
 // ── 화면 종류(잔고·예수금이 아닌 것) ──
 // divs = 분배금 입금 줄 · divNoName = 분배금 줄은 있는데 종목명 칸이 안 보이는 화면(옆으로 넘긴 둘째 화면) ·
-// trades = 주문·체결내역 줄(머리줄을 찾은 표만 — 주문 화면의 「매수가능금액」 같은 숫자는 매매가 아니다) · tax = 과세(과표) 화면.
-export interface PhotoOther { divs: any[]; divNoName: boolean; trades: any[] | null; tax: boolean }
+// trades = 주문·체결내역 줄(머리줄을 찾은 표만 — 주문 화면의 「매수가능금액」 같은 숫자는 매매가 아니다) · tax = 과세(과표) 화면 ·
+// lines = 그 사진의 글자 인식 결과(과표 계산기가 종목마다 다시 읽는다 — 메모리에만, 사진은 아님).
+export interface PhotoOther { divs: any[]; divNoName: boolean; trades: any[] | null; tax: boolean; lines: any[] }
 export function otherPhotoOf(lines: any[], cands: { code: string; name: string }[], today: string): PhotoOther | null {
   const ls = Array.isArray(lines) ? lines : [];
   const d = parseOcrDividends(ls);
@@ -36,7 +39,7 @@ export function otherPhotoOf(lines: any[], cands: { code: string; name: string }
   const tb = !trades && d.rows.length === 0 ? parseOcrTaxBase(ls, null, today) : null;
   const tax = !!tb && tb.header && tb.bases.length + tb.exs.length > 0;
   if (d.rows.length === 0 && !divNoName && !trades && !tax) return null;
-  return { divs: d.rows, divNoName, trades, tax };
+  return { divs: d.rows, divNoName, trades, tax, lines: ls };
 }
 
 // ── 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창 TradePhotoSync와 이 창이 같이 쓴다) ──
@@ -104,3 +107,57 @@ export function divPlaceYear(plan: any[], i: number, opts: any): any[] {
 // 아직 넣지 않은 'set' 줄 — 넣을 차례
 export const divTodo = (plan: any[]) => (plan || []).map((r, i) => ({ r, i })).filter(x => x.r.status === 'set' && !x.r.done);
 export const divDone = (plan: any[]) => (plan || []).filter(r => r && r.done);
+
+// ── 과세(과표) 화면 → 과표 계산기(사용자 요청 2026-12-03 「과표 화면, 과표 계산기에 넣어 주세요」) ──
+// 종목 = 화면 제목(이 계좌 국내 종목 가운데) — 하나만 맞으면 그 종목. 한 이름이 다른 이름을 품으면(「KODEX 반도체」 ⊂ 「KODEX 반도체타겟위클리커버드콜」)
+// 제목 줄에서 가장 긴 이름. 못 찾으면 null(넣지 않음 — 다른 계좌의 화면일 수 있다).
+export function taxStockOf(lines: any[], cands: { code: string; name: string }[], today: string): { code: string; name: string } | null {
+  const hit = (cands || []).filter(c => parseOcrTaxBase(lines, c, today).titleOk);
+  if (hit.length <= 1) return hit[0] || null;
+  for (const row of ocrRows(lines || [])) {
+    const m = matchCand(row.map(l => l.text).join(' '), hit);
+    if (m) return m;
+  }
+  return null;
+}
+// 계산기 새 행의 전일 수량 = 그 날짜 전날의 보유(자산검증 기록 — KrEtfTaxMatrix lookupPrevQty와 같은 뜻).
+// acct = 같은 묶음의 매매를 넣은 뒤의 계좌(그 매매가 전일 수량에 들어가야 한다).
+export function taxPrevQty(acct: any, date: string, code: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return 0;
+  const prev = new Date(Date.parse(`${date}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
+  const { items } = resolveHoldings(acct, prev);
+  const it = (items || []).find((i: any) => i.code === code);
+  const q = it ? parseFloat(String(it.quantity ?? '').replace(/,/g, '')) : 0;
+  return Number.isFinite(q) ? q : 0;
+}
+// 한 종목 — 그 종목의 과세 화면 + 같은 묶음의 주문·체결내역(그 종목 체결만 — ocrTaxRead) → 계산기 머리 카메라와 같은 계획.
+// 규칙도 같다: 이미 매매가 있는 날은 새 행을 넣지 않고 · 같은 날·같은 수량 행은 빈 단가·과표만 · 과표 줄은 그날 행의 빈 과표만 · 배당 과표는 빈 달만.
+export function taxPlanFor(acct: any, stock: { code: string; name: string }, perLines: any[][], today: string) {
+  const ocr = ocrTaxRead(perLines, stock, today);
+  const before = ((((acct && acct.taxBaseHistory) || {})[stock.code] || {}).events) || [];
+  const parsed = parseTaxCalcPaste(ocr.okText, today);
+  const plan = planTaxCalcPaste(parsed, before);
+  const kind = photoOutcome(parsed, plan);
+  const exFill = taxExFills(acct, stock.code, ocr.exs);
+  return { code: stock.code, name: stock.name, before, plan, kind, counts: pasteCounts(plan), exFill,
+    checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length };
+}
+// 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown)
+export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][], today: string) {
+  const cands = divCandsOf(acct).map(c => ({ code: c.code, name: c.name }));
+  const by = new Map<string, { stock: { code: string; name: string }; lines: any[][] }>();
+  let unknown = 0;
+  for (const ls of taxLines || []) {
+    const s = taxStockOf(ls, cands, today);
+    if (!s) { unknown++; continue; }
+    const g = by.get(s.code) || { stock: s, lines: [] };
+    g.lines.push(ls);
+    by.set(s.code, g);
+  }
+  return { stocks: [...by.values()].map(g => taxPlanFor(acct, g.stock, [...g.lines, ...(orderLines || [])], today)), unknown };
+}
+// 넣을 계산기 이벤트(넣을 것이 없으면 null) · 새 행 id는 newId — 계산기 머리 카메라의 commitPastePlan과 같은 applyTaxCalcPaste.
+export function taxNextEvents(t: any, acctAfter: any, newId: () => string): any[] | null {
+  if (!t || t.kind !== 'apply') return null;
+  return applyTaxCalcPaste(t.before, t.plan, { newId, prevQtyOf: (d: string) => taxPrevQty(acctAfter, d, t.code) });
+}

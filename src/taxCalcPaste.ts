@@ -358,6 +358,25 @@ export function photoErrorText(code: string): string {
   }
 }
 
+// 과세 화면 사진의 전일배당전과표기준가격(배당락일) → 그 달 「배당 과표」. 달 = 이 종목 배당락일 표(dividendExDate)에서 그 날짜인 달, 없으면 그 날짜의 달.
+// 빈 달만 넣는다(이미 있는 값은 덮지 않음 — 다르면 표시만). 계산기 머리 카메라(KrEtfTaxMatrix)와 사진 맞추기 창(src/photoRoute.ts)이 이 함수 하나를 쓴다.
+export interface TaxExFill { ym: string; date: string; value: number; cur: number; status: 'fill' | 'same' | 'differ' }
+export function taxExFills(acct: any, code: string, exs: { date: string; value: number }[]): TaxExFill[] {
+  const rec = ((acct && acct.taxBaseHistory) || {})[code] || {};
+  const exMap = ((acct && acct.dividendExDate) || {})[code] || {};
+  const out: TaxExFill[] = [];
+  const seen = new Set<string>();
+  for (const x of exs || []) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(x.date || ''))) continue;
+    const ym = Object.keys(exMap).find(k => exMap[k] === x.date) || x.date.slice(0, 7);
+    if (seen.has(ym)) continue;
+    seen.add(ym);
+    const cur = num((rec.exTaxBase || {})[ym]);
+    out.push({ ym, date: x.date, value: x.value, cur, status: !(cur > 0) ? 'fill' : Math.abs(cur - x.value) < 0.01 ? 'same' : 'differ' });
+  }
+  return out;
+}
+
 // 읽은 결과를 어떻게 할지 — 'apply' 넣기 · 'same' 모두 이미 있음 · 'none' 이 종목 체결·과표를 못 찾음.
 export function photoOutcome(parsed: PasteParsed, plan: PastePlanRow[]): 'apply' | 'same' | 'none' {
   if (parsed.trades.length === 0 && Object.keys(parsed.taxBaseByDate).length === 0) return 'none';

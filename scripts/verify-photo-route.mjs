@@ -118,6 +118,41 @@ if (R && O && P && HP && U && B0) {
   eq('#R16 지난 해 줄 「넣기」 → 그 해 칸(2025-11)에 set · 종목 정한 방법(how)은 그대로 · 다른 줄은 그대로', [py[yi].status, py[yi].code, py[yi].exYm, py[yi].how, py[0].status, py[1].status], ['set', '0043B0', '2025-11', plan[yi].how, 'set', 'same']);
   eq('#R17 지난 해 줄이 아니면 그대로(같은 계획)', [R.divPlaceYear(plan, 0, opts) === plan, R.divPlaceYear(plan, 9, opts) === plan], [true, true]);
   B0.resetPhotoNames && B0.resetPhotoNames();
+
+  // ── 과세(과표) 화면 → 과표 계산기(사용자 요청 2026-12-03 「과표 화면, 과표 계산기에 넣어 주세요」) ──
+  const tLive = [{ id: 'k0', type: 'stock', code: '091160', name: 'KODEX 반도체', quantity: 1 },
+    { id: 't', type: 'stock', code: '0177R0', name: 'TIGER 반도체TOP10커버드콜액티브', quantity: 10885 },
+    { id: 'k', type: 'stock', code: '0190G0', name: 'KODEX 반도체타겟위클리커버드콜', quantity: 10527 }];
+  const tAcct = (extra = {}) => ({ id: 'p', accountType: 'portfolio', baselineDate: '2026-10-28', holdingSnapshots: [{ date: '2026-11-06', kind: 'auto', items: U.snapshotItemsFromPortfolio(tLive) }], portfolio: tLive,
+    dividendExDate: { '0177R0': { '2026-11': '2026-11-12' } },
+    taxBaseHistory: { '0177R0': { events: [{ id: 'e1', date: '2026-11-12', prevQty: 10000, change: 10, purchasePrice: 7000, taxBasePrice: 0 }], exTaxBase: {} } }, ...extra });
+  const tc = R.divCandsOf(tAcct());
+  eq('#R18 과세 화면의 종목 = 화면 제목 — TIGER · 「KODEX 반도체」도 있는 계좌에서 「KODEX반도체타겟위클리커버드콜」은 긴 이름 · 이 계좌에 없으면 null',
+    [R.taxStockOf(L('tax'), tc, TODAY)?.code, R.taxStockOf(L('tax2'), tc, TODAY)?.code, R.taxStockOf(L('tax'), tc.filter(c => c.code !== '0177R0'), TODAY)], ['0177R0', '0190G0', null]);
+  const tx = R.planTaxPhotos(tAcct(), [L('tax'), L('tax2')], [], TODAY);
+  eq('#R19 과세 화면 둘 → 종목마다 계획 — TIGER: 11/12 계산기 행의 빈 과표 채움 · 배당 과표 11월(빈 달) · 행 없는 날 10일 / KODEX: 과표 칸 없음 · 배당 과표 10월',
+    tx.stocks.map(s => [s.code, s.kind, s.counts, s.noRow, s.exFill.map(x => [x.ym, x.value, x.status])]),
+    [['0177R0', 'apply', { add: 0, fill: 1 }, 10, [['2026-11', 10266.18, 'fill']]], ['0190G0', 'none', { add: 0, fill: 0 }, 0, [['2026-10', 10946.58, 'fill']]]]);
+  let nid = 0;
+  const nx = R.taxNextEvents(tx.stocks[0], tAcct(), () => `n${++nid}`);
+  eq('#R20 넣을 이벤트 — 11/12 행 과표기준가만 채움(단가·수량 그대로) · 넣을 것 없는 종목은 null', [nx, R.taxNextEvents(tx.stocks[1], tAcct(), () => 'x')],
+    [[{ id: 'e1', date: '2026-11-12', prevQty: 10000, change: 10, purchasePrice: 7000, taxBasePrice: 10266.18 }], null]);
+  const tw2 = R.planTaxPhotos(tAcct(), [L('tax')], [L('mock'), L('mock2')], TODAY);
+  eq('#R21 같은 묶음의 주문내역 — 그 종목(TIGER) 체결만 계산기 매매로 · 11/17 매수 3건 합침(과표 = 그날 과세 화면 값) · KODEX 체결은 안 넣음',
+    tw2.stocks.map(s => s.plan.filter(r => r.status === 'add').map(r => [r.date, r.side, r.qty, r.price, r.taxBase])),
+    [[['2026-11-17', 'buy', 60, 7128.33, 10266.18], ['2026-11-23', 'buy', 5, 6960, 0], ['2026-11-24', 'sell', 50, 7490, 0]]]);
+  const tradeDay = tAcct({ taxBaseHistory: { '0177R0': { events: [{ id: 'e2', date: '2026-11-17', prevQty: 10825, change: 30, purchasePrice: 7090, taxBasePrice: 0 }] } } });
+  const kept = R.planTaxPhotos(tradeDay, [L('tax')], [L('mock')], TODAY).stocks[0];
+  eq('#R22 이미 매매가 있는 날(11/17)은 새 행 없이 그날 행의 빈 과표만(계산기 규칙 그대로)', [kept.plan.filter(r => r.date === '2026-11-17').map(r => [r.status, r.note || r.patch?.taxBasePrice]), kept.kept], [[['same', '그날 매매가 이미 있어 넣지 않음'], ['fill', 10266.18]], 1]);
+  const exSame = R.planTaxPhotos(tAcct({ taxBaseHistory: { '0177R0': { events: [], exTaxBase: { '2026-11': 9999 } } } }), [L('tax')], [], TODAY).stocks[0];
+  eq('#R23 배당 과표가 이미 있으면 덮지 않음(다르면 differ)', exSame.exFill.map(x => [x.ym, x.status, x.cur]), [['2026-11', 'differ', 9999]]);
+  const after = P.runTradePhoto(acct(10885, 10527), [{ date: '2026-11-17', code: '0177R0', name: 'TIGER 반도체TOP10커버드콜액티브', side: 'buy', qty: 60, price: 7128.33, fills: 3 }], { accountType: 'portfolio', today: TODAY }).next;
+  eq('#R24 새 행의 전일 수량 = 그 날짜 전날 보유 — 같은 묶음의 매매를 넣은 뒤 계좌로(11/18 행 = 10,945주)', [R.taxPrevQty(acct(10885, 10527), '2026-11-18', '0177R0'), R.taxPrevQty(after, '2026-11-18', '0177R0'), R.taxPrevQty(after, '2026-11-17', '0177R0'), R.taxPrevQty(after, 'x', '0177R0')], [10885, 10945, 10885, 0]);
+  eq('#R25 이 계좌 종목을 못 찾은 과세 화면은 넣지 않고 셈만', [R.planTaxPhotos({ id: 'q', portfolio: [{ id: 'a', type: 'stock', code: '005930', name: '삼성전자' }] }, [L('tax')], [], TODAY)].map(r => [r.stocks.length, r.unknown]), [[0, 1]]);
+  const TP = await import(pathToFileURL(join(ROOT, 'src/taxCalcPaste.ts')).href);
+  eq('#R26 배당 과표 달 = 배당락일 표에서 그 날짜인 달(없으면 그 날짜의 달) · 같은 달 두 번 안 셈 · 날짜 없는 줄 뺌',
+    TP.taxExFills({ dividendExDate: { A: { '2026-10': '2026-11-02' } }, taxBaseHistory: { A: { exTaxBase: { '2026-12': 5 } } } }, 'A', [{ date: '2026-11-02', value: 1 }, { date: '2026-11-03', value: 2 }, { date: '2026-12-01', value: 5 }, { date: '', value: 9 }]).map(x => [x.ym, x.status]),
+    [['2026-10', 'fill'], ['2026-11', 'fill'], ['2026-12', 'same']]);
 }
 
 console.log('\n── 파트② 배선 ──');
@@ -127,11 +162,11 @@ const app = stripComments(read('src/App.tsx'));
 const dst = stripComments(read('src/components/DividendSummaryTable.tsx'));
 const ex = stripComments(read('src/components/PhotoExtraResult.tsx'));
 const tw = stripComments(read('src/components/TradePhotoSync.tsx'));
-ok('#W1 photoRoute는 tradeOcr·tradePhoto·holdingsPhoto(.ts)만 import(React·화면 없음)',
-  [...pr.matchAll(/^import [^\n]* from '([^']+)';/gm)].map(m => m[1]).join(',') === './tradeOcr.ts,./tradePhoto.ts,./holdingsPhoto.ts');
+ok('#W1 photoRoute는 tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 import(React·화면 없음)',
+  [...pr.matchAll(/^import [^\n]* from '([^']+)';/gm)].map(m => m[1]).join(',') === './tradeOcr.ts,./tradePhoto.ts,./holdingsPhoto.ts,./taxCalcPaste.ts,./utils.ts');
 const ocrFn = (hp.match(/const ocrFiles = async \(list\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 밖 사진(others)은 잔고보다 먼저 넣는다 · AI(2순위)는 아무것도 못 알아봤을 때만',
-  /import \{ photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf \} from '\.\.\/photoRoute';/.test(hp)
+  /import \{ photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents \} from '\.\.\/photoRoute';/.test(hp)
   && /const r = photoRouteOf\(lines, cands, today\);/.test(ocrFn) && /else if \(r\.kind === 'other'\) others\.push\(r\.other\);/.test(ocrFn)
   && ocrFn.indexOf('const extra = anyOther ? applyOthers(others, holds, today) : null;') > 0
   && ocrFn.indexOf('const extra = anyOther') < ocrFn.indexOf('applyHoldText(')
@@ -163,6 +198,24 @@ ok('#W7 App — 사진 맞추기 창에 그 계좌 patchAccount·종가 표 · �
 ok('#W8 저장 키(배당락월)는 분배금 현황과 같은 함수 하나(divPayExYm — buildPaySlots·buildFallbackExYms)',
   /export function divPayExYm\(pf, code, date, hol, viewYear\) \{[\s\S]{0,300}buildPaySlots\(pf\.dividendHistory\?\.\[code\], exH, hol \|\| \[\], viewYear\);\s*const fb = buildFallbackExYms\(slots, viewYear\);/.test(dst)
   && /const divExYmOf = \(pid, code, date\) => divPayExYm\(nonGoldPortfolios\.find\(p => p\.id === pid\), code, date, holidays\?\.kr \|\| \[\], viewYear\);/.test(dst));
+ok('#W10 과세 화면 → 과표 계산기 — 같은 묶음 주문내역 줄과 함께 planTaxPhotos · 넣기 = applyTaxCalcPaste(taxNextEvents · 전일 수량은 매매를 넣은 뒤 계좌 after) · 배당 과표는 빈 달만 · 되돌리기 = 넣기 전 이벤트·채운 달 비움',
+  /const tx = planTaxPhotos\(acct, taxLines, others\.filter\(o => o\.trades\)\.map\(o => o\.lines\), today\);/.test(othFn)
+  && /const next = taxNextEvents\(t, after, generateId\);/.test(othFn) && /after = tp\.out\.next;/.test(othFn)
+  && othFn.indexOf('after = tp.out.next;') < othFn.indexOf('const tx = planTaxPhotos(')
+  && /if \(next\) onTaxEvents\(acct\.id, t\.code, next\);/.test(othFn) && /const exNew = t\.exFill\.filter\(x => x\.status === 'fill'\);/.test(othFn) && /exNew\.forEach\(x => onTaxEx\(acct\.id, t\.code, x\.ym, x\.value\)\);/.test(othFn)
+  && /if \(!usd && acct && onTaxEvents && onTaxEx\) \{/.test(othFn)
+  && /import \{[^}]*\bplanTaxPhotos\b[^}]*\btaxNextEvents\b[^}]*\} from '\.\.\/photoRoute';/.test(hp)
+  && /if \(t\.undo\.prev\) onTaxEvents\(accountId, t\.code, t\.undo\.prev\); t\.undo\.ex\.forEach\(ym => onTaxEx\(accountId, t\.code, ym, null\)\);/.test(undoFn)
+  && /return applyTaxCalcPaste\(t\.before, t\.plan, \{ newId, prevQtyOf: \(d: string\) => taxPrevQty\(acctAfter, d, t\.code\) \}\);/.test(pr));
+ok('#W11 App — 과표 계산기 쓰기 = 계산기와 같은 두 함수(updateTaxBaseEvents·updateTaxBaseExPrice) · 분배금 현황을 쓰는 계정만(관리자·feature3)',
+  /onTaxEvents=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? updateTaxBaseEvents : null\}/.test(app)
+  && /onTaxEx=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? updateTaxBaseExPrice : null\}/.test(app));
+{
+  const mx = stripComments(read('src/components/KrEtfTaxMatrix.tsx'));
+  ok('#W12 배당 과표 빈 달 찾기는 함수 하나(taxCalcPaste.taxExFills) — 계산기 머리 카메라도 같은 함수',
+    /const exFillsOf = \(stock, exs\) => taxExFills\(portfolioRef\.current, stock\.code, exs\);/.test(mx) && /import \{[^}]*\btaxExFills\b[^}]*\} from '\.\.\/taxCalcPaste';/.test(mx)
+    && /import \{[^}]*\btaxExFills\b[^}]*\} from '\.\/taxCalcPaste\.ts';/.test(pr));
+}
 ok('#W9 package.json에 verify:photo-route 등록', JSON.parse(read('package.json')).scripts['verify:photo-route'] === 'node scripts/verify-photo-route.mjs');
 
 console.log(`\n  총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);
