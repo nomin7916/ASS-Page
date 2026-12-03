@@ -4,6 +4,7 @@
 //   분배금 입금(거래내역 「분배금입」 줄 → 분배금 현황 세후·세금 — 분배금 현황 머리 카메라와 같은 planDivPhoto)
 //   주문·체결내역(→ 지난 날짜 매매 — 주문내역 사진 창과 같은 넣기 ocrTradePlan · 같은 묶음의 잔고 사진 = 기준 수량)
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
+//   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
 import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
@@ -142,7 +143,9 @@ export function taxPlanFor(acct: any, stock: { code: string; name: string }, per
   return { code: stock.code, name: stock.name, before, plan, kind, counts: pasteCounts(plan), exFill,
     checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length };
 }
-// 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown)
+// 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown).
+// 주문·체결내역만 있는 종목도 그 종목 계산기 매매로(사용자 요청 2026-12-03 「과표 계산기에 매수 수량과 평균 단가를 기입하기 위한 사진도」) —
+// 종목 = 체결 줄의 이름(행 칸 또는 화면 제목)이 이 계좌 국내 종목과 맞은 것 · 그 종목 체결이 든 사진만 읽는다(과표기준가는 빈 칸 — 과세 화면을 함께 넣으면 채움).
 export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][], today: string) {
   const cands = divCandsOf(acct).map(c => ({ code: c.code, name: c.name }));
   const by = new Map<string, { stock: { code: string; name: string }; lines: any[][] }>();
@@ -154,7 +157,23 @@ export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][],
     g.lines.push(ls);
     by.set(s.code, g);
   }
-  return { stocks: [...by.values()].map(g => taxPlanFor(acct, g.stock, [...g.lines, ...(orderLines || [])], today)), unknown };
+  const ord = new Map<string, { stock: { code: string; name: string }; lines: any[][] }>();
+  for (const ls of orderLines || []) {
+    for (const t of parseOcrTrades(ls, cands, today).trades) {
+      const s = cands.find(c => c.code === t.code);
+      if (!s || by.has(s.code)) continue;
+      const g = ord.get(s.code) || { stock: s, lines: [] };
+      if (!g.lines.includes(ls)) g.lines.push(ls);
+      ord.set(s.code, g);
+    }
+  }
+  return {
+    stocks: [
+      ...[...by.values()].map(g => taxPlanFor(acct, g.stock, [...g.lines, ...(orderLines || [])], today)),
+      ...[...ord.values()].map(g => taxPlanFor(acct, g.stock, g.lines, today)),
+    ],
+    unknown,
+  };
 }
 // 넣을 계산기 이벤트(넣을 것이 없으면 null) · 새 행 id는 newId — 계산기 머리 카메라의 commitPastePlan과 같은 applyTaxCalcPaste.
 export function taxNextEvents(t: any, acctAfter: any, newId: () => string): any[] | null {

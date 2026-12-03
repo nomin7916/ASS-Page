@@ -13,7 +13,7 @@ import { Camera, RotateCcw, X } from 'lucide-react';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { parseOcrDividends, planDivPhoto, pickDivPlan } from '../tradeOcr';
 import { learnPhotoName } from '../etfBrand';
-import { PASTE_PHOTO_ACCEPT } from '../taxCalcPaste';
+import { PASTE_PHOTO_ACCEPT, TAX_CALC_TYPES } from '../taxCalcPaste';
 
 const MONTHS = ['1월','2월','3월','4월','5월','6월','7월','8월','9월','10월','11월','12월'];
 const formatUsd = (v) => v > 0 ? `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null;
@@ -1901,7 +1901,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
           >
             월 입금 내역
           </button>
-          {['portfolio', 'dividend', 'isa', 'pension', 'dc-irp'].includes(nonGoldPortfolios[0]?.accountType) && updateTaxBasePurchases && (
+          {TAX_CALC_TYPES.includes(nonGoldPortfolios[0]?.accountType) && updateTaxBasePurchases && (
             <button
               onClick={() => setActiveTab('tax')}
               className={`px-3 py-1 text-xs font-bold transition-colors border-l border-gray-700 ${activeTab === 'tax' ? 'bg-amber-700/80 text-white' : 'bg-transparent text-gray-400 hover:bg-gray-700/50'}`}
@@ -2799,7 +2799,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
           </div>
         </div>
       )}
-      {activeTab === 'tax' && ['portfolio', 'dividend', 'isa', 'pension', 'dc-irp'].includes(nonGoldPortfolios[0]?.accountType) && updateTaxBasePurchases && (
+      {activeTab === 'tax' && TAX_CALC_TYPES.includes(nonGoldPortfolios[0]?.accountType) && updateTaxBasePurchases && (
         <ErrorBoundary label="과표 계산">
           <KrEtfTaxMatrix
             portfolio={nonGoldPortfolios[0]}

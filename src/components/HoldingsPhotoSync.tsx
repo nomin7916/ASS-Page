@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Camera, RotateCcw, Lock, ExternalLink, BookOpen, ScanText, Info, ArrowUpRight, Plus, Pencil } from 'lucide-react';
 import { generateId, formatNumber } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
-import { mergePastePhotos, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep } from '../taxCalcPaste';
+import { mergePastePhotos, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep, taxCalcOn } from '../taxCalcPaste';
 import { syncCandidates, parseHoldingsText, planHoldingsSync, applyHoldingsPlan, undoHoldingsPlan, holdCounts, holdErrorText, looksLikeGeminiKey, maskKey, planCashSync, applyCashPlan, undoCashPlan,
   namesToResolve, photoKey, knownCodeFor, findCodeByName, planUsedIds, pickTargets, applyHoldingPick, mergeHoldUndo, rankCodeSuggestions, mergeCodeSuggestions, acctCodeCands, KR_CODE_RE } from '../holdingsPhoto';
 import { searchKrStockCodes, fetchStockInfo } from '../api';
@@ -471,11 +471,14 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       } else ex.divSkip = rows.length;
     }
     // 과세(과표) 화면 → 과표 계산기(그 종목) — 같은 묶음의 주문·체결내역은 그 종목 체결만 함께(계산기 머리 카메라와 같은 읽기) ·
+    // 주문·체결내역만 있어도 그 종목 계산기 매매로(사용자 요청 2026-12-03) · 계산기가 있는 계좌만(taxCalcOn) ·
     // 새 행의 전일 수량은 위 매매를 넣은 뒤의 계좌(after)에서 · 배당 과표는 빈 달만.
     const taxLines = others.filter(o => o.tax).map(o => o.lines);
-    if (taxLines.length) {
-      if (!usd && acct && onTaxEvents && onTaxEx) {
-        const tx = planTaxPhotos(acct, taxLines, others.filter(o => o.trades).map(o => o.lines), today);
+    const ordLines = others.filter(o => o.trades).map(o => o.lines);
+    const taxOn = !usd && !!acct && !!onTaxEvents && !!onTaxEx && taxCalcOn(acct);
+    if (taxLines.length || (ordLines.length && taxOn)) {
+      if (taxOn) {
+        const tx = planTaxPhotos(acct, taxLines, ordLines, today);
         const stocks = tx.stocks.map(t => {
           const next = taxNextEvents(t, after, generateId);
           const exNew = t.exFill.filter(x => x.status === 'fill');
@@ -636,7 +639,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           {more && (<>
           <div className="space-y-1">
             <p>증권사 앱의 <b className="text-gray-100">잔고(보유종목) 화면</b>을 캡처해 위 칸을 눌러 고르면(PC는 끌어 놓기·붙여넣기도), 이 계좌 종목의 <b className="text-blue-200">보유수량·투자금액(매입금액)</b>을 사진대로 맞춥니다. 고르는 창에는 방금 찍은 캡처가 맨 앞에 있습니다.</p>
-            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역 · 과세(과표) 화면</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 지난 날짜 매매 · 과표 계산기)에 넣습니다. 함께 고른 잔고 사진이 있으면 매매는 그 보유수량에 맞는 것(아직 표에 없는 매매)만 넣습니다. 과세 화면은 화면 위 종목 이름으로 그 종목의 과표 계산기에 넣고, 함께 고른 그 종목의 주문내역도 계산기 매매로 넣습니다(이미 매매가 있는 날은 넣지 않고 빈 과표만 채움 · 배당 과표는 빈 달만).</p>
+            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역 · 과세(과표) 화면</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 지난 날짜 매매 · 과표 계산기)에 넣습니다. 함께 고른 잔고 사진이 있으면 매매는 그 보유수량에 맞는 것(아직 표에 없는 매매)만 넣습니다. 주문내역은 그 종목의 과표 계산기 매매(수량·단가)로도 넣고, 과세 화면은 화면 위 종목 이름으로 그 종목의 과표 계산기에 넣습니다(이미 매매가 있는 날은 새 행 없이 빈 과표만 채움 · 배당 과표는 빈 달만).</p>
             {usd && <p className="text-amber-200/90">해외 계좌 — 키움 해외잔고에서 「원화」 버튼을 눌러 <b>「외화」</b>로 바꾼 화면(매입금액이 달러)을 찍어 주세요. 원화 화면은 넣지 않습니다(원화 매입금액은 환율에 따라 바뀌어서). 종목은 한글 이름 아래 티커(예: GPIQ)로 맞춥니다.</p>}
             <p className="text-gray-400">목록이 길면 내려 가며 찍은 사진을 <b className="text-gray-200">한 번에 모두</b> 고르세요.</p>
           </div>

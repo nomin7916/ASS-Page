@@ -358,6 +358,10 @@ export function photoErrorText(code: string): string {
   }
 }
 
+// 과표 계산기가 있는 계좌 종류(분배금 현황 「과표 계산」 탭) — 사진 맞추기 창(src/photoRoute.ts)도 이 계좌만 계산기에 넣는다.
+export const TAX_CALC_TYPES = ['portfolio', 'dividend', 'isa', 'pension', 'dc-irp'];
+export const taxCalcOn = (acct: any): boolean => TAX_CALC_TYPES.includes(String((acct && acct.accountType) || ''));
+
 // 과세 화면 사진의 전일배당전과표기준가격(배당락일) → 그 달 「배당 과표」. 달 = 이 종목 배당락일 표(dividendExDate)에서 그 날짜인 달, 없으면 그 날짜의 달.
 // 빈 달만 넣는다(이미 있는 값은 덮지 않음 — 다르면 표시만). 계산기 머리 카메라(KrEtfTaxMatrix)와 사진 맞추기 창(src/photoRoute.ts)이 이 함수 하나를 쓴다.
 export interface TaxExFill { ym: string; date: string; value: number; cur: number; status: 'fill' | 'same' | 'differ' }

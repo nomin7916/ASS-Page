@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 사진 맞추기 창(HoldingsPhotoSync)의 잔고·예수금 밖 결과 — 분배금 입금 사진(→ 분배금 현황) · 주문·체결내역 사진(→ 지난 날짜 매매) · 과표 화면(알아보기만).
+// 사진 맞추기 창(HoldingsPhotoSync)의 잔고·예수금 밖 결과 — 분배금 입금 사진(→ 분배금 현황) · 주문·체결내역 사진(→ 지난 날짜 매매 · 과표 계산기 매매) · 과세 화면(→ 과표 계산기).
 // 계산·넣기는 창(src/photoRoute.ts)이 하고, 여기는 보여 주기와 고르기 단추뿐(분배금 「넣을 종목」 · 지난 해 줄 「넣기」).
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
