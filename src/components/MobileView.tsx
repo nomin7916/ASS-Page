@@ -230,7 +230,7 @@ export default function MobileView({
 
   const segStyle = (on) => ({ ...RESET, height: 46, borderRadius: 12, background: on ? C.segOn : 'transparent', color: on ? C.text : C.sub, fontSize: 16, fontWeight: on ? 700 : 500, textAlign: 'center' });
   const sheetRowBtn = { ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '0 24px', minHeight: 56, fontSize: 16, textAlign: 'left' };
-  const sheetTitles = { theme: '화면 배경', menu: '메뉴', acct: '계좌 고르기', photoAcct: '잔고 사진 계좌 고르기', shareAcct: '받은 캡처 계좌 고르기' };
+  const sheetTitles = { theme: '화면 배경', menu: '메뉴', acct: '계좌 고르기', photoAcct: '사진 계좌 고르기', shareAcct: '받은 캡처 계좌 고르기' };
 
   const accountRowInner = (a) => (
     <>
@@ -287,7 +287,7 @@ export default function MobileView({
           )}
         </div>
         {showCamera && (
-          <button type="button" aria-label="잔고 사진으로 맞추기" title="잔고 사진으로 맞추기" onClick={openPhoto} style={{ ...ICON_BTN, color: C.text }}><Camera size={23} /></button>
+          <button type="button" aria-label="사진으로 맞추기" title="사진으로 맞추기" onClick={openPhoto} style={{ ...ICON_BTN, color: C.text }}><Camera size={23} /></button>
         )}
         <button type="button" aria-label="화면 배경 고르기" title="화면 배경 고르기" aria-haspopup="dialog" onClick={() => setSheet('theme')} style={{ ...ICON_BTN, color: C.text }}><ContrastIcon /></button>
         <button type="button" aria-label="메뉴" title="메뉴" aria-haspopup="dialog" onClick={() => setSheet('menu')} style={{ ...ICON_BTN, color: C.text }}><MoreHorizontal size={24} /></button>
@@ -575,7 +575,7 @@ export default function MobileView({
 
             {(sheet === 'acct' || sheet === 'photoAcct' || sheet === 'shareAcct') && (
               <div>
-                <h2 style={{ margin: 0, padding: '0 24px 4px', fontSize: 19, fontWeight: 700 }}>{sheet === 'acct' ? '계좌 고르기' : '어느 계좌의 잔고 사진인가요?'}</h2>
+                <h2 style={{ margin: 0, padding: '0 24px 4px', fontSize: 19, fontWeight: 700 }}>{sheet === 'acct' ? '계좌 고르기' : '어느 계좌의 사진인가요?'}</h2>
                 {sheet === 'shareAcct' && sharedThumbs.length > 0 && (
                   <div style={{ display: 'flex', gap: 8, padding: '6px 24px 12px', overflowX: 'auto' }}>
                     {sharedThumbs.map((u, i) => (

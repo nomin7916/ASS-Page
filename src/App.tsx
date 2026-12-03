@@ -51,7 +51,7 @@ import PortfolioSummaryPanel from './components/PortfolioSummaryPanel';
 import PortfolioStatsPanel from './components/PortfolioStatsPanel';
 import AccountTabBar from './components/AccountTabBar';
 import UserInfoBar from './components/UserInfoBar';
-import DividendSummaryTable from './components/DividendSummaryTable';
+import DividendSummaryTable, { divPayExYm } from './components/DividendSummaryTable';
 import ConfirmDialog from './components/ConfirmDialog';
 import LoadingOverlay from './components/LoadingOverlay';
 import IntroVideoOverlay from './components/IntroVideoOverlay';
@@ -6061,6 +6061,10 @@ export default function App() {
         usd={(portfolios.find(p => p.id === holdPhotoPid)?.accountType) === 'overseas'}
         portfolios={portfolios}
         onCodeSet={(id, code) => { const pid = holdPhotoPid; if (pid) { inheritSharedCategoryFor(pid, id); handleSingleStockRefreshFor(pid, id, code); } }}
+        patchAccount={(fn) => { const pid = holdPhotoPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p)))); }}
+        stockHistoryMap={stockHistoryMap}
+        divExYm={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pf, code, date, year) => divPayExYm(pf, code, date, marketHolidays?.kr || [], year) : null}
+        onDividend={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pid, code, ym, amt, tax) => { updatePortfolioActualDividend(pid, code, ym, amt); updatePortfolioDividendTaxAmount(pid, code, ym, tax); } : null}
       />
       <TradePhotoSync
         open={!!tradePhotoPid}

@@ -245,6 +245,25 @@ function buildPaySlots(codeHistory, codeExHistory, hol, CY) {
   });
 }
 
+// 분배금 입금일(사진) → 그 종목의 저장 키(배당락월) — 표의 지급월 칸과 같은 셈(buildPaySlots·buildFallbackExYms).
+// 분배금 현황 머리 카메라와 사진 맞추기 창(src/photoRoute.ts — 휴대폰 카메라)이 이 함수 하나를 쓴다. viewYear = 지급일의 해.
+export function divPayExYm(pf, code, date, hol, viewYear) {
+  if (!pf) return null;
+  const exH = (pf.dividendExDate || {})[code] || {};
+  const slots = buildPaySlots(pf.dividendHistory?.[code], exH, hol || [], viewYear);
+  const fb = buildFallbackExYms(slots, viewYear);
+  const idx = Number(String(date).slice(5, 7)) - 1;
+  if (!(idx >= 0 && idx < 12)) return null;
+  const day = (d) => Date.parse(`${d}T00:00:00Z`) / 864e5;
+  const all = slots.flat().filter(s => /^\d{4}-\d{2}-\d{2}$/.test(String(s.payDateRaw)));
+  const exact = all.find(s => s.payDateRaw === date);
+  if (exact) return exact.exYm;
+  const near = all.map(s => ({ s, d: Math.abs(day(s.payDateRaw) - day(date)) })).filter(x => x.d <= 7).sort((a, b) => a.d - b.d)[0];
+  if (near) return near.s.exYm;
+  if (slots[idx].length) return slots[idx][0].exYm;
+  return fb[idx];
+}
+
 // 슬롯 내 지배(금액 큰) 소스 — 표시용 분배락/지급일·주당분배금 기준
 const pickDominant = (parts) => parts.reduce((a, b) => (b._w > a._w ? b : a), parts[0]);
 
@@ -715,23 +734,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
   const [divPhoto, setDivPhoto] = useState(null);
   const divPhotoRun = useRef(0);
   const divPhotoKr = nonGoldPortfolios.some(p => p.accountType !== 'overseas');
-  const divExYmOf = (pid, code, date) => {
-    const pf = nonGoldPortfolios.find(p => p.id === pid);
-    if (!pf) return null;
-    const exH = (pf.dividendExDate || {})[code] || {}, hol = holidays?.kr || [];
-    const slots = buildPaySlots(pf.dividendHistory?.[code], exH, hol, viewYear);
-    const fb = buildFallbackExYms(slots, viewYear);
-    const idx = Number(String(date).slice(5, 7)) - 1;
-    if (!(idx >= 0 && idx < 12)) return null;
-    const day = (d) => Date.parse(`${d}T00:00:00Z`) / 864e5;
-    const all = slots.flat().filter(s => /^\d{4}-\d{2}-\d{2}$/.test(String(s.payDateRaw)));
-    const exact = all.find(s => s.payDateRaw === date);
-    if (exact) return exact.exYm;
-    const near = all.map(s => ({ s, d: Math.abs(day(s.payDateRaw) - day(date)) })).filter(x => x.d <= 7).sort((a, b) => a.d - b.d)[0];
-    if (near) return near.s.exYm;
-    if (slots[idx].length) return slots[idx][0].exYm;
-    return fb[idx];
-  };
+  const divExYmOf = (pid, code, date) => divPayExYm(nonGoldPortfolios.find(p => p.id === pid), code, date, holidays?.kr || [], viewYear);
   // 지금 저장값(세후 · 세금) · 그 지급월 예상 세전 분배금(표의 월 예상과 같은 값 — 사진 금액이 맞는 종목을 고를 때)
   const divCurOf = (pid, code, exYm) => {
     const pf = nonGoldPortfolios.find(p => p.id === pid) || {};

@@ -172,7 +172,7 @@ ok('#W5 금액 보이기는 PIN 창(UnlockPinModal) — 숨기기만 바로', /c
 ok('#W6 로그아웃은 PC와 같은 함수 하나(handleLogout)', /onLogout=\{handleLogout\}[\s\S]*onLogout=\{handleLogout\}/.test(app) && /const handleLogout = \(\) => \{[\s\S]{0,400}teardownCardWinsRef/.test(app));
 ok('#W7 PC 화면으로 보기 → 「휴대폰 화면」 단추로 돌아온다(넓은 화면도) · 켜짐은 폭이 아니라 PC 보기 하나', /\{mobile\.pcView && \(/.test(app) && !/mobile\.narrow && mobile\.pcView/.test(app) && /mobile\.setPcView\(false\)/.test(app)
   && /active: isMobileViewOn\(pcView\)/.test(hook) && !/isMobileViewOn\(narrow/.test(hook));
-ok('#W8 카메라 = lucide Camera 하나(글은 title·aria-label)', /import \{[^}]*\bCamera\b[^}]*\} from 'lucide-react'/.test(mv) && /aria-label="잔고 사진으로 맞추기" title="잔고 사진으로 맞추기"[^>]*><Camera size=\{23\} \/><\/button>/.test(mv) && !/ImagePlus/.test(mv));
+ok('#W8 카메라 = lucide Camera 하나(글은 title·aria-label)', /import \{[^}]*\bCamera\b[^}]*\} from 'lucide-react'/.test(mv) && /aria-label="사진으로 맞추기" title="사진으로 맞추기"[^>]*><Camera size=\{23\} \/><\/button>/.test(mv) && !/ImagePlus/.test(mv));
 ok('#W9 금현물 계좌는 카메라 없음(PC도 사진 맞추기 없음)', /activeAccountType !== 'gold'/.test(mv) && /a\.type !== 'gold'/.test(mv));
 ok('#W10 배경을 고르면 창이 닫힌다', /onThemePref\(o\.key\); setSheet\(''\);/.test(mv));
 ok('#W11 덮개가 떠 있는 동안 문서 스크롤 잠금 + 바탕색', /html\.mobile-view,\s*html\.mobile-view body \{ overflow: hidden;[^}]*background-color: var\(--mv-bg/.test(css) && /classList\.add\(MOBILE_HTML_CLASS\)/.test(mv) && /classList\.remove\(MOBILE_HTML_CLASS\)/.test(mv));

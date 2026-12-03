@@ -10,8 +10,9 @@ import { formatNumber, formatShortDate } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep } from '../taxCalcPaste';
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
-import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, anchorToHoldings, skippedResult, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
-import { classifyOcr, parseOcrTrades, parseOcrHoldings, mergeOcrPhotos, checkOcrTrades, splitOcrTrades, ocrHoldBad, OCR_FLAG_TEXT, guessOcrCodes } from '../tradeOcr';
+import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
+import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
+import { ocrTradePlan, closeOfMap } from '../photoRoute';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { aiHandById } from '../aiProviders';
 import { pcOnline, pcSeenText, pcWaitText, pcAskErrorText, pcTooLate, pcModelLabel, pcPhotoAddendum, PC_POLL_FAST, PC_POLL_SLOW, PC_FAST_FOR, PC_PHOTO_N, PC_PHOTO_CHARS } from '../pcAsk';
@@ -272,26 +273,17 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     if (!live() || !acct) return;
     // 프로그램이 주문·거래내역 표를 하나도 못 찾았으면 AI(2순위)로 — 쓸 수 있을 때만(관리자 · 내 Gemini 키). 사용자 확정 2026-11-26: 사진은 OCR 1순위 · AI 2순위.
     if (perTrades.every(list => list.length === 0) && holds.length === 0 && !needKey) { readAndApply(add); return; }
-    const closeOf = (code, date) => { const m = shmRef.current && shmRef.current[code]; const v = m ? m[date] : 0; return Number(v && typeof v === 'object' ? v.close : v) || 0; };
     // 종목명이 안 보이는 거래내역(키움 해외 「전체」 — 종목명 칸이 화면 밖)은 그날 종가와 체결가로 이 계좌 종목을 찾는다(하나뿐일 때만)
-    const { okText, checks } = splitOcrTrades(checkOcrTrades(guessOcrCodes(mergeOcrPhotos(perTrades), cands, closeOf), closeOf));
-    const groups = groupTrades(parseTradeText(okText, today).rows);
-    const goodHolds = holds.filter(h => !ocrHoldBad(h));
-    const anc = goodHolds.length ? anchorToHoldings(acct, groups, goodHolds) : { apply: groups, skipped: [], anchors: [] };
-    const opts = { accountType: acct.accountType, cashOn: cash, today };
-    const out = runTradePhoto(acct, anc.apply, opts);
+    // 검수 → 잔고 기준 → 넣기 계획은 사진 맞추기 창(휴대폰 카메라)과 같은 함수 하나(src/photoRoute.ts ocrTradePlan).
+    const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash });
+    const checks = tp.checks;
     let undo = null;
-    if (out.applied > 0 && patchAccount) {
+    if (tp.out.applied > 0 && patchAccount) {
       undo = tradePhotoUndo(acct);
-      patchAccount(p => runTradePhoto(p, anc.apply, { ...opts, accountType: p.accountType }).next);
+      patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
     }
-    const extra = [
-      ...anc.skipped.map(x => skippedResult(x.g, x.status, x.itemName)),
-      ...checks.map(t => skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name)),
-    ];
-    const results = [...out.results, ...extra].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-    setRun({ phase: 'done', n, parsed: { rows: [], skipped: [] }, out: { ...out, results }, undo, model: '프로그램 글자 인식(AI 없이)',
-      ocr: { anchors: anc.anchors, checks, unknown, holds: holds.length, orderPhotos: perTrades.length } });
+    setRun({ phase: 'done', n, parsed: { rows: [], skipped: [] }, out: tp.out, undo, model: '프로그램 글자 인식(AI 없이)',
+      ocr: { anchors: tp.anchors, checks, unknown, holds: holds.length, orderPhotos: perTrades.length } });
     if (checks.length) { setPasteText(checks.map(t => `매매 | ${t.date || t.rawDate || '-'} | ${t.code || '-'} | ${t.name || '-'} | ${t.side === 'buy' ? '매수' : '매도'} | ${t.qty} | ${t.price > 0 ? t.price : '-'}`).join('\n')); setShowAi(true); setShowSub(true); }
   };
 

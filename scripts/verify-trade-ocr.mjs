@@ -298,6 +298,7 @@ console.log('\n── 파트② 배선 ──');
 const so = read('src/screenOcr.ts');
 const tw = stripComments(read('src/components/TradePhotoSync.tsx'));
 const hw = stripComments(read('src/components/HoldingsPhotoSync.tsx'));
+const pr = stripComments(read('src/photoRoute.ts'));
 const vj = JSON.parse(read('vercel.json'));
 const files = [...so.matchAll(/`\$\{BASE\}\/([^`]+)`/g)].map(m => m[1]);
 ok('#W1 엔진 파일이 public/ocr/pp5에 있다(학습 사이트 vendor에서 옮김) · README 출처·라이선스', files.length >= 4 && files.every(f => existsSync(join(ROOT, 'public/ocr/pp5', f))) && existsSync(join(ROOT, 'public/ocr/pp5/ort.wasm.bundle.min.mjs'))
@@ -306,7 +307,9 @@ ok('#W2 엔진은 사이트 주소(/ocr/pp5)에서만 받는다 — 사진은 �
 ok('#W3 배포 설정 — /ocr/ 은 화면 주소로 넘기지 않음 · 오래 저장', vj.rewrites.some(r => r.source.includes('ocr/')) && vj.headers.some(h => h.source === '/ocr/(.*)'));
 ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 → 해석 → 프로그램 검수(종가) → 잔고 기준 → 같은 넣기',
   /import \{[^}]*classifyOcr[^}]*parseOcrTrades[^}]*parseOcrHoldings[^}]*\} from '\.\.\/tradeOcr'/.test(tw) && /import \{ loadOcrEngine, ocrFile \} from '\.\.\/screenOcr'/.test(tw)
-  && /checkOcrTrades\(guessOcrCodes\(mergeOcrPhotos\(perTrades\), cands, closeOf\), closeOf\)/.test(tw) && /anchorToHoldings\(acct, groups, goodHolds\)/.test(tw) && /patchAccount\(p => runTradePhoto\(p, anc\.apply,/.test(tw));
+  && /checkOcrTrades\(guessOcrCodes\(mergeOcrPhotos\(perTrades\), cands, closeOf\), closeOf\)/.test(pr) && /anchorToHoldings\(acct, groups, goodHolds\)/.test(pr)
+  && /import \{ ocrTradePlan, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash \}\);/.test(tw)
+  && /patchAccount\(p => runTradePhoto\(p, tp\.apply,/.test(tw));
 ok('#W5 주문내역 창 — AI 방법은 접힘(showAi 기본 false) · 확인 필요한 줄은 붙여넣기 칸으로', /const \[showAi, setShowAi\] = useState\(false\)/.test(tw) && /if \(checks\.length\) \{ setPasteText\(/.test(tw));
 ok('#W6 잔고 창 — 프로그램 읽기는 keepUnseen(안 보인 종목 0으로 안 함) · AI 길은 그대로(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ keepUnseen: !!ocr, usd \} : \{ keepUnseen: !!ocr, resolved, pick: true \}\)/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw));
 ok('#W7 App이 종가 표(stockHistoryMap)를 주문내역 창에 넘긴다', /<TradePhotoSync[\s\S]{0,600}stockHistoryMap=\{stockHistoryMap\}/.test(read('src/App.tsx')));
@@ -323,7 +326,7 @@ ok('#W10 배당 과표는 빈 달만 채운다(입력된 값은 덮지 않음) �
   && /Object\.keys\(exMap\)\.find\(k => exMap\[k\] === x\.date\) \|\| x\.date\.slice\(0, 7\)/.test(mxo));
 ok('#W11 주문내역 창 — 프로그램이 표를 하나도 못 찾으면 AI(2순위) 자동 · 이름 없는 체결은 종가로 종목 찾기 · 해외는 AI에 달러(cur usd)',
   /if \(perTrades\.every\(list => list\.length === 0\) && holds\.length === 0 && !needKey\) \{ readAndApply\(add\); return; \}/.test(tw)
-  && /import \{[^}]*guessOcrCodes[^}]*\} from '\.\.\/tradeOcr'/.test(tw) && /cur: accountRef\.current\?\.accountType === 'overseas' \? 'usd' : ''/.test(tw));
+  && /import \{[^}]*guessOcrCodes[^}]*\} from '\.\/tradeOcr\.ts'/.test(pr) && /cur: accountRef\.current\?\.accountType === 'overseas' \? 'usd' : ''/.test(tw));
 ok('#W12 잔고 창 — 해외(usd)는 외화 화면만(원화 화면은 넣지 않고 알림) · 프로그램이 못 찾으면 AI 자동 · AI에 달러(cur usd)',
   /const keep = holds\.filter\(h => h\.cut \|\| h\.usd\);/.test(hw) && /if \(holds\.length === 0 && !needKey\) \{ readAndApply\(add, true\); return; \}/.test(hw)
   && /applyHoldingsPlan\(prev, plan, \{ newId: idGen\(\), today, usd \}\)/.test(hw) && /cur: usd \? 'usd' : ''/.test(hw));
@@ -332,8 +335,8 @@ ok('#W13 서버 — cur usd 받기 · 잔고·매매 부탁 문장에 달러 줄
   && /buildHoldPrompt\(\{ account: req\.account, cands: req\.cands, cur: req\.cur \|\| '' \}\)/.test(hpSrv) && /cur: req\.cur \|\| '' \}\)/.test(hpSrv)
   && [hpSrv, stripComments(read('src/holdingsPhoto.ts')), stripComments(read('src/tradePhoto.ts'))].every(t => t.includes("const CODE_RE = /^(?:[0-9A-Za-z]{4,12}|[A-Za-z]{1,3}|[A-Za-z]{1,4}\\.[A-Za-z]{1,2})$/;")));
 ok('#W14 잔고 창 — 예수금 화면(해외 = 예수금 행 달러·원화 · 국내 = 미래에셋 예수금 상세·매수가능금액 → 원화 칸 · 예수금 상세 창 뒤 잔고 표는 안 읽음) · 되돌리기 함께 · 원화 잔고뿐이어도 예수금 사진이 있으면 넣음 · 다 보이는 줄이 모두 원화면 「원화 화면」 알림(찾은 종목 이름과 함께 — 「다른 계좌 사진」 아님)',
-  /const c = parseOcrCash\(lines\);/.test(hw) && /if \(classifyOcr\(lines\) === 'holdings' && !\(c && c\.popup\)\)/.test(hw) && /const cashPlan = planCashSync\(cash, itemsRef\.current, usd \? \{\} : \{ kr: true, newId: generateId\(\) \}\);/.test(hw)
-  && /if \(cp\) applyItems\(prev => undoCashPlan\(prev, cp\)\);/.test(hw) && /if \(!keep\.some\(h => !h\.cut\) && krwShots > 0 && !cash\)/.test(hw) && /const krwNames = holds\.filter\(h => !h\.cut && !h\.usd\)/.test(hw) && /\$\{krwNames\.join\('·'\)\}/.test(hw));
+  /const c = parseOcrCash\(lines\);/.test(pr) && /if \(classifyOcr\(lines\) === 'holdings' && !\(c && c\.popup\)\) return \{ kind: 'holdings'/.test(pr) && /const r = photoRouteOf\(lines, cands, today\);/.test(hw) && /const cashPlan = planCashSync\(cash, itemsRef\.current, usd \? \{\} : \{ kr: true, newId: generateId\(\) \}\);/.test(hw)
+  && /if \(cp\) applyItems\(prev => undoCashPlan\(prev, cp\)\);/.test(hw) && /if \(!keep\.some\(h => !h\.cut\) && krwShots > 0 && !cash && !anyOther\)/.test(hw) && /const krwNames = holds\.filter\(h => !h\.cut && !h\.usd\)/.test(hw) && /\$\{krwNames\.join\('·'\)\}/.test(hw));
 // 사진 단추 = 카메라 기호 하나(사용자 확정 2026-11-26 — 「사진 넣기·고르기·올리기 등 모든 문구를 카메라 기호로 통일」). 글은 title·aria-label(마우스·화면 읽기)에만.
 const PHOTO_UI = ['src/components/KrEtfTaxMatrix.tsx', 'src/components/TaxPhotoJobs.tsx', 'src/components/TradePhotoSync.tsx', 'src/components/HoldingsPhotoSync.tsx', 'src/components/PortfolioTable.tsx', 'src/components/HistoryPanel.tsx', 'src/components/DividendSummaryTable.tsx'];
 const visibleText = (src) => stripComments(src).replace(/(title|aria-label)=("[^"]*"|\{[^}]*\})/g, '');
