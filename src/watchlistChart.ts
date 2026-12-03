@@ -1334,6 +1334,11 @@ export function candleChange(candles: any, i: any): number | null {
   return a > 0 && b > 0 ? r6((b / a - 1) * 100) : null;
 }
 
+/** 종가만 있는 봉(시가 = 고가 = 저가 = 종가 · 거래량 0 — 봉 자료를 못 받은 날·거래정지일) — 십자선 창이 시가·고가·저가를 「-」로. */
+export function candleCloseOnly(k: any): boolean {
+  return !!k && k.c > 0 && !(k.v > 0) && k.o === k.c && k.h === k.c && k.l === k.c;
+}
+
 /** 종가만 있을 때(봉 자료를 못 받음) — 시가·고가·저가 = 종가 · 거래량 0. */
 export function candlesFromCloses(pairs: any): Candle[] {
   const byDate = new Map<string, Candle>();

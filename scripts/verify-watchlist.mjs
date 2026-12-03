@@ -1643,6 +1643,9 @@ if (C) {
     JSON.stringify([15, 10, 49, -1, '2026.11.17 (화)', '2026.11.17 ~ 11.21', '2026.11', 0.839356, null, null]));
   eq('#T16j 손상 입력에도 던지지 않음(되돌리기·십자선)', JSON.stringify([C.rebaseCandles(null, null).rows, C.rebaseCandles('x', {}).matched, C.crossIndexAt(NaN, 0, 5, 0), C.candleDateLabel(null, 'day')]),
     JSON.stringify([[], 0, -1, '']));
+  eq('#T16k 종가만 있는 봉(시가 = 고가 = 저가 = 종가 · 거래량 0 — 거래정지일·종가만 받은 날) → 십자선 창 시가·고가·저가 「-」 · 거래량이 있거나 값이 다르면 실제 봉',
+    JSON.stringify([C.parseFchartCandles(FX).map(C.candleCloseOnly), C.candlesFromCloses([['2026-11-03', 6]]).map(C.candleCloseOnly), C.candleCloseOnly({ o: 5, h: 5, l: 5, c: 5, v: 10 }), C.candleCloseOnly(null), C.candleCloseOnly({ o: 0, h: 0, l: 0, c: 0, v: 0 })]),
+    JSON.stringify([[false, false, true], [true], false, false, false]));
   const MV = stripComments(src('src/components/MobileView.tsx')), MSC = stripComments(src('src/components/MobileStockChart.tsx')), WQ = stripComments(src('src/watchlistQuote.ts'));
   ok('#T17 휴대폰 화면 — 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades · 평균단가·현재가 = 잔고 줄 값 · 뒤로 가기 = 차트 → 잔고',
     /trades=\{activeTrades\}\s*\n\s*\/>/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
@@ -1659,7 +1662,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1668,10 +1671,16 @@ if (C) {
     && /if \(e\.type === 'pointerup' && last && !dragged\.current && !multi\.current && !onFlag\.current\) crossTo\(last\.x\);/.test(MSC)
     && /onFlag\.current = !!\(e\.target && e\.target\.closest && e\.target\.closest\('\[role="button"\]'\)\);/.test(MSC)
     && /mode\.current = 'cross';\s*\n\s*crossTo\(pts\[0\]\.x\);\s*\n\s*\}, LONG_PRESS_MS\);/.test(MSC)
-    && /\{adjusted \? '종가\(수정주가\)' : '종가'\}/.test(MSC) && /aria-label="십자선 닫기" onClick=\{\(\) => setCross\(null\)\}/.test(MSC)
+    && /\{ohlcRow\(adjusted \? '종가\(수정주가\)' : '종가', ck\.c, true\)\}/.test(MSC) && /aria-label="십자선 닫기" onClick=\{\(\) => setCross\(null\)\}/.test(MSC)
     && /useEffect\(\(\) => \{ setView\(\{ count: VIEW0, end: null \}\); setPop\(null\); setCross\(null\); \}, \[unit\]\);/.test(MSC)
     && /navigator\.vibrate\(10\)/.test(MSC) && /input\.setAttribute\('switch', ''\);/.test(MSC) && /label\.addEventListener\('click', \(e\) => e\.stopPropagation\(\)\);/.test(MSC));
-  ok('#T18c 이동평균선 설정 — 줄 = useMobileChartMa(켜기·기간·굵기·색 — 이 기기 저장소) · 켠 줄만 candleMA · 「이동평균」 단추·선 이름 줄 → MaSheet(초기화 = MOBILE_MA_DEFAULT)',
+  ok('#T18b2 십자선 창 = 시가·고가·저가·종가·거래량(사용자 요청 2026-12-03 셋째 — 종가만 → 다) · 앞 봉 종가 대비 색 · 종가만 있는 봉 = 시가·고가·저가 「-」 · 자료 전체가 종가뿐이면 그 줄 없음 · 거래량 자료가 있을 때만 거래량 줄',
+    /const closeOnly = useMemo\(\(\) => !!daily && daily\.length > 0 && daily\.every\(candleCloseOnly\), \[daily\]\);/.test(MSC)
+    && /const cPrev = ck && cross > 0 \? candles\[cross - 1\]\.c : 0;/.test(MSC) && /const cFlat = !!ck && candleCloseOnly\(ck\);/.test(MSC)
+    && /color: v > 0 && cPrev > 0 \? tone\(v - cPrev\) : C\.text \}\}>\{v > 0 \? px\(v\) : '-'\}/.test(MSC)
+    && /\{!closeOnly && \[\['시가', ck\.o\], \['고가', ck\.h\], \['저가', ck\.l\]\]\.map\(\(\[l, v\]\) => ohlcRow\(l, cFlat \? 0 : v, false\)\)\}/.test(MSC)
+    && /\{hasVol && \(\s*<div[^>]*>\s*<span style=\{\{ color: C\.sub \}\}>거래량<\/span>\s*<span>\{ck\.v > 0 \? FMT_INT\.format\(ck\.v\) : '-'\}<\/span>/.test(MSC));
+  ok('#T18c 이동평균선 설정 — 줄 =useMobileChartMa(켜기·기간·굵기·색 — 이 기기 저장소) · 켠 줄만 candleMA · 「이동평균」 단추·선 이름 줄 → MaSheet(초기화 = MOBILE_MA_DEFAULT)',
     /const \[ma, setMa\] = useMobileChartMa\(\);/.test(MSC) && /const mas = useMemo\(\(\) => ma\.map\(\(l\) => \(l\.on \? candleMA\(candles, l\.n\) : null\)\), \[candles, ma\]\);/.test(MSC)
     && /stroke=\{maColor\(ma\[mi\]\)\} strokeWidth=\{maStrokeWidth\(ma\[mi\]\.w\)\}/.test(MSC) && /\{maOpen && <MaSheet lines=\{ma\} setLines=\{setMa\} C=\{C\} onClose=\{\(\) => setMaOpen\(false\)\} \/>\}/.test(MSC)
     && /onClick=\{\(\) => \{ setLines\(MOBILE_MA_DEFAULT\); setColorAt\(-1\); \}\}/.test(MSC)

@@ -3,7 +3,8 @@
 // 봉·거래량·이동평균·평균단가·현재가·보이는 구간 최고/최저(현재가 대비 %)·매수·매도 깃발(매매 가격 자리) ·
 // 일·주·월 · 끌어서 옮기기 · 두 손가락 벌리기/모으기 · + − · 깃발 켜기/끄기 · 깃발을 누르면 일자·수량·가격.
 // 십자선(사용자 영상 2026-12-03 둘째 — M-STOCK 차트를 누르면 그날 값): 누르면 그날 · 꾹 누르거나 십자선이 있을 때 끌면 날을 따라 옮기고
-//   날이 바뀔 때마다 손끝 진동 · 창 = 날짜 · 종가(앞 봉 대비 %) · 켜 둔 이동평균 값 · 거래량 줄 · ✕로 닫으면 끌기 = 차트 옮기기.
+//   날이 바뀔 때마다 손끝 진동 · 창 = 날짜 · 시가·고가·저가·종가(앞 봉 종가 대비 색 · 종가 아래 %)·거래량(사용자 요청 2026-12-03 셋째) ·
+//   종가만 있는 봉은 시가·고가·저가 「-」(자료 전체가 종가뿐이면 그 줄 없음) · 켜 둔 이동평균 값 · ✕로 닫으면 끌기 = 차트 옮기기.
 // 이동평균선 설정 = 「이동평균」 단추·선 이름 줄 → 창(켜기 · 기간 − n + · 굵기 · 색 · 초기화) — 이 기기 저장소 한 칸(hooks/useMobileView useMobileChartMa).
 // 시세 = fetchWatchCandles — 그날의 실제 가격(국내 = 수정주가 봉을 실제 종가로 되돌림 · 못 받으면 「수정주가」 표시) ·
 //   이 조각의 메모리 10분(브라우저 저장소·Drive·stockHistoryMap 금지) ·
@@ -11,7 +12,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Plus, Minus, Flag, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange } from '../watchlistChart';
+import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf } from '../mobileView';
 import { useMobileChartMa } from '../hooks/useMobileView';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
@@ -125,6 +126,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   useEffect(() => { setView({ count: VIEW0, end: null }); setPop(null); setCross(null); }, [unit]);
 
   const candles = useMemo(() => groupCandles(daily || [], unit), [daily, unit]);
+  const closeOnly = useMemo(() => !!daily && daily.length > 0 && daily.every(candleCloseOnly), [daily]);
   const mas = useMemo(() => ma.map((l) => (l.on ? candleMA(candles, l.n) : null)), [candles, ma]);
   const dots = useMemo(() => candleTradeDots(candles, tradeMarksFor(trades, code, market)), [candles, trades, code, market]);
   const n = candles.length;
@@ -295,6 +297,14 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const cx = ck ? xOf(cross) : 0;
   const cy = ck ? g.yOf(ck.c) : 0;
   const cChg = ck ? candleChange(candles, cross) : null;
+  const cPrev = ck && cross > 0 ? candles[cross - 1].c : 0;
+  const cFlat = !!ck && candleCloseOnly(ck);
+  const ohlcRow = (label, v, strong) => (
+    <div key={label} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, lineHeight: '19px' }}>
+      <span style={{ color: C.sub }}>{label}</span>
+      <span style={{ fontWeight: strong ? 700 : 500, fontSize: strong ? 14 : undefined, color: v > 0 && cPrev > 0 ? tone(v - cPrev) : C.text }}>{v > 0 ? px(v) : '-'}</span>
+    </div>
+  );
   const cDate = ck ? (unit === 'month' ? ck.d.slice(0, 7) : ck.d).replace(/-/g, '.') : '';
   const cDateW = cDate.length * 6.6 + 12;
   const onLines = ma.map((l, i) => ({ l, i })).filter((x) => x.l.on);
@@ -486,12 +496,16 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <button type="button" aria-label="십자선 닫기" onClick={() => setCross(null)}
                 style={{ ...RESET, pointerEvents: 'auto', width: 30, height: 26, marginRight: -6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={16} /></button>
             </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
-              <span style={{ color: C.sub }}>{adjusted ? '종가(수정주가)' : '종가'}</span>
-              <span style={{ fontWeight: 700, fontSize: 14 }}>{px(ck.c)}</span>
-            </div>
+            {!closeOnly && [['시가', ck.o], ['고가', ck.h], ['저가', ck.l]].map(([l, v]) => ohlcRow(l, cFlat ? 0 : v, false))}
+            {ohlcRow(adjusted ? '종가(수정주가)' : '종가', ck.c, true)}
             {cChg != null && (
               <div style={{ textAlign: 'right', fontWeight: 600, color: tone(cChg) }}>{`${cChg > 0 ? '+' : ''}${FMT_PCT.format(cChg)}%`}</div>
+            )}
+            {hasVol && (
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6, lineHeight: '19px' }}>
+                <span style={{ color: C.sub }}>거래량</span>
+                <span>{ck.v > 0 ? FMT_INT.format(ck.v) : '-'}</span>
+              </div>
             )}
             {onLines.length > 0 && <div style={{ height: 1, background: C.line, margin: '5px 0' }} />}
             {onLines.map(({ l, i }) => {
