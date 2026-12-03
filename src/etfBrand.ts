@@ -110,11 +110,18 @@ const ALIAS_RE = new RegExp(`^(${ALIAS_LIST.map(x => esc(x.a)).join('|')})(?:투
 // 이름 풀기 — id = 운용사 표시(상표나 운용사 이름에서) · rest = 상표 뒤 글 · lead = 떼어 낸 앞부분
 //   via 'brand' = 상표가 있음 · 'issuer' = 운용사 이름 + 빈칸만(상표를 모름 — word = 그 뒤 첫 영문 낱말, 새 상표일 수 있음)
 export interface EtfName { id: string | null; brand: string | null; via: 'brand' | 'issuer' | ''; rest: string; lead: string; word: string }
+// 운용사 이름 바로 뒤 그 운용사의 상표는 영문이 붙어 읽혀도 상표(「미래에셋 TIGERMSCIUS 리츠부동」 — 사용자 사진 2026-12-03)
+function ownBrandAt(s: string, i: number, id: string | undefined): { tok: string; id: string; end: number } | null {
+  if (!id) return null;
+  const up = s.toUpperCase();
+  const b = brands().find(x => x.id === id && up.startsWith(x.tok, i));
+  return b ? { tok: b.tok, id: b.id, end: i + b.tok.length } : null;
+}
 export function parseEtfName(name: unknown): EtfName {
   const s = String(name ?? '').trim();
   const m = ALIAS_RE.exec(s);
   if (m) {
-    const b = brandAt(s, m[0].length);
+    const b = brandAt(s, m[0].length) || ownBrandAt(s, m[0].length, ALIAS_ID.get(m[1].toUpperCase()));
     if (b) return { id: b.id, brand: b.tok, via: 'brand', rest: s.slice(b.end).trim(), lead: s.slice(0, m[0].length).trim(), word: '' };
   }
   const b0 = brandAt(s, 0);
@@ -179,6 +186,98 @@ export function nameNear(part: unknown, full: unknown): number {
   }
   return best;
 }
+// ── 글자가 대부분 같은가(0~1) — 거래내역의 펀드 이름과 계좌의 짧은 이름(사용자 요청 2026-12-03) ──
+//   「미래에셋 TIGERMSCIUS 리츠부동」(펀드 이름 「…MSCI US 리츠부동산…」이 잘림) ↔ 「TIGER 미국MSCI리츠(합성 H)」.
+//   상표 뒤 글만 견준다 · 영문 낱말은 우리말로(US=미국 · REITS=리츠 …) · 붙어 읽힌 영문(MSCIUS)은 아는 낱말로 나눈다 ·
+//   펀드 이름 꼬리(증권상장지수투자신탁 · 리츠부동산의 부동산 · 합성)는 뗀다 · 차례는 보지 않는다(글자 묶음끼리).
+//   점수 = 겹친 글자의 두 쪽 비율(F1) — 한글은 글자 하나씩, 영문·숫자는 낱말째(길이만큼). ⚠️ 서로 다른 운용사의 상표면 0.
+const LAT_WORDS = ['NASDAQ', 'GLOBAL', 'JAPAN', 'CHINA', 'KOREA', 'INDIA', 'JONES', 'REITS', 'KOSPI', 'KOSDAQ', 'MSCI', 'FTSE', 'CRSP', 'NYSE', 'REIT', 'USA', 'DOW', 'KRX', 'TOP', 'US', 'SP', 'TR', 'AI'];
+const LAT_KO: Record<string, string> = { US: '미국', USA: '미국', JAPAN: '일본', CHINA: '중국', KOREA: '한국', INDIA: '인도', GLOBAL: '글로벌', REIT: '리츠', REITS: '리츠', NASDAQ: '나스닥', DOW: '다우', JONES: '존스' };
+function splitLatin(w: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < w.length;) {
+    const t = LAT_WORDS.find(x => w.startsWith(x, i));
+    if (!t) return [w];
+    out.push(t);
+    i += t.length;
+  }
+  return out;
+}
+// 상표에 영문이 붙어 읽혔어도 뒤가 아는 영문 낱말로만 나뉘면 상표(「TIGERMSCIUS」 = TIGER + MSCI + US)
+function likeParse(name: unknown): EtfName {
+  const s = String(name ?? '').replace(ELLIPSIS_RE, '').trim();
+  const p = parseEtfName(s);
+  if (p.via) return p;
+  const up = s.toUpperCase();
+  for (const b of brands()) {
+    if (!up.startsWith(b.tok)) continue;
+    const run = (/^[A-Z]+/.exec(up.slice(b.tok.length)) || [''])[0];
+    if (run && splitLatin(run).length > 1) return { id: b.id, brand: b.tok, via: 'brand', rest: s.slice(b.tok.length).trim(), lead: '', word: '' };
+  }
+  return p;
+}
+function likeBody(name: unknown): string {
+  let s = likeParse(name).rest.toUpperCase();
+  s = s.replace(/에스앤피/g, 'SP').replace(/[\s·.\-_()（）[\]{}'"`/&+,…⋯]/g, '').replace(/합성/g, '');
+  s = s.replace(/(증권|부동산|파생형?|주식형?|채권형?|혼합형?|재간접형?)*(자?투자신탁|상장지수).*$/, '');
+  s = s.replace(/(증권|부동산|주식|채권)?(상장지?수?|투자신탁?)$/, '').replace(/리츠부동?산?$/, '리츠');
+  return s.replace(/[A-Z]+/g, w => splitLatin(w).map(x => LAT_KO[x] || ` ${x} `).join(''));
+}
+function likeBag(s: string): Map<string, number> {
+  const bag = new Map<string, number>();
+  const re = /[가-힣]|[A-Z]+|[0-9]+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) bag.set(m[0], (bag.get(m[0]) || 0) + 1);
+  return bag;
+}
+const bagW = (k: string) => (/[가-힣]/.test(k) ? 1 : k.length);
+export function nameLike(photo: unknown, hold: unknown): number {
+  const pa = likeParse(photo), pb = likeParse(hold);
+  if (pa.id && pb.id && pa.id !== pb.id) return 0;
+  const A = likeBag(likeBody(photo)), B = likeBag(likeBody(hold));
+  let ta = 0, tb = 0, both = 0;
+  for (const [k, v] of A) ta += v * bagW(k);
+  for (const [k, v] of B) { tb += v * bagW(k); both += Math.min(v, A.get(k) || 0) * bagW(k); }
+  if (ta < 3 || tb < 3 || !both) return 0;
+  const p = both / ta, r = both / tb;
+  return (2 * p * r) / (p + r);
+}
+
+// ── 사용자가 고른 사진 이름 → 종목 코드(분배금 사진 「넣을 종목」 고르기 — 다음 사진부터 바로 맞춘다) ──
+//   이 기기 localStorage `etfPhotoName_v1` — 증권사 화면의 펀드 이름 글자와 공개 종목 코드뿐(수량·금액 없음 · 공통 자료 예외, CLAUDE.md).
+const PN_KEY = 'etfPhotoName_v1';
+const PN_MAX = 80;
+const PN_CODE = /^[0-9A-Z]{6}$/;
+let photoNames: { n: string; c: string }[] | null = null;
+const photoKeyOf = (name: unknown) => normName(String(name ?? '').replace(ELLIPSIS_RE, '')).slice(0, 40);
+function photoNameList(): { n: string; c: string }[] {
+  if (photoNames) return photoNames;
+  photoNames = [];
+  try {
+    const arr = JSON.parse(lsGet()?.getItem(PN_KEY) || '[]');
+    if (Array.isArray(arr)) for (const x of arr.slice(-PN_MAX)) if (x && typeof x.n === 'string' && x.n.length >= 4 && x.n.length <= 40 && PN_CODE.test(String(x.c))) photoNames.push({ n: x.n, c: String(x.c) });
+  } catch { photoNames = []; }
+  return photoNames;
+}
+export function learnPhotoName(photo: unknown, code: unknown): boolean {
+  const n = photoKeyOf(photo), c = String(code ?? '').trim().toUpperCase();
+  if (n.length < 4 || !PN_CODE.test(c)) return false;
+  const list = photoNameList().filter(x => x.n !== n);
+  list.push({ n, c });
+  while (list.length > PN_MAX) list.shift();
+  photoNames = list;
+  try { lsGet()?.setItem(PN_KEY, JSON.stringify(list)); } catch { /* 저장소 없음·가득 참 — 이번 접속 동안만 */ }
+  return true;
+}
+export function learnedPhotoCode(photo: unknown): string | null {
+  const n = photoKeyOf(photo);
+  return (n.length >= 4 && photoNameList().find(x => x.n === n)?.c) || null;
+}
+export function resetPhotoNames(): void {
+  photoNames = [];
+  try { lsGet()?.removeItem(PN_KEY); } catch { /* 저장소 없음 */ }
+}
+
 function sim(a: string, b: string): number {
   const m = a.length, n = b.length;
   if (!m || !n) return 0;

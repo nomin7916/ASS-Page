@@ -42,12 +42,13 @@ const TODAY = '2026-11-26';
 const CANDS = [{ code: '0043B0', name: 'TIGER 머니마켓액티브' }, { code: '0177R0', name: 'TIGER 반도체TOP10커버드콜액티브' }, { code: '0190G0', name: 'KODEX 반도체타겟위클리커버드콜' }];
 
 console.log('\n── 파트① 해석·계산 (직접 import) ──');
-let O = null, P = null, HP = null, U = null;
+let O = null, P = null, HP = null, U = null, B0 = null;
 try {
   O = await import(pathToFileURL(join(ROOT, 'src/tradeOcr.ts')).href);
   P = await import(pathToFileURL(join(ROOT, 'src/tradePhoto.ts')).href);
   HP = await import(pathToFileURL(join(ROOT, 'src/holdingsPhoto.ts')).href);
   U = await import(pathToFileURL(join(ROOT, 'src/utils.ts')).href);
+  B0 = await import(pathToFileURL(join(ROOT, 'src/etfBrand.ts')).href);
 } catch (e) {
   if (e && e.code === 'ERR_UNKNOWN_FILE_EXTENSION') console.log(`  ⓘ 이 런타임은 .ts 직접 import를 지원하지 않아 파트①을 건너뜁니다.`);
   else { fail++; console.log(`  ✗ 모듈 로드 실패 — ${e && (e.code || e.message)}`); }
@@ -198,6 +199,34 @@ if (O && P && HP && U) {
     { year: 2026, exYmOf: (p, c) => c === '0043B0' ? '2026-11' : '2026-11', cur: (p, c) => c === '0043B0' ? { amt: 60060, tax: 1740 } : { amt: null, tax: null } });
   eq('#K26 종목 맞추기 — 운용사 이름(삼성·미래에셋) 떼고 잘린 이름은 그 이름으로 시작하는 종목(「KODEX 반도체」 아님) · 겹친 줄 한 번 · 다른 해 · 못 찾음 · 이미 같은 값',
     dvP.map(r => [r.status, r.code || null]), [['set', '0190G0'], ['same', '0043B0'], ['year', '0043B0'], ['nomatch', null]]);
+  // ── 사용자 사진(2026-12-03 「REITs 081^^」 계좌 · 미래에셋 거래내역 2026.12.02) — 계좌 종목을 먼저 · 글자가 대부분 같으면 그 종목 · 애매하면 고르기 ──
+  const rC = [{ pid: 'r', code: '182480', name: 'TIGER 미국MSCI리츠(합성 H)' }, { pid: 'r', code: '352540', name: 'KODEX 일본부동산리츠(H)' }, { pid: 'r', code: '475380', name: 'RISE 글로벌리얼티인컴' }, { pid: 'r', code: '476800', name: 'KODEX 한국부동산리츠인프라' }];
+  const rRow = (name, gross, tax) => ({ date: '2026-12-02', name, gross, tax, net: gross - tax, conf: 1, kind: 'ETF/상장클래스 분배금입' });
+  const rOpts = (extra = {}) => ({ year: 2026, exYmOf: () => '2026-11', cur: () => ({ amt: null, tax: null }), ...extra });
+  const rP = O.planDivPhoto([rRow('KB RISE 글로벌리얼티인컴', 26304, 1910), rRow('미래에셋 TIGERMSCIUS 리츠부동', 440, 0), rRow('삼성 KODEX 일본부동산리츠(H)', 149552, 0)], rC, rOpts());
+  eq('#K28 사진 세 줄 모두 계좌 종목에 — 「미래에셋 TIGERMSCIUS 리츠부동」→ 182480(글자가 대부분 같음 like) · 세전 440 · 세후 440',
+    rP.map(r => [r.status, r.code, r.how, r.net]), [['set', '475380', 'name', 24394], ['set', '182480', 'like', 440], ['set', '352540', 'name', 149552]]);
+  const amb = rRow('미래에셋 TIGER 미국리츠', 440, 0);
+  const pk = O.planDivPhoto([amb], rC, rOpts())[0];
+  eq('#K29 비슷하지만 확실하지 않음(0.4 ~ 0.75) → 「pick」 — 고를 종목 = TIGER 미국MSCI리츠 하나(다른 운용사 KODEX 리츠는 0)', [pk.status, (pk.picks || []).map(p => p.code)], ['pick', ['182480']]);
+  const exp440 = (pid, code) => (code === '182480' ? 440 : code === '352540' ? 149552 : null);
+  eq('#K30 예상 분배금(공시 주당 × 수량)과 세전 금액이 맞는 종목이 하나면 바로(amt)', [O.planDivPhoto([amb], rC, rOpts({ expect: exp440 }))[0].status, O.planDivPhoto([amb], rC, rOpts({ expect: exp440 }))[0].how], ['set', 'amt']);
+  const gar = O.planDivPhoto([rRow('미래에셋 ?? 깨진글자', 440, 0)], rC, rOpts({ expect: exp440 }))[0];
+  eq('#K31 이름을 못 읽어도 금액이 맞는 종목은 고를 종목 맨 앞(바로 넣지는 않음)', [gar.status, gar.picks?.[0]?.code], ['pick', '182480']);
+  eq('#K32 비슷한 종목 없음 → nomatch(화면이 모든 종목에서 고르게) · 다른 운용사 같은 이름(삼성 KODEX 미국MSCI리츠)은 TIGER에 넣지 않음',
+    [O.planDivPhoto([rRow('없는 종목이름', 1, 0)], rC, rOpts())[0].status, O.planDivPhoto([rRow('삼성 KODEX 미국MSCI리츠', 440, 0)], rC, rOpts())[0].status], ['nomatch', 'nomatch']);
+  const picked = O.pickDivPlan([pk], 0, rC[0], rOpts({ cur: () => ({ amt: 100, tax: 0 }) }));
+  eq('#K33 고르면(pickDivPlan) 그 종목 칸에 set · 넣기 전 값(before) · how pick · 원래 계획은 그대로', [picked[0].status, picked[0].code, picked[0].exYm, picked[0].how, picked[0].before, pk.status], ['set', '182480', '2026-11', 'pick', { amt: 100, tax: 0 }, 'pick']);
+  const two = O.planDivPhoto([rRow('미래에셋 TIGERMSCIUS 리츠부동', 440, 0), rRow('미래에셋 TIGER 미국리츠', 220, 0)], rC, rOpts());
+  const done2 = [{ ...two[0], done: true }, two[1]];
+  const mg = O.pickDivPlan(done2, 1, rC[0], rOpts());
+  eq('#K34 같은 종목·같은 칸에 고르면 앞 줄에 더함(merged) · 앞 줄은 다시 넣어야 함(done 지움) · 세후 660',
+    [mg[1].status, mg[1].into, mg[0].status, mg[0].net, mg[0].done], ['merged', 0, 'set', 660, false]);
+  eq('#K35 고를 수 없는 줄(set·bad)은 그대로 · 다른 해 지급분을 고르면 year', [O.pickDivPlan(rP, 0, rC[1], rOpts()) === rP, O.pickDivPlan([{ ...pk, date: '2025-12-02' }], 0, rC[0], rOpts())[0].status], [true, 'year']);
+  B0.resetPhotoNames();
+  B0.learnPhotoName('미래에셋 TIGER 미국리츠', '182480');
+  eq('#K36 한 번 고른 사진 이름은 다음 사진부터 바로(learn)', [O.planDivPhoto([amb], rC, rOpts())[0].how], ['learn']);
+  B0.resetPhotoNames();
   eq('#K27 운용사 떼기 — 빈칸 뒤 · 붙은 상표 앞만(KBSTAR 그대로)', ['삼성 KODEX 200', '미래에셋TIGER 미국S&P500', 'KBSTAR 200', 'KB KBSTAR 200', '한화 PLUS 고배당주'].map(O.stripIssuer), ['KODEX 200', 'TIGER 미국S&P500', 'KBSTAR 200', 'KBSTAR 200', 'PLUS 고배당주']);
   ok('#K13 예수금 행이 없으면 만들지 않음 · 같으면 바꾸지 않음', HP.planCashSync(kc, [dItems[1]]) === null && HP.planCashSync(kc, [{ id: 'd', type: 'deposit', depositAmount: 9.97, depositAmountKrw: 12 }]).same === true);
 
@@ -315,12 +344,18 @@ ok(`#W15 사진 단추는 카메라 기호(Camera)로 통일 — ImagePlus 없�
   const dst = stripComments(read('src/components/DividendSummaryTable.tsx'));
   ok('#W16 분배금 현황 — 거래내역 「분배금 입금」 사진 단추(카메라) · 프로그램 읽기 → parseOcrDividends → planDivPhoto · 세후 = actualDividend · 세금 = dividendTaxAmounts(0 = 비과세) · 지난 해 잠금(whenEditable) · 되돌리기 · 저장 키 = 지급일의 배당락월(buildPaySlots·buildFallbackExYms)',
     /import \{ Camera, RotateCcw, X \} from 'lucide-react'/.test(dst) && /import \{ loadOcrEngine, ocrFile \} from '\.\.\/screenOcr'/.test(dst)
-    && /import \{ parseOcrDividends, planDivPhoto \} from '\.\.\/tradeOcr'/.test(dst) && /import \{ PASTE_PHOTO_ACCEPT \} from '\.\.\/taxCalcPaste'/.test(dst)
-    && /parseOcrDividends\(lines\)/.test(dst) && /planDivPhoto\(rows, cands, \{ year: viewYear, exYmOf: divExYmOf, cur: curOf \}\)/.test(dst)
+    && /import \{ parseOcrDividends, planDivPhoto, pickDivPlan \} from '\.\.\/tradeOcr'/.test(dst) && /import \{ learnPhotoName \} from '\.\.\/etfBrand'/.test(dst) && /import \{ PASTE_PHOTO_ACCEPT \} from '\.\.\/taxCalcPaste'/.test(dst)
+    && /parseOcrDividends\(lines\)/.test(dst) && /planDivPhoto\(rows, cands, divOpts\(viewYear\)\)/.test(dst) && /const divOpts = \(year\) => \(\{ year, exYmOf: divExYmOf, cur: divCurOf, expect: divExpectOf \}\);/.test(dst)
     && /updatePortfolioActualDividend\(r\.pid, r\.code, r\.exYm, r\.net\)/.test(dst) && /updatePortfolioDividendTaxAmount\(r\.pid, r\.code, r\.exYm, r\.tax\)/.test(dst)
     && /whenEditable\(\(\) => \{\s*if \(!live\(\)\) return;/.test(dst) && /r\.before\?\.amt \?\? null/.test(dst)
     && /buildPaySlots\(pf\.dividendHistory\?\.\[code\]/.test(dst) && /buildFallbackExYms\(slots, viewYear\)/.test(dst)
     && /onChange=\{readDivPhotos\}/.test(dst) && /<Camera className="w-3\.5 h-3\.5" \/>/.test(dst) && /\{divPhotoBox\(\)\}/.test(dst));
+  ok('#W16b 분배금 사진 「넣을 종목」 고르기 — 비슷한 종목 단추·종목 고르기 → pickDivPlan → 같은 저장(세후·세금) · 고른 사진 이름 배움 · 예상 분배금 = 표의 그 지급월 predicted · 되돌리기는 넣은 줄(done) 모두',
+    /const next = pickDivPlan\(d\.plan, i, c, divOpts\(d\.year\)\);/.test(dst) && /learnPhotoName\(d\.plan\[i\]\.name, c\.code\);/.test(dst)
+    && /updatePortfolioActualDividend\(t\.pid, t\.code, t\.exYm, t\.net\)/.test(dst) && /updatePortfolioDividendTaxAmount\(t\.pid, t\.code, t\.exYm, t\.tax\)/.test(dst)
+    && /onClick=\{\(\) => pickDivRow\(i, p\)\}/.test(dst) && /if \(p\) pickDivRow\(i, p\);/.test(dst)
+    && /row\?\.monthData\?\.\[Number\(String\(date\)\.slice\(5, 7\)\) - 1\]\?\.predicted/.test(dst)
+    && /const done = \(d\?\.plan \|\| \[\]\)\.filter\(r => r\.done\);/.test(dst) && /d\.year !== viewYear\) return;/.test(dst));
 }
 ok('#W8 package.json에 verify:trade-ocr 등록', JSON.parse(read('package.json')).scripts['verify:trade-ocr'] === 'node scripts/verify-trade-ocr.mjs');
 

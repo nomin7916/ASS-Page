@@ -37,7 +37,7 @@ src/
 ├── taxPhotoJob.ts       # 과표 계산기 「📷 사진 맡기기」(관리자 전용) 화면 도구: 상태·오류 글·다시 부르기 판단·예약 작업 지침 글(ROUTINE_PROMPT = docs/ai-task/ROUTINE-PROMPT.md) (⚠️ import 0 — verify:ai-tax)
 ├── taxCalcPaste.ts      # 평균 과표 계산기 '사진으로 넣기'(모든 사용자, 2026-11-24 둘째 요청 — 사진만 올리면 끝): ⚠️ 사진 = 프로그램 읽기(OCR, `tradeOcr.ocrTaxRead`) 1순위 — 이 종목 것을 하나도 못 읽거나 'AI로 검수'일 때만 AI · 사진 고르자마자 기기에서 JPEG로 줄여(photoBudget·photoFitSize — 합계 3MB) `api/tax-photo.ts`(Edge, 구글 Gemini · 키 = Vercel `GEMINI_API_KEY`(2~9) · 부탁 문장은 서버 `api/_taxPhoto.ts`가 만든다 · 응답 NDJSON을 바로 흘림) → 끝까지 받은 답({d:1})만 parseTaxCalcPaste → plan(그 순간의 이벤트) → 바로 넣기 + '되돌리기' · 날짜·구분별 합친 행(가중평균 단가)·같은 날 같은 수량은 빈칸만 채움·`과표 N` · '다른 방법'(접힘) = AI 앱으로 공유(navigator.share 는 첫 await 보다 먼저) · AI 답 붙여넣기 — ⚠️ 사진은 저장하지 않는다(서버·Drive·기록 0) · 화면은 AI를 직접 부르지 않는다(fetch는 /api/tax-photo 하나) · accept 값은 PASTE_PHOTO_ACCEPT(슬래시·별표를 붙여 쓰면 검사 도구가 주석으로 읽는다) (⚠️ import 0 — verify:tax-paste · #G가 서버 처리부를 가짜 Gemini로 끝까지)
 ├── holdingsPhoto.ts     # 계좌 표 「사진으로 보유 맞추기」(2026-11-26) 순수 로직: AI 답 줄 해석(`보유 | 코드 | 이름 | 수량 | 매입금액 | 평균단가` · 펀드 줄 `보유 | - | 이름 | - | 매입금액 | - | 평가금액`·잘림)·종목 맞추기(코드→이름→확인한 코드 resolved→잘린 앞부분 · 펀드 줄은 펀드 행만)·계획(바꿈/같음/0으로/그대로/새로 추가/골라 주세요 pick)·적용·되돌리기·메모 글·새 종목 코드 찾기(검색 답 읽기 codeCandsFrom·후보 고르기·공식 이름 확인 findCodeByName·채우기)·고르기(pickTargets·applyHoldingPick·mergeHoldUndo)·비슷한 이름 추천 순위(nameScore·rankCodeSuggestions) (⚠️ import = etfBrand.ts뿐(normName 등 다시 내보냄) — verify:holdings-photo)
-├── etfBrand.ts          # 국내 ETF 운용사·상표 표(ETF_ISSUERS 27곳 — 지금·옛 상표, 2026-12 조사)·이름 비교(nameEq·nameStarts·nameNear — 「KB RISE X」=「RISE X」=「KBSTAR X」=「KB X」 · 글자 인식 I·l 구분 없는 단계 · 다른 운용사 같은 이름은 아님)·운용사 떼기(stripEtfIssuer)·종목 새로고침의 상표 바뀜 배우기(learnEtfRename ← useStockData noteRename) — 사진 맞추기 네 곳(분배금·보유·매매·과표)이 함께 씀 (⚠️ import 0 — verify:etf-brand)
+├── etfBrand.ts          # 국내 ETF 운용사·상표 표(ETF_ISSUERS 27곳 — 지금·옛 상표, 2026-12 조사)·이름 비교(nameEq·nameStarts·nameNear — 「KB RISE X」=「RISE X」=「KBSTAR X」=「KB X」 · 글자 인식 I·l 구분 없는 단계 · 다른 운용사 같은 이름은 아님)·운용사 떼기(stripEtfIssuer)·종목 새로고침의 상표 바뀜 배우기(learnEtfRename ← useStockData noteRename) · 글자가 대부분 같은가(nameLike — 상표 뒤 글만 · US=미국 등 · 붙어 읽힌 「TIGERMSCIUS」 · 펀드 이름 꼬리 「리츠부동산·증권상장지수투자신탁」 뗌 · 다른 운용사 0)·고른 사진 이름 기억(learnPhotoName) — 사진 맞추기 네 곳(분배금·보유·매매·과표)이 함께 씀 (⚠️ import 0 — verify:etf-brand)
 ├── aiSearch.ts          # AI 검색 채팅창 순수 로직: 답 읽기(NDJSON)·마크다운 조각·듣기 문장 조각(speechChunks)·대화 묶음 저장 모양·한도(normalizeSearchStore)·보유 종목(이름·코드만) (⚠️ import 0 · 뒤보기 정규식 금지 — verify:ai-search)
 ├── aiProviders.ts       # AI 검색 창의 여러 AI: 회사 표(AI_PROVIDERS 10곳 — 서버 `api/_aiChat.ts` CHAT_PROVIDERS와 같은 id)·키 모양·고른 AI(aiPrefsOf)·「내 구독으로 묻기」 넘길 곳(AI_HANDS)·넘길 글(handPrompt)·주소(handUrl)·붙여넣기 다듬기 (⚠️ import 0 — verify:ai-chat)
 ├── pcAsk.ts             # 「내 PC가 구독 AI에 묻기」 화면 도구: PC 연결 문구(pcTaskPrompt — 열쇠·bash 기다리기·curl 답 넣기)·기다리는 자리(pcPending)·확인 간격·글 (⚠️ import 0 — verify:pc-ask가 문구 속 bash를 실제로 돌린다)
@@ -67,7 +67,7 @@ src/
 │                        # useFlowMapData, usePhotoCodeFill(사진으로 넣은 새 종목의 코드 찾기)
 └── components/
     ├── IntegratedDashboard.tsx   # 통합 대시보드 (멀티 계좌 합산 뷰)
-    ├── DividendSummaryTable.tsx  # 분배금 현황 테이블 (compact/개별 모드) · 연도 보기(⚠️ 지난 연도는 읽기 전용 — 쓰기는 전부 whenEditable 경유, 보유 = 그 해 말일 스냅샷) · 머리 카메라 = 거래내역 분배금 입금 사진 → 세후(actualDividend)·세금(dividendTaxAmounts) · 저장 키 = 지급일의 배당락월 · 되돌리기
+    ├── DividendSummaryTable.tsx  # 분배금 현황 테이블 (compact/개별 모드) · 연도 보기(⚠️ 지난 연도는 읽기 전용 — 쓰기는 전부 whenEditable 경유, 보유 = 그 해 말일 스냅샷) · 머리 카메라 = 거래내역 분배금 입금 사진 → 세후(actualDividend)·세금(dividendTaxAmounts) · 저장 키 = 지급일의 배당락월 · 되돌리기 · 종목 = 계좌 종목에서(같은 이름 → 고른 적 있는 이름 → 글자가 대부분 같음 → 예상 분배금과 세전이 맞음 · 애매하면 이름 단추·「종목 고르기」 → pickDivPlan — 사용자 요청 2026-12-03)
     ├── DividendVerifyModal.tsx   # 분배금 검증 모달 (올해 1월~최근월 종목×월 매트릭스)
     ├── KrEtfTaxModal.tsx         # 한국 ETF 과표 계산기 (매입/매도/배당락 과표 → 세금 산출)
     ├── PortfolioTable.tsx        # 종목 테이블
@@ -451,6 +451,7 @@ ETF 구성종목 비중(holdings)과 PER 데이터는 **JavaScript 메모리(Map
 - `src/hooks/useMarketCalendar.ts` — `marketCalendarCache_v4`: 공휴일 데이터이므로 예외 허용
 - `src/introSettingsApi.ts` — `introSettingsCache_v1`: 관리자 인트로 설정(모든 사용자 공통 — 켜기·처음 영상·게시 id)이라 예외 허용. 서버가 3초 안에 답하지 않을 때만 쓴다 · `introLastPlayed_v1`: 이 기기에서 지난번 튼 인트로 id(「순서대로」 차례 — 영상 id뿐, 사용자 데이터 아님)
 - `src/etfBrand.ts` — `etfBrandLearned_v1`: 종목 새로고침에서 배운 ETF 상표 바뀜(`{b: 상표, id: 운용사 표시}` 60개까지 — 공개 상표 글자뿐, 종목 이름·수량 없음)이라 예외 허용
+- `src/etfBrand.ts` — `etfPhotoName_v1`: 분배금 사진에서 사용자가 「넣을 종목」으로 고른 증권사 화면의 펀드 이름 글자 → 공개 종목 코드(`{n, c}` 80개까지 — 수량·금액 없음)라 예외 허용
 
 ---
 

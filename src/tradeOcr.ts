@@ -7,7 +7,7 @@
 
 import { normTradeDate } from './tradePhoto.ts';
 import { normName } from './holdingsPhoto.ts';
-import { nameEq, nameStarts, nameNear, stripEtfIssuer } from './etfBrand.ts';
+import { nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike, learnedPhotoCode } from './etfBrand.ts';
 
 export interface OcrLineIn { text: string; conf: number; x0: number; y0: number; x1: number; y1: number }
 export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder';
@@ -820,37 +820,90 @@ export function matchDivName<T extends { code: string; name: string }>(name: str
 
 // 사진 줄 → 넣을 계획. exYmOf(pid, code, date) = 표가 그 지급일 칸에 쓰는 저장 키(배당락월 — DividendSummaryTable의 지급월 칸과 같은 셈).
 // cur(pid, code, exYm) = 지금 저장값(세후 · 세금 — 없으면 null). year = 보고 있는 해(다른 해 지급분은 넣지 않는다 — 지난 해는 읽기 전용).
+// expect(pid, code, date) = 표의 그 지급월 예상 세전 분배금(공시 주당 분배금 × 수량 — 모르면 null).
 // 같은 날·같은 종목·같은 세전 금액은 한 번(겹쳐 찍은 사진) · 같은 칸에 두 줄이면 더한다.
-export interface DivPlanRow { date: string; name: string; gross: number | null; tax: number; net: number | null; status: 'set' | 'same' | 'nomatch' | 'year' | 'bad'; pid?: string; code?: string; holdName?: string; exYm?: string; before?: { amt: number | null; tax: number | null } }
-export function planDivPhoto(
-  rows: OcrDivRow[],
-  cands: { pid: string; code: string; name: string }[],
-  opts: { year: number; exYmOf: (pid: string, code: string, date: string) => string | null; cur: (pid: string, code: string, exYm: string) => { amt: number | null; tax: number | null } },
-): DivPlanRow[] {
+// 종목 찾기 차례(사용자 요청 2026-12-03 — 「분배금은 계좌에 있는 종목에서만 나온다 · 글자가 대부분 같으면 그 종목 · 애매하면 넣을지 고르게」):
+//   ① 같은 이름·잘린 이름(matchDivName) ② 전에 사용자가 고른 사진 이름(learnedPhotoCode) ③ 글자가 대부분 같음(nameLike ≥ 0.75 · 둘째와 0.15 넘게 앞섬)
+//   ④ 비슷한 이름 가운데 예상 분배금과 세전 금액이 맞는 종목이 하나(how 'amt') ⑤ 그 밖에 비슷한 종목이 있으면 「pick」(화면이 고르게) ⑥ 없으면 nomatch(화면이 모든 종목에서 고르게).
+export type DivHow = 'name' | 'learn' | 'like' | 'amt' | 'pick';
+export interface DivCand { pid: string; code: string; name: string; acct?: string }
+export interface DivPick extends DivCand { score: number; amt: boolean }
+export interface DivPlanRow { date: string; name: string; gross: number | null; tax: number; net: number | null; status: 'set' | 'same' | 'pick' | 'nomatch' | 'year' | 'bad' | 'merged'; pid?: string; code?: string; holdName?: string; exYm?: string; before?: { amt: number | null; tax: number | null }; how?: DivHow; picks?: DivPick[]; done?: boolean; into?: number }
+export interface DivPlanOpts { year: number; exYmOf: (pid: string, code: string, date: string) => string | null; cur: (pid: string, code: string, exYm: string) => { amt: number | null; tax: number | null }; expect?: (pid: string, code: string, date: string) => number | null }
+export const DIV_LIKE_AUTO = 0.75, DIV_LIKE_GAP = 0.15, DIV_LIKE_PICK = 0.4;
+// 비슷한 순 — 같은 점수면 예상 분배금이 맞는 종목 먼저
+export function rankDivCands(r: { date: string; name: string; gross: number | null }, cands: DivCand[], expect?: DivPlanOpts['expect']): DivPick[] {
+  const amtOk = (c: DivCand) => {
+    if (!expect || r.gross == null || !(r.gross > 0)) return false;
+    const e = expect(c.pid, c.code, r.date);
+    return e != null && e > 0 && Math.abs(e - r.gross) <= Math.max(1, r.gross * 0.005);
+  };
+  return (cands || []).map(c => ({ ...c, score: nameLike(r.name, c.name), amt: amtOk(c) }))
+    .sort((a, b) => b.score - a.score || Number(b.amt) - Number(a.amt));
+}
+// 사진 한 줄의 종목 정하기 — { c, how } 또는 { picks }(고르기) 또는 null(비슷한 종목 없음)
+export function decideDivCand(r: { date: string; name: string; gross: number | null }, cands: DivCand[], expect?: DivPlanOpts['expect']): { c: DivCand; how: DivHow } | { picks: DivPick[] } | null {
+  const m = matchDivName(r.name, cands);
+  if (m) return { c: m, how: 'name' };
+  const lc = learnedPhotoCode(r.name);
+  const lm = lc ? cands.filter(c => c.code === lc) : [];
+  if (lm.length === 1) return { c: lm[0], how: 'learn' };
+  const list = rankDivCands(r, cands, expect);
+  const [top, second] = list;
+  if (!top) return null;
+  if (top.score >= DIV_LIKE_AUTO && (!second || top.score - second.score >= DIV_LIKE_GAP)) return { c: top, how: 'like' };
+  const amt = list.filter(x => x.amt && x.score >= DIV_LIKE_PICK);
+  if (amt.length === 1 && amt[0].score >= 0.5 && !list.some(x => x !== amt[0] && x.amt)) return { c: amt[0], how: 'amt' };
+  const picks = list.filter(x => x.amt || x.score >= Math.max(DIV_LIKE_PICK, top.score - 0.25))
+    .sort((a, b) => Number(b.amt) - Number(a.amt) || b.score - a.score).slice(0, 3);
+  return picks.length ? { picks } : null;
+}
+// 한 줄을 종목 칸에 놓는다 — 같은 칸에 먼저 놓인 줄이 있으면 그 줄에 더한다(merged).
+function placeDivRow(out: DivPlanRow[], i: number, c: DivCand, how: DivHow, opts: DivPlanOpts): void {
+  const r = out[i];
+  const base = { date: r.date, name: r.name, gross: r.gross, tax: r.tax, net: r.net };
+  const who = { pid: c.pid, code: c.code, holdName: c.name, how };
+  if (Number(r.date.slice(0, 4)) !== opts.year) { out[i] = { ...base, ...who, status: 'year' }; return; }
+  const exYm = opts.exYmOf(c.pid, c.code, r.date);
+  if (!exYm) { out[i] = { ...base, ...who, status: 'bad' }; return; }
+  const j = out.findIndex((x, k) => k !== i && (x.status === 'set' || x.status === 'same') && x.pid === c.pid && x.code === c.code && x.exYm === exYm);
+  if (j >= 0) {
+    const p = out[j];
+    out[j] = { ...p, status: 'set', gross: (p.gross || 0) + (r.gross || 0), tax: p.tax + r.tax, net: (p.net || 0) + (r.net as number) };
+    out[i] = { ...base, ...who, exYm, status: 'merged', into: j };
+    return;
+  }
+  out[i] = { ...base, ...who, exYm, status: 'set', before: opts.cur(c.pid, c.code, exYm) };
+}
+const sameDiv = (r: DivPlanRow) => {
+  const b = r.before || { amt: null, tax: null };
+  return b.amt != null && Math.round(b.amt) === Math.round(r.net as number) && b.tax != null && Math.round(b.tax) === Math.round(r.tax);
+};
+export function planDivPhoto(rows: OcrDivRow[], cands: DivCand[], opts: DivPlanOpts): DivPlanRow[] {
   const seen = new Set<string>();
   const out: DivPlanRow[] = [];
-  const bySlot = new Map<string, DivPlanRow>();
   for (const r of rows || []) {
     const key = `${r.date}|${normName(stripIssuer(r.name))}|${r.gross}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const base = { date: r.date, name: r.name, gross: r.gross, tax: r.tax, net: r.net };
     if (r.net == null || !(r.net >= 0) || !r.name) { out.push({ ...base, status: 'bad' }); continue; }
-    const m = matchDivName(r.name, cands);
-    if (!m) { out.push({ ...base, status: 'nomatch' }); continue; }
-    if (Number(r.date.slice(0, 4)) !== opts.year) { out.push({ ...base, status: 'year', pid: m.pid, code: m.code, holdName: m.name }); continue; }
-    const exYm = opts.exYmOf(m.pid, m.code, r.date);
-    if (!exYm) { out.push({ ...base, status: 'bad', pid: m.pid, code: m.code, holdName: m.name }); continue; }
-    const sk = `${m.pid}|${m.code}|${exYm}`;
-    const prev = bySlot.get(sk);
-    if (prev) { prev.gross = (prev.gross || 0) + (r.gross || 0); prev.tax += r.tax; prev.net = (prev.net || 0) + r.net; continue; }
-    const row: DivPlanRow = { ...base, status: 'set', pid: m.pid, code: m.code, holdName: m.name, exYm, before: opts.cur(m.pid, m.code, exYm) };
-    bySlot.set(sk, row);
-    out.push(row);
+    const d = decideDivCand(r, cands, opts.expect);
+    out.push({ ...base, status: 'nomatch' });
+    if (!d) continue;
+    if ('picks' in d) { out[out.length - 1] = { ...base, status: 'pick', picks: d.picks }; continue; }
+    placeDivRow(out, out.length - 1, d.c, d.how, opts);
   }
-  for (const r of bySlot.values()) {
-    const b = r.before || { amt: null, tax: null };
-    if (b.amt != null && Math.round(b.amt) === Math.round(r.net as number) && b.tax != null && Math.round(b.tax) === Math.round(r.tax)) r.status = 'same';
-  }
+  for (const r of out) if (r.status === 'set' && sameDiv(r)) r.status = 'same';
+  return out;
+}
+// 사용자가 고른 종목으로 i번째 줄을 놓는다(pick·nomatch 줄) — 새 계획. 이미 넣은 줄(done)에 더해지면 그 줄은 다시 넣어야 하므로 done을 지운다.
+export function pickDivPlan(plan: DivPlanRow[], i: number, c: DivCand, opts: DivPlanOpts): DivPlanRow[] {
+  const out = plan.map(r => ({ ...r }));
+  const r = out[i];
+  if (!r || !(r.status === 'pick' || r.status === 'nomatch') || r.net == null) return plan;
+  placeDivRow(out, i, c, 'pick', opts);
+  const t = out[i].status === 'merged' ? out[out[i].into as number] : out[i];
+  if (t.status === 'set') { t.done = false; if (sameDiv(t)) t.status = 'same'; }
   return out;
 }

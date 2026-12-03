@@ -131,6 +131,31 @@ if (B && O && H && T) {
   const B3 = await import(pathToFileURL(join(ROOT, 'src/etfBrand.ts')).href + '?reload=2');
   eq('#L7 저장소의 이상한 값은 버림', [B3.learnedBrands().map(x => x.b)], [['OK1']]);
   B.resetLearnedBrands();
+
+  // ── 사용자 사진(2026-12-03 미래에셋 거래내역 2026.12.02 분배금 ₩440): 「미래에셋 TIGERMSCIUS 리츠부동」 = 계좌의 「TIGER 미국MSCI리츠(합성 H)」(182480) ──
+  const pm = B.parseEtfName('미래에셋 TIGERMSCIUS 리츠부동');
+  eq('#M1 운용사 이름 뒤 그 운용사 상표는 영문이 붙어 읽혀도 상표(TIGER + MSCIUS) · 붙은 글(미래에셋TIGERMSCIUS…)도',
+    [pm.id, pm.brand, pm.rest, B.parseEtfName('미래에셋TIGERMSCIUS리츠부동').brand], ['MIRAE', 'TIGER', 'MSCIUS 리츠부동', 'TIGER']);
+  eq('#M2 그대로인 것 — 「KBSTAR 200」(KB+STAR 아님) · 「신한지주」·「삼성전자」(상표 없음) · 「SOLUM」(SOL 아님)',
+    ['KBSTAR 200', '신한지주', '삼성전자', 'SOLUM'].map(n => B.parseEtfName(n).brand), ['KBSTAR', null, null, null]);
+  const reit = ['TIGER 미국MSCI리츠(합성 H)', 'KODEX 일본부동산리츠(H)', 'RISE 글로벌리얼티인컴', 'KODEX 한국부동산리츠인프라', 'TIGER 리츠부동산인프라', 'TIGER 미국S&P500', 'TIGER 미국배당다우존스'];
+  const top = (ph) => reit.map(c => [c, B.nameLike(ph, c)]).sort((a, b) => b[1] - a[1]);
+  const t1 = top('미래에셋 TIGERMSCIUS 리츠부동');
+  ok(`#M3 글자가 대부분 같음 — 「미래에셋 TIGERMSCIUS 리츠부동」→「TIGER 미국MSCI리츠(합성 H)」 ${t1[0][1].toFixed(2)} ≥ 0.75 · 둘째 ${t1[1][1].toFixed(2)} < 0.4 (US=미국 · 리츠부동(산) 꼬리 · 차례 무관)`,
+    t1[0][0] === 'TIGER 미국MSCI리츠(합성 H)' && t1[0][1] >= 0.75 && t1[1][1] < 0.4);
+  eq('#M4 같은 결과 — 「미래에셋 TIGER MSCI US 리츠부동산」·「TIGERMSCIUS 리츠부동」(운용사 줄 없음)·「미래에셋 TIGER미국배당다우존스증권상장」(펀드 이름 꼬리)',
+    ['미래에셋 TIGER MSCI US 리츠부동산', 'TIGERMSCIUS 리츠부동', '미래에셋 TIGER미국배당다우존스증권상장'].map(n => top(n)[0][0]), ['TIGER 미국MSCI리츠(합성 H)', 'TIGER 미국MSCI리츠(합성 H)', 'TIGER 미국배당다우존스']);
+  eq('#M5 다른 운용사 상표끼리는 0 — 「삼성 KODEX 미국MSCI리츠」↔「TIGER 미국MSCI리츠(합성 H)」 · 「KB RISE 일본부동산리츠」↔「KODEX 일본부동산리츠(H)」',
+    [B.nameLike('삼성 KODEX 미국MSCI리츠', 'TIGER 미국MSCI리츠(합성 H)'), B.nameLike('KB RISE 일본부동산리츠', 'KODEX 일본부동산리츠(H)')], [0, 0]);
+  B.resetPhotoNames();
+  eq('#M6 사용자가 고른 사진 이름 → 코드(다음부터 바로) · 띄어쓰기·끝의 … 무관 · 이상한 코드·짧은 이름은 배우지 않음',
+    [B.learnPhotoName('미래에셋 TIGER 미국리츠', '182480'), B.learnedPhotoCode('미래에셋TIGER미국리츠…'), B.learnPhotoName('미래에셋 X', '1824'), B.learnPhotoName('AB', '182480'), B.learnedPhotoCode('없는 이름이에요')],
+    [true, '182480', false, false, null]);
+  const pn = JSON.parse(store.get('etfPhotoName_v1') || '[]');
+  ok('#M7 이 기기 저장소 etfPhotoName_v1 — 사진 이름 글자와 공개 종목 코드만(수량·금액 없음)', pn.length === 1 && Object.keys(pn[0]).sort().join() === 'c,n' && pn[0].c === '182480');
+  const B4 = await import(pathToFileURL(join(ROOT, 'src/etfBrand.ts')).href + '?reload=3');
+  eq('#M8 다시 불러도 남음', B4.learnedPhotoCode('미래에셋 TIGER 미국리츠'), '182480');
+  B.resetPhotoNames();
 }
 
 console.log('\n── 파트② 배선 ──');
@@ -138,13 +163,14 @@ const eb = read('src/etfBrand.ts'), sd = read('src/hooks/useStockData.ts'), to =
 const importsOf = (s) => [...stripComments(s).matchAll(/^\s*import\s[^;]*?from\s*'([^']+)'/gm)].map(m => m[1]);
 eq('#W1 etfBrand.ts는 import 0', importsOf(eb), []);
 eq('#W2 holdingsPhoto.ts의 import는 etfBrand.ts 하나(다시 내보냄)', [...new Set(importsOf(hp))], ['./etfBrand.ts']);
-ok('#W3 tradeOcr.ts가 etfBrand로 맞춤(옛 ISSUER·ETF_BRAND 정규식 없음)', /import \{ nameEq, nameStarts, nameNear, stripEtfIssuer \} from '\.\/etfBrand\.ts';/.test(to) && !/const ETF_BRAND = /.test(to) && !/const ISSUER = /.test(to));
+ok('#W3 tradeOcr.ts가 etfBrand로 맞춤(옛 ISSUER·ETF_BRAND 정규식 없음)', /import \{ nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike, learnedPhotoCode \} from '\.\/etfBrand\.ts';/.test(to) && !/const ETF_BRAND = /.test(to) && !/const ISSUER = /.test(to));
 ok('#W4 tradePhoto.matchTradeIndex가 nameEq·nameStarts', /import \{ normName, nameEq, nameStarts \} from '\.\/holdingsPhoto\.ts';/.test(tp) && /nameEq\(it\.name, g\.name\)/.test(tp));
 const sdc = stripComments(sd);
 ok('#W5 종목 새로고침 — learnEtfRename import · 국내 이름 바뀜마다 noteRename(일괄 2곳 · 한 종목 2곳)',
   /import \{ learnEtfRename \} from '\.\.\/etfBrand';/.test(sd) && (sdc.match(/noteRename\(item\.name, d\.name\)/g) || []).length === 2 && (sdc.match(/noteRename\(p\.name, d\.name\)/g) || []).length === 2
   && /if \(p\.accountType !== 'overseas'\) noteRename\(item\.name, d\.name\);\s*return \{ \.\.\.item, name: d\.name/.test(sdc));
 ok('#W6 배운 상표 저장 = localStorage etfBrandLearned_v1 한 칸(CLAUDE.md 공통 자료 예외에 적힘)', /const LS_KEY = 'etfBrandLearned_v1';/.test(eb) && read('CLAUDE.md').includes('etfBrandLearned_v1'));
+ok('#W6b 고른 사진 이름 저장 = localStorage etfPhotoName_v1 한 칸(CLAUDE.md 공통 자료 예외에 적힘)', /const PN_KEY = 'etfPhotoName_v1';/.test(eb) && read('CLAUDE.md').includes('etfPhotoName_v1'));
 const pkg = JSON.parse(read('package.json'));
 ok('#W7 package.json에 verify:etf-brand 등록', pkg.scripts['verify:etf-brand'] === 'node scripts/verify-etf-brand.mjs');
 

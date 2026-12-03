@@ -11,7 +11,8 @@ import { dividendRecordQty } from '../dividendQty';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { Camera, RotateCcw, X } from 'lucide-react';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { parseOcrDividends, planDivPhoto } from '../tradeOcr';
+import { parseOcrDividends, planDivPhoto, pickDivPlan } from '../tradeOcr';
+import { learnPhotoName } from '../etfBrand';
 import { PASTE_PHOTO_ACCEPT } from '../taxCalcPaste';
 
 const MONTHS = ['1월','2월','3월','4월','5월','6월','7월','8월','9월','10월','11월','12월'];
@@ -731,6 +732,18 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     if (slots[idx].length) return slots[idx][0].exYm;
     return fb[idx];
   };
+  // 지금 저장값(세후 · 세금) · 그 지급월 예상 세전 분배금(표의 월 예상과 같은 값 — 사진 금액이 맞는 종목을 고를 때)
+  const divCurOf = (pid, code, exYm) => {
+    const pf = nonGoldPortfolios.find(p => p.id === pid) || {};
+    const a = (pf.actualDividend || {})[code] || {}, t = (pf.dividendTaxAmounts || {})[code] || {};
+    return { amt: exYm in a ? a[exYm] : null, tax: exYm in t ? t[exYm] : null };
+  };
+  const divExpectOf = (pid, code, date) => {
+    const row = actualRows.find(x => x.portfolioId === pid && x.code === code && !x.isOverseas);
+    const v = row?.monthData?.[Number(String(date).slice(5, 7)) - 1]?.predicted;
+    return v > 0 ? v : null;
+  };
+  const divOpts = (year) => ({ year, exYmOf: divExYmOf, cur: divCurOf, expect: divExpectOf });
   const readDivPhotos = async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -752,15 +765,13 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
       else none++;
     }
     if (!live()) return;
-    const cands = actualRows.filter(r => !r.isOverseas).map(r => ({ pid: r.portfolioId, code: r.code, name: r.name || r.code }));
-    const curOf = (pid, code, exYm) => {
-      const pf = nonGoldPortfolios.find(p => p.id === pid) || {};
-      const a = (pf.actualDividend || {})[code] || {}, t = (pf.dividendTaxAmounts || {})[code] || {};
-      return { amt: exYm in a ? a[exYm] : null, tax: exYm in t ? t[exYm] : null };
-    };
-    const plan = planDivPhoto(rows, cands, { year: viewYear, exYmOf: divExYmOf, cur: curOf });
+    // 후보 = 이 표의 국내 종목(분배금은 계좌에 있는 종목에서만 나온다) — 계좌가 여럿이면 계좌 이름도
+    const many = new Set(actualRows.map(r => r.portfolioId)).size > 1;
+    const acctName = (pid) => (nonGoldPortfolios.find(p => p.id === pid) || {}).name || '';
+    const cands = actualRows.filter(r => !r.isOverseas).map(r => ({ pid: r.portfolioId, code: r.code, name: r.name || r.code, ...(many ? { acct: acctName(r.portfolioId) } : {}) }));
+    const plan = planDivPhoto(rows, cands, divOpts(viewYear));
     const todo = plan.filter(r => r.status === 'set');
-    setDivPhoto({ phase: 'done', plan, noName, none, applied: false, year: viewYear });
+    setDivPhoto({ phase: 'done', plan, cands, noName, none, year: viewYear });
     if (!todo.length) return;
     whenEditable(() => {
       if (!live()) return;
@@ -768,15 +779,33 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
         updatePortfolioActualDividend(r.pid, r.code, r.exYm, r.net);
         updatePortfolioDividendTaxAmount(r.pid, r.code, r.exYm, r.tax);
       });
-      setDivPhoto(d => (d && d.plan === plan ? { ...d, applied: true } : d));
+      setDivPhoto(d => (d && d.plan === plan ? { ...d, plan: plan.map(r => (r.status === 'set' ? { ...r, done: true } : r)) } : d));
+      if (activeTab === 'expected') setActiveTab('actual');
+    })();
+  };
+  // 「넣을 종목」 고르기(비슷한 종목 단추 · 종목 고르기) — 그 종목 칸에 넣고, 같은 사진 이름은 다음부터 바로 맞춘다(learnPhotoName)
+  const pickDivRow = (i, c) => {
+    const d = divPhoto;
+    if (!d || d.phase !== 'done' || d.year !== viewYear) return;
+    const next = pickDivPlan(d.plan, i, c, divOpts(d.year));
+    if (next === d.plan) return;
+    learnPhotoName(d.plan[i].name, c.code);
+    const ti = next[i].status === 'merged' ? next[i].into : i;
+    const t = next[ti];
+    if (t.status !== 'set') { setDivPhoto({ ...d, plan: next }); return; }
+    whenEditable(() => {
+      updatePortfolioActualDividend(t.pid, t.code, t.exYm, t.net);
+      updatePortfolioDividendTaxAmount(t.pid, t.code, t.exYm, t.tax);
+      setDivPhoto(cur => (cur && cur.plan === d.plan ? { ...cur, plan: next.map((r, k) => (k === ti ? { ...r, done: true } : r)) } : cur));
       if (activeTab === 'expected') setActiveTab('actual');
     })();
   };
   const undoDivPhoto = () => {
     const d = divPhoto;
-    if (!d || !d.applied) return;
+    const done = (d?.plan || []).filter(r => r.done);
+    if (!done.length) return;
     whenEditable(() => {
-      d.plan.filter(r => r.status === 'set').forEach(r => {
+      [...done].reverse().forEach(r => {
         updatePortfolioActualDividend(r.pid, r.code, r.exYm, r.before?.amt ?? null);
         updatePortfolioDividendTaxAmount(r.pid, r.code, r.exYm, r.before?.tax ?? null);
       });
@@ -787,9 +816,13 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     const d = divPhoto;
     if (!d) return null;
     const close = () => { divPhotoRun.current++; setDivPhoto(null); };
-    const stat = (r) => r.status === 'set' ? (d.applied ? ['넣음', 'text-emerald-400'] : ['넣지 않음', 'text-gray-500'])
+    const applied = (d.plan || []).some(r => r.done);
+    const canPick = d.phase === 'done' && d.year === viewYear;
+    const stat = (r) => r.status === 'set' ? (r.done ? ['넣음', 'text-emerald-400'] : ['넣지 않음', 'text-gray-500'])
       : r.status === 'same' ? ['이미 같음', 'text-gray-400']
-      : r.status === 'nomatch' ? ['이 계좌에 없는 종목', 'text-amber-400']
+      : r.status === 'merged' ? ['함께 넣음', 'text-gray-400']
+      : r.status === 'pick' ? ['', '']
+      : r.status === 'nomatch' ? ['종목을 찾지 못함', 'text-amber-400']
       : r.status === 'year' ? [`${String(r.date).slice(0, 4)}년 보기에서`, 'text-amber-400']
       : ['금액을 읽지 못함', 'text-red-400'];
     return (
@@ -800,7 +833,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
           {d.phase === 'read' && <span className="text-sky-300 animate-pulse">읽는 중… {d.i}/{d.n}</span>}
           {d.phase === 'err' && <span className="text-red-400">{d.msg}</span>}
           <span className="ml-auto flex items-center gap-1">
-            {d.applied && (
+            {applied && (
               <button onClick={undoDivPhoto} className="flex items-center gap-1 px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-700/50">
                 <RotateCcw className="w-3 h-3" />되돌리기
               </button>
@@ -811,26 +844,38 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
         {d.phase === 'done' && (
           <>
             {d.plan.length > 0 ? (
-              <table className="mt-1.5 text-[11px] tabular-nums">
-                <thead className="text-gray-500">
-                  <tr><th className="text-left font-normal pr-3">입금일</th><th className="text-left font-normal pr-3">종목</th><th className="text-right font-normal pr-3">세전</th><th className="text-right font-normal pr-3">세금</th><th className="text-right font-normal pr-3">세후</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {d.plan.map((r, i) => {
-                    const [t, c] = stat(r);
-                    return (
-                      <tr key={i}>
-                        <td className="pr-3 text-gray-400">{String(r.date).replace(/-/g, '.')}</td>
-                        <td className="pr-3 text-gray-200" title={r.name}>{r.holdName || r.name}</td>
-                        <td className="pr-3 text-right text-blue-300">{r.gross != null ? formatCurrency(r.gross) : '-'}</td>
-                        <td className="pr-3 text-right text-orange-300/80">{r.tax > 0 ? formatCurrency(r.tax) : '0원'}</td>
-                        <td className="pr-3 text-right text-emerald-400 font-bold">{r.net != null ? formatCurrency(r.net) : '-'}</td>
-                        <td className={c}>{t}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="mt-1 divide-y divide-gray-800 tabular-nums">
+                {d.plan.map((r, i) => {
+                  const [t, c] = stat(r);
+                  const fuzzy = !!r.holdName && r.how && r.how !== 'name';
+                  const choose = canPick && (r.status === 'pick' || r.status === 'nomatch') && r.net != null;
+                  return (
+                    <div key={i} className="py-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                      <span className="text-gray-400">{String(r.date).replace(/-/g, '.')}</span>
+                      <span className="text-gray-200 break-keep" title={r.name}>{r.holdName || r.name}</span>
+                      {fuzzy && <span className="text-gray-500 break-keep">{r.name}</span>}
+                      <span className="whitespace-nowrap"><span className="text-gray-500 mr-1">세전</span><span className="text-blue-300">{r.gross != null ? formatCurrency(r.gross) : '-'}</span></span>
+                      <span className="whitespace-nowrap"><span className="text-gray-500 mr-1">세금</span><span className="text-orange-300/80">{r.tax > 0 ? formatCurrency(r.tax) : '0원'}</span></span>
+                      <span className="whitespace-nowrap"><span className="text-gray-500 mr-1">세후</span><span className="text-emerald-400 font-bold">{r.net != null ? formatCurrency(r.net) : '-'}</span></span>
+                      {t && <span className={`whitespace-nowrap ${c}`}>{t}</span>}
+                      {choose && (
+                        <span className="basis-full flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {(r.picks || []).map((p, k) => (
+                            <button key={k} onClick={() => pickDivRow(i, p)} title="이 종목에 넣기" className="px-2 py-0.5 rounded border border-sky-600/60 text-sky-200 hover:bg-sky-900/40 break-keep">
+                              {p.name}{p.acct ? ` · ${p.acct}` : ''}
+                            </button>
+                          ))}
+                          <select value="" onChange={e => { const p = (d.cands || [])[Number(e.target.value)]; if (p) pickDivRow(i, p); }} aria-label="종목 고르기"
+                            className="max-w-full bg-gray-900 border border-gray-700 rounded px-1 py-0.5 text-gray-300">
+                            <option value="">{(r.picks || []).length ? '다른 종목' : '종목 고르기'}</option>
+                            {(d.cands || []).map((p, k) => <option key={k} value={k}>{p.name}{p.acct ? ` · ${p.acct}` : ''}</option>)}
+                          </select>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <div className="mt-1 text-amber-400">분배금 입금 줄 없음</div>
             )}
