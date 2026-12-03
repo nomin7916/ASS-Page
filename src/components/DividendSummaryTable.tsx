@@ -2408,12 +2408,13 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
                             ) : (d.hasManual || qtyNode) ? (
                               <div className="flex flex-col items-center gap-0">
                                 {qtyNode}
-                                {d.hasManual && beforeTax > 0 && <span className="text-blue-300/70 text-[9px]">{formatCurrency(beforeTax)}</span>}
+                                {/* 과세금이 없는 달(0원·미입력 — 사진에 세금 칸이 비어 있던 입금 포함)은 세전·과세·과표 표시 없이 금액 하나만(사용자 확정 2026-12-03 · 연간합계·통합 뷰와 같은 규칙) */}
+                                {d.hasManual && taxAmt > 0 && <span className="text-blue-300/70 text-[9px]">{formatCurrency(beforeTax)}</span>}
                                 {d.hasManual && taxAmt > 0 && <span className="text-orange-300/55 text-[9px]">{formatCurrency(taxAmt)}</span>}
                                 {d.hasManual && <span>{d.amount > 0 ? formatCurrency(d.amount) : '₩0'}</span>}
                                 {/* 실제 과세금 역산 평균 과표 — 과표 계산 탭의 평균 과표와 어긋날 때만 노출.
                                     ⚠️ 여기서는 표시만 하고 적용은 과표 계산 탭에서 한다(사용자 확정). */}
-                                {d.avgAdj && (d.avgAdj.showSuggest || d.avgAdj.applied) && (
+                                {taxAmt > 0 && d.avgAdj && (d.avgAdj.showSuggest || d.avgAdj.applied) && (
                                   <span
                                     className={`text-[9px] leading-tight ${d.avgAdj.showSuggest ? 'text-amber-400' : 'text-amber-300/60'}`}
                                     title={avgAdjTooltip({
