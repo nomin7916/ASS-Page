@@ -39,7 +39,7 @@ try {
   else { fail++; console.log(`  ✗ 모듈 로드 실패 — ${e && (e.code || e.message)}`); }
 }
 if (R && O && P && HP && U && B0) {
-  ok('#R0 고정본 사진 21장을 읽었다', Object.keys(FX).length >= 21);
+  ok('#R0 고정본 사진 22장을 읽었다', Object.keys(FX).length >= 22);
   // ── 사진 한 장의 갈 곳(실제 사진 글자 인식 결과) ──
   const kindOf = (k) => {
     const r = R.photoRouteOf(L(k), CANDS, TODAY);
@@ -49,13 +49,15 @@ if (R && O && P && HP && U && B0) {
   };
   const WANT = {
     hold: 'holdings', mirae_card1: 'holdings', mirae_card2: 'holdings', mirae_fund: 'holdings', mirae_dc_cards: 'holdings', kw_hold_usd: 'holdings', kw_hold_krw: 'holdings', kw_hold_krw_real: 'holdings',
-    kw_cash: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
+    kw_cash: 'cash', kw_cash2: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
     mirae_div_p1: 'divs', mirae_div_p3: 'divNoName',
     mock: 'trades', mock2: 'trades', kw_trades: 'trades', mirae_orders_rise: 'trades', mirae_orders_kodex: 'trades',
     tax: 'tax', tax2: 'tax',
   };
-  eq('#R1 화면 종류 — 잔고 8 · 예수금 4 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
+  eq('#R1 화면 종류 — 잔고 8 · 예수금 5 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
   eq('#R2 예수금 상세 창(popup) 뒤의 잔고 표는 보유 종목이 아니다 · 주문 화면의 「매수가능금액」은 매매가 아니라 예수금', [R.photoRouteOf(L('mirae_cash_dc'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).other], [10596, 10596, null]);
+  eq('#R2b 키움 해외 예수금(사용자 사진 2026-12-04) — 예수금 화면으로 가고 달러 = 외화 주문가능금액 1,533.66(외화예수금 1,823.32 아님) · 원화 10원 · 분배금·매매로 읽지 않음',
+    [R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.usd, R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.krw, R.otherPhotoOf(L('kw_cash2'), CANDS, TODAY)], [1533.66, 10, null]);
   eq('#R3 잔고 화면은 잔고(분배금·매매로 읽지 않음) · 잔고 밖 화면은 otherPhotoOf가 null이 아님', [R.otherPhotoOf(L('hold'), CANDS, TODAY) === null || R.photoRouteOf(L('hold'), CANDS, TODAY).kind === 'holdings', R.otherPhotoOf(L('kw_cash'), CANDS, TODAY), R.otherPhotoOf(L('mirae_div_p1'), CANDS, TODAY).divs.length], [true, null, 2]);
 
   // ── 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창과 같은 함수) ──

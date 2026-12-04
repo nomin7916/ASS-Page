@@ -717,8 +717,12 @@ export function ocrTaxRead(perPhoto: OcrLineIn[][], stock: { code: string; name:
   };
 }
 
-// ── 예수금 화면(키움 해외 「예수금」: 「원화예수금 12원」 줄 · 통화 | 외화예수금 | 인출가능금 표의 미국달러 줄) ──
-// 원화 = 「원화예수금」 낱말 오른쪽 숫자 · 달러 = 미국달러 줄에서 「외화예수금」 머리줄에 가장 가까운 숫자(인출가능금이 아니다).
+// ── 예수금 화면(키움 해외 「예수금」: 「원화예수금 12원」 줄 · 두 줄 머리줄 표 — 통화 | 외화예수금 | 인출가능금 / 외화기타대여금 | 외화 주문가능금액 | 외화 연체이자) ──
+// 원화 = 「원화예수금」 낱말 오른쪽 숫자 · 달러 = **외화 주문가능금액**(사용자 확정 2026-12-04 — 「예수금에 적용돼야 되는 금액은 매입 가능 금액」:
+//   외화예수금 $1,823.32 · 주문가능금액 $1,533.66 사진에서 1,823.32가 들어가던 것). 통화마다 두 줄 — 미국달러 줄(외화예수금·인출가능금)
+//   아래 둘째 줄(기타대여금·주문가능금액·연체이자)에서, 둘째 머리줄 「외화 주문가능금액」 칸에 가장 가까운 숫자. 외화예수금·주문가능금액은
+//   **같은 가로 칸**이라 가로 자리로는 못 가른다 — 머리줄 두 줄의 높이 차이만큼 미국달러 줄 아래의 숫자를 본다.
+//   주문가능금액 칸을 못 찾으면(잘린 사진) 미국달러 줄의 외화예수금 — usdLabel 로 어느 값인지 화면에 알린다.
 // 미래에셋(사용자 사진 2026-12-02): 「계좌 예수금 상세」 창(출금가능금액 · D현금성자산 · +예수금 · D+1/D+2 추정현금성자산) ·
 //   퇴직연금 창(현금성자산 · 매수가능금액) · 주문 화면(매수가능금액 · 디폴트증거금). 값 = 이름표와 같은 줄 오른쪽 숫자.
 //   ⚠️ 남은 예수금 차례(CASH_RANK) — 사용자 확정: 「퇴직연금은 매수가능금액이 총 남아 있는 예수금」.
@@ -735,20 +739,27 @@ const CASH_RANK: [RegExp, string][] = [
   [/^D?현금성자산$/, '현금성자산'],
 ];
 const cashLabel = (t: string) => t.replace(/[\s·:]/g, '').replace(/^[+＋]/, '');
-export interface OcrCash { krw: number | null; usd: number | null; conf: number; label?: string; popup?: boolean }
+export interface OcrCash { krw: number | null; usd: number | null; conf: number; label?: string; usdLabel?: string; popup?: boolean }
+const ORD_HDR = /^외화주문가능(금액|금)?$/;
 export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
-  let krw: number | null = null, usd: number | null = null, conf = 1, usdX = -1;
+  let krw: number | null = null, usd: number | null = null, kConf = 1, uConf = 1;
   // 「계좌 예수금 상세」 창 — 뒤에 흐리게 깔린 잔고 표를 보유 종목으로 읽지 않게 알린다(퇴직연금 사진)
   const popup = (lines || []).some(l => /예수금상세/.test(String(l.text).replace(/\s/g, '')));
   let best: { r: number; v: number; conf: number; label: string } | null = null;
   const isN = (t: string) => NUM_RE.test(t.replace(/[원$]/g, ''));
+  // 키움 해외 표: hA = 「외화예수금」 머리줄(첫째) · hB = 「외화 주문가능금액」 머리줄(둘째) · uY = 미국달러 줄 높이
+  let hA: { x: number; y: number } | null = null, hB: { x: number; y: number } | null = null, uY = -1;
+  const nums: { t: string; xc: number; y: number; conf: number }[] = [];
   for (const row of ocrRows(lines || [])) {
     const toks = row.flatMap(toksOf);
     const w = (k: Tok) => k.t.replace(/\s/g, '');
+    const ry = row.reduce((a, l) => a + (l.y0 + l.y1) / 2, 0) / row.length;
+    const hasN = toks.some(k => isN(k.t));
+    toks.forEach(k => { if (isN(k.t)) nums.push({ t: k.t, xc: k.xc, y: ry, conf: k.conf }); });
     const ki = toks.findIndex(k => w(k) === '원화예수금');
     if (ki >= 0) {
       const n = toks.slice(ki + 1).find(k => isN(k.t));
-      if (n && krw == null) { krw = num(n.t.replace(/[원$]/g, '')); conf = Math.min(conf, n.conf); }
+      if (n && krw == null) { krw = num(n.t.replace(/[원$]/g, '')); kConf = Math.min(kConf, n.conf); }
       continue;
     }
     // 미래에셋 — 이름표 오른쪽 숫자(같은 줄). 차례가 앞선 이름표가 이긴다.
@@ -759,16 +770,37 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
       const n = toks.slice(i + 1).find(k => isN(k.t));
       if (n) best = { r, v: num(n.t.replace(/[원$]/g, '')), conf: n.conf, label: CASH_RANK[r][1] };
     }
+    if (!hasN && !hB) {
+      // 「외화 주문가능금액」 — 한 글줄(빈칸으로 두 낱말)이거나 글줄이 붙어 「외화」·「주문가능금액」 낱말로 나뉜 것
+      const whole = row.find(l => ORD_HDR.test(l.text.replace(/\s/g, '')));
+      if (whole) hB = { x: (whole.x0 + whole.x1) / 2, y: ry };
+      else {
+        const i = toks.findIndex((k, j) => ORD_HDR.test(w(k)) || (j > 0 && /^주문가능(금액|금)?$/.test(w(k)) && w(toks[j - 1]) === '외화'));
+        if (i >= 0) {
+          const a = ORD_HDR.test(w(toks[i])) ? toks[i] : toks[i - 1], b = toks[i];
+          hB = { x: a === b ? b.xc : (a.xc * w(a).length + b.xc * w(b).length) / (w(a).length + w(b).length), y: ry };
+        }
+      }
+    }
     const hx = toks.find(k => w(k) === '외화예수금');
-    if (hx && !toks.some(k => isN(k.t))) { usdX = hx.xc; continue; }
-    if (usdX >= 0 && usd == null && toks.some(k => /^(미국달러|USD|달러)$/.test(w(k)))) {
-      const n = toks.filter(k => isN(k.t)).reduce((b: Tok | null, k) => (!b || Math.abs(k.xc - usdX) < Math.abs(b.xc - usdX) ? k : b), null);
-      if (n) { usd = num(n.t.replace(/[원$]/g, '')); conf = Math.min(conf, n.conf); }
+    if (hx && !hasN) { hA = { x: hx.xc, y: ry }; continue; }
+    if (hA && usd == null && toks.some(k => /^(미국달러|USD|달러)$/.test(w(k)))) {
+      const ax = hA.x;
+      const n = toks.filter(k => isN(k.t)).reduce((b: Tok | null, k) => (!b || Math.abs(k.xc - ax) < Math.abs(b.xc - ax) ? k : b), null);
+      if (n) { usd = num(n.t.replace(/[원$]/g, '')); uConf = n.conf; uY = ry; }
     }
   }
+  let usdLabel = usd != null ? '외화예수금' : '';
+  if (uY >= 0 && hA && hB && hB.y > hA.y) {
+    const d = hB.y - hA.y, ty = uY + d, bx = hB.x;
+    const n = nums.filter(k => k.y > uY + 0.3 * d && Math.abs(k.y - ty) < 0.6 * d && Math.abs(k.xc - bx) < 0.15)
+      .reduce((b: typeof nums[number] | null, k) => (!b || Math.abs(k.xc - bx) < Math.abs(b.xc - bx) ? k : b), null);
+    if (n) { usd = num(n.t.replace(/[원$]/g, '')); uConf = n.conf; usdLabel = '외화 주문가능금액'; }
+  }
   let label = krw != null ? '원화예수금' : '';
-  if (krw == null && best && Number.isFinite(best.v) && best.v >= 0) { krw = best.v; conf = Math.min(conf, best.conf); label = best.label; }
-  return krw == null && usd == null ? null : { krw, usd, conf, ...(label ? { label } : {}), ...(popup ? { popup } : {}) };
+  if (krw == null && best && Number.isFinite(best.v) && best.v >= 0) { krw = best.v; kConf = Math.min(kConf, best.conf); label = best.label; }
+  const conf = Math.min(krw != null ? kConf : 1, usd != null ? uConf : 1);
+  return krw == null && usd == null ? null : { krw, usd, conf, ...(label ? { label } : {}), ...(usdLabel ? { usdLabel } : {}), ...(popup ? { popup } : {}) };
 }
 
 // ── 거래내역 「분배금 입금」 줄(사용자 요청 2026-12-02 — 「거래내역에서 분배금 입금 문구가 있으면 그 종목에 입금 날짜·세금·세후 금액」) ──

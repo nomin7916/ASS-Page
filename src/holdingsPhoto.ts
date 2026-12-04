@@ -690,13 +690,14 @@ export function mergeHoldUndo(a: HoldUndo | null, b: HoldUndo | null): HoldUndo 
   return { restore: { ...b.restore, ...a.restore }, added: [...a.added, ...b.added.filter(x => !a.added.includes(x))] };
 }
 
-// ── 예수금(해외 계좌 — 키움 「예수금」 화면: 미국달러 외화예수금 → 예수금 행 달러 칸 depositAmount · 원화예수금 → 원화 칸 depositAmountKrw) ──
+// ── 예수금(해외 계좌 — 키움 「예수금」 화면: 미국달러 **외화 주문가능금액**(매입 가능 금액 — 사용자 확정 2026-12-04) → 예수금 행 달러 칸 depositAmount ·
+//   원화예수금 → 원화 칸 depositAmountKrw. usdLabel = 사진에서 쓴 달러 칸 이름(주문가능금액 칸을 못 찾은 사진은 「외화예수금」 — 화면 글) ──
 // 사진에 없는 쪽(달러만·원화만)은 그대로 둔다. 해외 계좌는 예수금 행이 없으면 null(새로 만들지 않는다).
 // 국내 계좌(opts.kr — 사용자 요청 2026-12-02: 미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액 사진):
 //   원화 금액 → 예수금 행의 원화 칸 depositAmount(국내 예수금 행은 이 칸 하나다 — PortfolioTable). 예수금 행이 없으면
 //   새 행을 만든다(create — 되돌리기는 그 행을 뺀다). label = 사진에서 고른 이름표(「매수가능금액」 등 — 화면 글).
-export interface CashPlan { itemId: string; before: { usd: number; krw: number }; after: { usd: number; krw: number }; same: boolean; kr?: boolean; create?: boolean; label?: string }
-export function planCashSync(cash: { usd: number | null; krw: number | null; label?: string } | null, items: any[], opts: { kr?: boolean; newId?: string } = {}): CashPlan | null {
+export interface CashPlan { itemId: string; before: { usd: number; krw: number }; after: { usd: number; krw: number }; same: boolean; kr?: boolean; create?: boolean; label?: string; usdLabel?: string }
+export function planCashSync(cash: { usd: number | null; krw: number | null; label?: string; usdLabel?: string } | null, items: any[], opts: { kr?: boolean; newId?: string } = {}): CashPlan | null {
   if (!cash) return null;
   const dep = (Array.isArray(items) ? items : []).find(it => it && it.type === 'deposit');
   if (opts.kr) {
@@ -710,7 +711,7 @@ export function planCashSync(cash: { usd: number | null; krw: number | null; lab
   const before = { usd: num(dep.depositAmount), krw: num(dep.depositAmountKrw) };
   const after = { usd: cash.usd != null ? cash.usd : before.usd, krw: cash.krw != null ? cash.krw : before.krw };
   const same = Math.round(before.usd * 100) === Math.round(after.usd * 100) && Math.round(before.krw) === Math.round(after.krw);
-  return { itemId: String(dep.id), before, after, same };
+  return { itemId: String(dep.id), before, after, same, ...(cash.usd != null && cash.usdLabel ? { usdLabel: cash.usdLabel } : {}) };
 }
 export function applyCashPlan(items: any[], plan: CashPlan | null): any[] {
   if (!plan || plan.same) return items;
