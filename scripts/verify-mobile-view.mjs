@@ -120,17 +120,20 @@ if (M) {
   const stalePp = { ...noPp, purchasePrice: 28460, investAmount: 10409848, quantity: 300 };
   ok('#H9 평균단가 = PC 구매단가(국내 = 투자금액 ÷ 수량 반올림 · purchasePrice 무시)', M.mobileHoldingRows([noPp], 'isa').rows[0].avg === 103920 && M.mobileHoldingRows([stalePp], 'isa').rows[0].avg === Math.round(10409848 / 300));
   ok('#H10 해외 평균단가 = 저장된 달러 단가', M.mobileHoldingRows([{ ...noPp, purchasePrice: 182.4, quantity: 20, investAmount: 5052480 }], 'overseas').rows[0].avg === 182.4);
-  // 해외 예수금 = 달러·원화 나눠 보이기(사용자 요청 2026-12-04 — 사진: $1,533.66 · 10원 · 환율 1,315.18 → 합계 2,017,049원)
+  // 해외 예수금 = 달러 예수금(달러 그대로) · 원화 예수금(있을 때만) — 원화로 바꿔 더하지 않는다(사용자 확정 2026-12-04 — 사진: $1,533.66 · 10원)
   const fxDep = { id: 7, type: 'deposit', depositAmount: 1533.66, depositAmountKrw: 10, evalAmount: 1533.66 * 1315.18 + 10, investAmount: 1533.66 * 1315.18 + 10 };
   const od = M.mobileHoldingRows([calc[0], fxDep], 'overseas');
-  ok('#H11 해외 예수금 — 달러 1,533.66 · 원화 10 · 달러 몫 원화 환산 = 합계 − 원화 · 합계는 그대로',
-    od.depositUsd === 1533.66 && od.depositKrw === 10 && Math.abs(od.depositUsdEval - 1533.66 * 1315.18) < 1e-6 && Math.round(od.depositEval) === 2017049);
-  ok('#H12 국내 계좌는 원화 예수금 칸을 읽지 않는다(한 줄 그대로)', d.depositUsd === 0 && d.depositKrw === 0 && d.depositUsdEval === 800
+  ok('#H11 해외 예수금 — 달러 1,533.66 · 원화 10 따로 · 총자산 셈의 합계(원화 환산)는 그대로',
+    od.depositUsd === 1533.66 && od.depositKrw === 10 && Math.round(od.depositEval) === 2017049 && !('depositUsdEval' in od));
+  ok('#H12 국내 계좌는 원화 예수금 칸을 읽지 않는다(한 줄 그대로)', d.depositUsd === 0 && d.depositKrw === 0
     && M.mobileHoldingRows([{ ...fxDep, depositAmount: 500, evalAmount: 500 }], 'isa').depositKrw === 0);
   const mvSrc = read('src/components/MobileView.tsx');
-  ok('#H13 휴대폰 잔고 표 — 해외 계좌는 「달러 예수금」(원화 환산 · 달러) · 「원화 예수금」 두 줄 · 그 밖은 「예수금」 한 줄 · 달러도 금액 가리기',
-    /\['달러 예수금', '원화 환산', detail\?\.depositUsdEval, hideAmounts \? MASK : fmtUsd\(detail\?\.depositUsd \|\| 0\)\]/.test(mvSrc)
-    && /\['원화 예수금', '원화', detail\?\.depositKrw, ''\]/.test(mvSrc) && /\[\['예수금', '원화', detail\?\.depositEval, ''\]\]/.test(mvSrc));
+  ok('#H13 휴대폰 잔고 — 해외 계좌는 「달러 예수금」(달러 그대로) · 「원화 예수금」(원화가 있을 때만, 원) · 원화 환산 줄 없음 · 그 밖은 「예수금」 한 줄 · 요약 칸 예수금도 같은 글 · 달러도 금액 가리기',
+    /\['달러 예수금', '달러', hideAmounts \? MASK : fmtUsd\(detail\.depositUsd\)\]/.test(mvSrc)
+    && /\.\.\.\(detail\.depositKrw \? \[\['원화 예수금', '원화', `\$\{W\(detail\.depositKrw\)\}원`\]\] : \[\]\)/.test(mvSrc)
+    && /: \[\['예수금', '원화', W\(detail\.depositEval\)\]\];/.test(mvSrc)
+    && /\['예수금', depLines\.length \? depLines\.map\(x => x\[2\]\) : \[W\(0\)\]\]/.test(mvSrc)
+    && /\{depLines\.map\(\(\[name, sub, text\]\) =>/.test(mvSrc) && !/원화 환산', detail/.test(mvSrc) && !/depositUsdEval/.test(mvSrc));
 }
 
 console.log('\n── 파트⑤ 보유종목 탭 ──');

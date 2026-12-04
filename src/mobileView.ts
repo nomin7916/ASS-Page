@@ -307,8 +307,8 @@ export type MobileHoldingRow = {
 };
 
 // 계좌 잔고 표 — usePortfolioData의 totals.calcPortfolio(PC 종목 표와 같은 행) 그대로. 예수금 행은 합쳐 맨 아래.
-// 해외 계좌 예수금은 달러·원화를 나눠 보인다(사용자 요청 2026-12-04): depositUsd = 달러 예수금(depositAmount) ·
-//   depositKrw = 원화 예수금(depositAmountKrw) · depositUsdEval = 달러 몫의 원화 환산(= depositEval − depositKrw — PC와 같은 depositRowEval 값에서 뺀다).
+// 해외 계좌 예수금은 달러·원화를 나눠 보인다(사용자 확정 2026-12-04 — 원화로 바꿔 더하지 않는다): depositUsd = 달러 예수금(depositAmount, 달러) ·
+//   depositKrw = 원화 예수금(depositAmountKrw, 원화). depositEval(원화 환산 합계 — PC depositRowEval)은 총자산 셈에만.
 export function mobileHoldingRows(calcPortfolio: any[], accountType: string) {
   const usd = accountType === 'overseas';
   const unit = accountType === 'gold' ? 'g' : accountType === 'crypto' ? '개' : '주';
@@ -342,7 +342,7 @@ export function mobileHoldingRows(calcPortfolio: any[], accountType: string) {
       evalAmount, invest, price: num(it.currentPrice), avg, usd, changeRate: chg, today: dayPl,
     });
   });
-  return { rows, depositEval, depositUsd, depositKrw, depositUsdEval: depositEval - depositKrw, holdInvest, holdEval, today, hasChange };
+  return { rows, depositEval, depositUsd, depositKrw, holdInvest, holdEval, today, hasChange };
 }
 
 export type MobileRebalRow = {

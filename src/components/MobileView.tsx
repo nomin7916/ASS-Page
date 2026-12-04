@@ -217,6 +217,11 @@ export default function MobileView({
     ? mobileMergedHoldings(intHoldingsDonutData, holdingAccountNames(portfolios, activePortfolioId, activeTitle))
     : []), [tab, showDashboard, intHoldingsDonutData, portfolios, activePortfolioId, activeTitle]);
   const detail = useMemo(() => (showDashboard ? null : mobileHoldingRows(activeTotals?.calcPortfolio, activeAccountType)), [showDashboard, activeTotals, activeAccountType]);
+  // 예수금 글 — 해외 계좌(달러 기준 투자)는 달러 예수금을 달러 그대로 · 원화 예수금은 있을 때만 따로(사용자 확정 2026-12-04:
+  //   「둘 다 원화 환산으로 하지 않고 구분해서 — 계좌에서 표시되는 대로」 · 원화로 바꿔 더한 합계는 나중에 고를 일). 그 밖의 계좌는 원화 한 줄.
+  const depLines = !detail ? [] : activeAccountType === 'overseas'
+    ? [['달러 예수금', '달러', hideAmounts ? MASK : fmtUsd(detail.depositUsd)], ...(detail.depositKrw ? [['원화 예수금', '원화', `${W(detail.depositKrw)}원`]] : [])]
+    : [['예수금', '원화', W(detail.depositEval)]];
   // 차트 화면의 종목 = 지금 잔고 줄(시세가 바뀌면 현재가·등락률도 따라감) · 줄이 없어지면 닫힘.
   const chartRow = chartId && !showDashboard ? ((detail?.rows || []).find(r => r.id === chartId && chartMarketOf(r)) || null) : null;
   useEffect(() => { if (chartId && !chartRow) closeChart(); }, [chartId, chartRow]);
@@ -524,10 +529,10 @@ export default function MobileView({
                 <div style={{ marginTop: 4, fontSize: 13.5, color: C.sub }}>오늘 <span style={{ color: toneColor(detail.today) }}>{S(detail.today)}원</span></div>
               )}
               <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', background: C.card, borderRadius: 12, padding: '12px 0' }}>
-                {[['매입금액', detail?.holdInvest], ['종목 평가금액', detail?.holdEval], ['예수금', detail?.depositEval]].map(([label, v], i) => (
+                {[['매입금액', [W(detail?.holdInvest || 0)]], ['종목 평가금액', [W(detail?.holdEval || 0)]], ['예수금', depLines.length ? depLines.map(x => x[2]) : [W(0)]]].map(([label, vals], i) => (
                   <div key={label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minWidth: 0, borderLeft: i ? `1px solid ${C.line}` : 'none', padding: '0 4px' }}>
                     <span style={{ fontSize: 12.5, color: C.sub }}>{label}</span>
-                    <span style={{ fontSize: NUM_FS, fontWeight: 600, ...ELLIPSIS, maxWidth: '100%' }}>{W(v || 0)}</span>
+                    {vals.map((t, j) => <span key={j} data-card-val={label} style={{ fontSize: NUM_FS, fontWeight: 600, ...ELLIPSIS, maxWidth: '100%' }}>{t}</span>)}
                   </div>
                 ))}
               </div>
@@ -584,20 +589,16 @@ export default function MobileView({
                 <div style={{ padding: '28px 20px', textAlign: 'center', fontSize: 14, color: C.sub }}>보유 종목이 없습니다</div>
               )}
 
-              {/* 예수금 — 해외 계좌는 달러 예수금(원화 환산 · 달러)과 원화 예수금을 나눈 두 줄(사용자 요청 2026-12-04) · 그 밖은 한 줄 */}
-              {(activeAccountType === 'overseas'
-                ? [['달러 예수금', '원화 환산', detail?.depositUsdEval, hideAmounts ? MASK : fmtUsd(detail?.depositUsd || 0)], ['원화 예수금', '원화', detail?.depositKrw, '']]
-                : [['예수금', '원화', detail?.depositEval, '']]
-              ).map(([name, sub, v, usdText]) => (
+              {/* 예수금 — 해외 계좌는 달러 예수금(달러) · 원화 예수금(있을 때만, 원화) 따로 · 그 밖은 한 줄(depLines) */}
+              {depLines.map(([name, sub, text]) => (
                 <div key={name} data-deposit-row={name} style={{ display: 'grid', gridTemplateColumns: GRID, borderBottom: `1px solid ${C.line}` }}>
                   <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 16px', borderRight: `1px solid ${C.line}`, minWidth: 0 }}>
                     <span style={{ fontSize: 15, fontWeight: 600, ...ELLIPSIS }}>{name}</span>
                     <span style={{ fontSize: 13, color: C.sub }}>{sub}</span>
                   </div>
                   <div />
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 0', fontSize: NUM_FS, minWidth: 0 }}>
-                    <span style={{ ...ELLIPSIS, maxWidth: '100%' }}>{W(v || 0)}</span>
-                    {usdText ? <span style={{ ...ELLIPSIS, maxWidth: '100%' }}>{usdText}</span> : null}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '12px 8px 12px 0', fontSize: NUM_FS, minWidth: 0 }}>
+                    <span style={{ ...ELLIPSIS, maxWidth: '100%' }}>{text}</span>
                   </div>
                   <div />
                 </div>
