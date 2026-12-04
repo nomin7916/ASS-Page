@@ -306,15 +306,21 @@ export type MobileHoldingRow = {
   price: number; avg: number; usd: boolean; changeRate: number | null; today: number;
 };
 
-// 계좌 잔고 표 — usePortfolioData의 totals.calcPortfolio(PC 종목 표와 같은 행) 그대로. 예수금 행은 합쳐 맨 아래 한 줄.
+// 계좌 잔고 표 — usePortfolioData의 totals.calcPortfolio(PC 종목 표와 같은 행) 그대로. 예수금 행은 합쳐 맨 아래.
+// 해외 계좌 예수금은 달러·원화를 나눠 보인다(사용자 요청 2026-12-04): depositUsd = 달러 예수금(depositAmount) ·
+//   depositKrw = 원화 예수금(depositAmountKrw) · depositUsdEval = 달러 몫의 원화 환산(= depositEval − depositKrw — PC와 같은 depositRowEval 값에서 뺀다).
 export function mobileHoldingRows(calcPortfolio: any[], accountType: string) {
   const usd = accountType === 'overseas';
   const unit = accountType === 'gold' ? 'g' : accountType === 'crypto' ? '개' : '주';
-  let depositEval = 0, holdInvest = 0, holdEval = 0, today = 0, hasChange = false;
+  let depositEval = 0, depositUsd = 0, depositKrw = 0, holdInvest = 0, holdEval = 0, today = 0, hasChange = false;
   const rows: MobileHoldingRow[] = [];
   (calcPortfolio || []).forEach((it: any) => {
     if (!it) return;
-    if (it.type === 'deposit') { depositEval += num(it.evalAmount); return; }
+    if (it.type === 'deposit') {
+      depositEval += num(it.evalAmount);
+      if (usd) { depositUsd += num(it.depositAmount); depositKrw += num(it.depositAmountKrw); }
+      return;
+    }
     const kind: MobileHoldingRow['kind'] = it.type === 'fund' ? 'fund' : it.type === 'savings' ? 'savings' : it.isManualCash ? 'cash' : 'stock';
     const evalAmount = num(it.evalAmount);
     const invest = num(it.investAmount);
@@ -336,7 +342,7 @@ export function mobileHoldingRows(calcPortfolio: any[], accountType: string) {
       evalAmount, invest, price: num(it.currentPrice), avg, usd, changeRate: chg, today: dayPl,
     });
   });
-  return { rows, depositEval, holdInvest, holdEval, today, hasChange };
+  return { rows, depositEval, depositUsd, depositKrw, depositUsdEval: depositEval - depositKrw, holdInvest, holdEval, today, hasChange };
 }
 
 export type MobileRebalRow = {

@@ -584,15 +584,24 @@ export default function MobileView({
                 <div style={{ padding: '28px 20px', textAlign: 'center', fontSize: 14, color: C.sub }}>보유 종목이 없습니다</div>
               )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: GRID, borderBottom: `1px solid ${C.line}` }}>
-                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 16px', borderRight: `1px solid ${C.line}` }}>
-                  <span style={{ fontSize: 15, fontWeight: 600 }}>예수금</span>
-                  <span style={{ fontSize: 13, color: C.sub }}>{activeAccountType === 'overseas' ? '원화 환산' : '원화'}</span>
+              {/* 예수금 — 해외 계좌는 달러 예수금(원화 환산 · 달러)과 원화 예수금을 나눈 두 줄(사용자 요청 2026-12-04) · 그 밖은 한 줄 */}
+              {(activeAccountType === 'overseas'
+                ? [['달러 예수금', '원화 환산', detail?.depositUsdEval, hideAmounts ? MASK : fmtUsd(detail?.depositUsd || 0)], ['원화 예수금', '원화', detail?.depositKrw, '']]
+                : [['예수금', '원화', detail?.depositEval, '']]
+              ).map(([name, sub, v, usdText]) => (
+                <div key={name} data-deposit-row={name} style={{ display: 'grid', gridTemplateColumns: GRID, borderBottom: `1px solid ${C.line}` }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 16px', borderRight: `1px solid ${C.line}`, minWidth: 0 }}>
+                    <span style={{ fontSize: 15, fontWeight: 600, ...ELLIPSIS }}>{name}</span>
+                    <span style={{ fontSize: 13, color: C.sub }}>{sub}</span>
+                  </div>
+                  <div />
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 0', fontSize: NUM_FS, minWidth: 0 }}>
+                    <span style={{ ...ELLIPSIS, maxWidth: '100%' }}>{W(v || 0)}</span>
+                    {usdText ? <span style={{ ...ELLIPSIS, maxWidth: '100%' }}>{usdText}</span> : null}
+                  </div>
+                  <div />
                 </div>
-                <div />
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '12px 8px 12px 0', fontSize: NUM_FS }}>{W(detail?.depositEval || 0)}</div>
-                <div />
-              </div>
+              ))}
             </div>
 
             <div style={{ padding: '22px 20px 34px', textAlign: 'center', fontSize: 12.5, color: C.sub }}>
