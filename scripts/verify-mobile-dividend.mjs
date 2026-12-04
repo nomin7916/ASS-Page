@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// 휴대폰 「분배금」 검증 — 사용자 요청 2026-12-04(대시보드 투자수익 옆 · 시안 A: 예상 · 입금 · 과표).
+//   src/mobileDividend.ts 를 직접 import한다(미러 금지). 런타임이 .ts를 못 읽으면 단위 검사만 건너뛴다.
+//   ⚠️ 관리자·분배금 허용 사용자(feature3)만 · 숫자 = PC 분배금 현황·과표 계산기와 같은 함수 · 저장 = PC와 같은 App 핸들러.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+let pass = 0, fail = 0;
+const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}`); } };
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+
+let M = null;
+try { M = await import(pathToFileURL(join(ROOT, 'src/mobileDividend.ts')).href); }
+catch (e) {
+  const unsupported = e && (e.code === 'ERR_UNKNOWN_FILE_EXTENSION' || /Unknown file extension/.test(String(e.message)));
+  if (unsupported) console.log('  ⓘ 이 런타임은 .ts 직접 import를 지원하지 않아 단위 검사를 건너뜁니다.');
+  else { fail++; console.log(`  ✗ src/mobileDividend.ts 를 불러오지 못했습니다 — ${e && (e.code || e.message)}`); }
+}
+
+console.log('\n── 파트① 분배금 줄 고르기·묶기 ──');
+if (M) {
+  const exp = [
+    { portfolioId: 'a', code: '1', name: 'A', portfolioTitle: '계좌', isOverseas: false, monthData: Array.from({ length: 12 }, (_, i) => ({ amount: i === 2 ? 1000 : 0, isActual: i === 2, qty: 10, perShare: 100, payMD: '03/05' })) },
+    { portfolioId: 'a', code: '2', name: 'B', portfolioTitle: '계좌', isOverseas: false, monthData: Array.from({ length: 12 }, (_, i) => ({ amount: i === 2 ? 500 : i === 4 ? 700 : 0, isActual: false, qty: 5, perShare: 100, payMD: '03/02' })) },
+  ];
+  const act = [
+    { portfolioId: 'a', code: '1', name: 'A', isOverseas: false, monthData: Array.from({ length: 12 }, (_, i) => ({ hasManual: i === 2, amount: i === 2 ? 846 : 0, predicted: i === 2 ? 1000 : i === 5 ? 900 : 0, taxAmount: i === 2 ? 154 : undefined, yearMonth: `2026-${String(i + 1).padStart(2, '0')}` })) },
+  ];
+  ok('#D1 달 상태 = 입금 > 확정 > 예상 · 없으면 빈칸', M.divMonthTone(exp, act, 2) === 'paid' && M.divMonthTone(exp, [], 2) === 'sure' && M.divMonthTone(exp, [], 4) === 'plan' && M.divMonthTone(exp, act, 7) === '');
+  const ms = M.divMonthStocks(exp, act, 2);
+  ok('#D2 그 달 종목 = 지급일 순 · 입금한 종목은 세후(입금 칸 값 그대로)', ms.length === 2 && ms[0].code === '2' && ms[1].tone === 'paid' && ms[1].net === 846 && ms[0].net === null);
+  const g = M.divActualMonths(act, [], M.divShowMonths(2026, 2026, 5));
+  ok('#D3 입금 묶음 = 최근 달 먼저 · 넣은 칸/전체 · 안 넣은 칸은 예상 세전', g.length === 2 && g[0].mi === 5 && g[0].entered === 0 && g[0].rows[0].predicted === 900 && g[1].rows[0].net === 846 && g[1].rows[0].tax === 154);
+  ok('#D4 처음 펼칠 달 = 안 넣은 칸이 있는 가장 최근 달', M.divFirstOpen(g) === 5);
+  ok('#D5 보이는 달 = 올해는 이번 달까지 · 지난 해는 12달', M.divShowMonths(2026, 2026, 2).join() === '2,1,0' && M.divShowMonths(2025, 2026, 2).length === 12);
+  ok('#D6 금액 칸 = 빈칸은 미입력(null) · 0은 0(비과세) · 쉼표 허용', M.parseAmountInput('') === null && M.parseAmountInput('  ') === null && M.parseAmountInput('0') === 0 && M.parseAmountInput('1,234') === 1234);
+  ok('#D7 막대 = 0은 0 · 작아도 최소 높이', M.barHeights([0, 1, 100], 50).join() === '0,3,50');
+  ok('#D8 계좌 칩 = 전체 + 분배금 계좌', M.divAccountChips([{ id: 'x', title: '일반' }]).map(c => c.id).join() === 'all,x');
+  ok('#D9 과표 칩 = 과표 계산기가 있는 계좌(TAX_CALC_TYPES) · 계산기 종목이 있을 때만',
+    M.taxAccountChips([{ id: 'a', accountType: 'isa' }, { id: 'b', accountType: 'overseas' }, { id: 'c', accountType: 'pension' }], ['isa', 'pension'], p => (p.id === 'c' ? [] : [1])).map(c => c.id).join() === 'a');
+}
+
+console.log('\n── 파트② 과표 계산기 행 ──');
+if (M) {
+  const row = {
+    stock: { code: '458730', name: 'T' }, currentQty: 100,
+    sortedEventsWithAvg: [
+      { evt: { id: 'b', date: '2026-01-05', change: 100, purchasePrice: 10000, taxBasePrice: 10100 }, runningAvg: 10100, runningQty: 100, realized: { profit: null } },
+      { evt: { id: 's', date: '2026-03-10', change: -20, sellPrice: 11000, taxBasePrice: 10300 }, runningAvg: 10100, runningQty: 80, realized: { profit: 20000 } },
+      { evt: { id: 'n', date: '', change: 5, purchasePrice: 1 }, runningAvg: 9000, runningQty: 85, realized: { profit: null } },
+    ],
+    monthData: M.taxMonthYms(2026).map((ym, i) => ({ ym, exNum: i === 1 ? 10250 : 0, avgNum: 10100, monthQty: 100, taxBasePerShare: 150, expected: i === 1 ? 15000 : 0, anchorDate: i === 1 ? '2026-02-26' : '' })),
+    annualExpected: 15000,
+  };
+  const gs = M.taxCalcGroups(row);
+  ok('#X1 달별 묶음 = 일자 없음 먼저 · 그다음 최근 달', gs.map(g => g.ym).join() === ',2026-03,2026-02,2026-01');
+  ok('#X2 매도 행 = 손익(계산기 realized 그대로) · 배당 줄 = 그 달 배당 과표·예상 과세', gs[1].rows[0].kind === 'sell' && gs[1].rows[0].profit === 20000 && gs[2].rows[0].kind === 'div' && gs[2].rows[0].expected === 15000 && gs[2].expected === 15000);
+  ok('#X3 지금 평균 과표 = 오늘까지 매매 행의 마지막 러닝 평균', M.taxNowAvg(row, '2026-02-01') === 10100 && M.taxNowAvg(row, '2025-12-31') === 0);
+  const cards = M.taxCards([row], 1);
+  ok('#X4 과표 카드 = 그 달 칸(배당 과표·평균 과표·예상 과세) + 12달', cards[0].ex === 10250 && cards[0].avg === 10100 && cards[0].expected === 15000 && cards[0].bars.length === 12 && cards[0].annual === 15000);
+  const f = M.taxFormOf(row.sortedEventsWithAvg[1].evt, '2026-12-04');
+  ok('#X5 행 고치기 칸 = 매도·단가·과표기준가 그대로', f.side === 'sell' && f.qty === '20' && f.price === '11000' && f.taxBase === '10300');
+  const e = M.taxEventOf({ ...f, qty: '30' }, { id: 's', prevQty: 100, evt: row.sortedEventsWithAvg[1].evt });
+  ok('#X6 행 모양 = PC 계산기와 같다(매도 change 음수 · sellPrice · 매수 단가 칸 없음)', e.change === -30 && e.sellPrice === 11000 && !('purchasePrice' in e) && e.prevQty === 100 && e.taxBasePrice === 10300);
+  const b = M.taxEventOf({ side: 'buy', date: '2026-04-02', qty: '5', price: '', taxBase: '' }, { id: 'new', prevQty: 80 });
+  ok('#X7 새 매수 행 = purchasePrice · 빈 과표기준가는 0', b.change === 5 && b.purchasePrice === 0 && b.taxBasePrice === 0 && !('sellPrice' in b));
+  ok('#X8 바꾸기 = 같은 id면 그 자리 · 아니면 끝에 · 지우기', M.taxEventsWith([{ id: 'a' }, { id: 'b' }], { id: 'a', x: 1 })[0].x === 1 && M.taxEventsWith([{ id: 'a' }], { id: 'c' }).length === 2 && M.taxEventsWithout([{ id: 'a' }, { id: 'b' }], 'a').length === 1);
+  ok('#X9 행 넣기는 날짜·수량이 있어야', !M.taxFormOk({ side: 'buy', date: '', qty: '1' }) && !M.taxFormOk({ side: 'buy', date: '2026-01-01', qty: '0' }) && M.taxFormOk({ side: 'buy', date: '2026-01-01', qty: '1' }));
+  ok('#X10 배당 과표 칸 = 0 이하·빈칸은 지움(null)', M.parseExInput('') === null && M.parseExInput('0') === null && M.parseExInput('10,250') === 10250);
+}
+
+console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ──');
+{
+  const app = read('src/App.tsx');
+  const mv = read('src/components/MobileView.tsx');
+  const md = read('src/components/MobileDividend.tsx');
+  const lib = read('src/mobileDividend.ts');
+  const dst = read('src/components/DividendSummaryTable.tsx');
+  const ktm = read('src/components/KrEtfTaxMatrix.tsx');
+  ok('#W1 App = 관리자·feature3일 때만 div를 넘긴다(PC 분배금 현황과 같은 조건) · 아니면 null',
+    /div=\{\(authUser\.email\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \{[\s\S]{0,700}?\} : null\}/.test(app));
+  ok('#W2 App = PC와 같은 핸들러·같은 분배금 계좌·환율·휴장일·세율 이력',
+    /portfolios: allPortfoliosForDividend, usdkrw: marketIndicators\.usdkrw \|\| 1300, holidays: marketHolidays, dividendTaxHistory,/.test(app)
+    && /onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,/.test(app)
+    && /onAfterUsd: updatePortfolioActualAfterTaxUsd, onAfterKrw: updatePortfolioActualAfterTaxKrw,/.test(app)
+    && /onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,/.test(app));
+  ok('#W3 대시보드 「분배금」 단추는 div가 있을 때만 · 화면도 div·대시보드에서만',
+    /\{div && \(\s*<button type="button" aria-haspopup="dialog" onClick=\{openDividend\}/.test(mv) && />분배금<\/span>/.test(mv)
+    && /\{div && divOpen && showDashboard && \(/.test(mv) && /<ErrorBoundary label="분배금">/.test(mv));
+  ok('#W4 휴대폰 뒤로 가기 = 창 → 계산기 → 분배금 → 대시보드',
+    /if \(divBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState/.test(mv) && /divPushedRef\.current = false; setDivOpen\(false\); return;/.test(mv)
+    && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} return false; \};/.test(md));
+  ok('#W5 import = MobileDividend·ErrorBoundary 선언이 MobileView에 있다',
+    /^import MobileDividend from '\.\/MobileDividend';$/m.test(mv) && /^import ErrorBoundary from '\.\/ErrorBoundary';$/m.test(mv));
+  ok('#W6 숫자 = PC 함수 그대로(분배금 현황 7 · 과표 계산기 4)',
+    /from '\.\/DividendSummaryTable';/.test(md) && /from '\.\/KrEtfTaxMatrix';/.test(md)
+    && ['divPortfolios', 'buildExpectedDivRows', 'buildActualDivRows', 'buildExtraActualDivRows', 'buildCompactExpectedDivRows', 'buildCompactActualDivRows', 'divTabTotals', 'compactDivSums']
+      .every(n => new RegExp(`export function ${n}\\(`).test(dst) && new RegExp(`\\b${n}\\(`).test(md))
+    && ['taxCalcStocks', 'buildTaxStockRows', 'taxPrevQty', 'taxExpectedTotals'].every(n => new RegExp(`export function ${n}\\(`).test(ktm) && new RegExp(`\\b${n}\\(`).test(md)));
+  ok('#W7 PC 표·계산기도 같은 함수를 쓴다(따로 굴리지 않음)',
+    /useMemo\(\(\) => buildExpectedDivRows\(nonGoldPortfolios,/.test(dst) && /divTabTotals\(\{/.test(dst) && /compactDivSums\(/.test(dst)
+    && /const stockRows = buildTaxStockRows\(portfolio, krStocks, monthYms\);/.test(ktm) && /taxExpectedTotals\(stockRows, monthYms\)/.test(ktm) && /taxPrevQty\(portfolio, date, stockCode\)/.test(ktm));
+  ok('#W8 휴대폰은 세율·분배금을 새로 계산하지 않는다(15.4 기본 세율은 PC getTaxRate와 같은 자리만)',
+    !/\* ?0\.154|\/ ?100\)|perShare \*/.test(md) && (md.match(/15\.4/g) || []).length === 1 && !/\* ?0\.154/.test(lib));
+  ok('#W9 저장 = div 핸들러뿐(fetch·Drive·브라우저 저장소 0)',
+    !/fetch\(|localStorage|sessionStorage|saveDriveFile|setPortfolios/.test(md) && /div\.onActual\(/.test(md) && /div\.onTaxEvents\(/.test(md) && /div\.onTaxEx\(/.test(md));
+  ok('#W10 지난 해는 보기만(넣기 단추 없음)', /const canEdit = !isPastYear;/.test(md) && /if \(!canEdit \|\| row\.extra \|\| !row\.cur\) return;/.test(md) && /\{canEdit && \(\s*<div style=\{\{ position: 'absolute', left: 0, right: 0, bottom: 0/.test(md));
+  ok('#W11 사진 단추 = 카메라 기호 · 사진 맞추기 창(startPhoto)', /<Camera size=/.test(md) && !/ImagePlus/.test(md) && /onPhoto=\{\(pid\) => startPhoto\(pid\)\}/.test(mv));
+  ok('#W12 금액 숨김 = 금액·수량 가림', /const W = \(n\) => \(hideAmounts \? MASK : fmtWon\(n\)\);/.test(md) && /const Q = \(n\) => \(hideAmounts \? '••••' : fmtQty\(n\)\);/.test(md));
+  ok('#W13 mobileDividend.ts import 0', !/^import /m.test(lib));
+}
+
+console.log(`\n${fail ? '❌' : '✅'} verify:mobile-dividend — ${pass} 통과 / ${fail} 실패`);
+process.exit(fail ? 1 : 0);

@@ -165,113 +165,19 @@ const taxBaseHasData = (rec) => !!rec && (
   (rec.avgTaxBaseAdj && Object.keys(rec.avgTaxBaseAdj).length > 0)
 );
 
-export default function KrEtfTaxMatrix({
-  portfolio,
-  year,
-  updateTaxBaseEvents,
-  updateTaxBasePurchases,
-  updateTaxBaseSales,
-  updateTaxBaseExPrice,
-  updateTaxBaseAvgPrice,
-  updateTaxBaseAvgAdj,
-  onToggleTaxMonth = () => {},
-  deletePortfolioTaxData,
-  confirmDialog,
-  notify,
-  aiPhoto = false,
-}) {
-  const [expandedCode, setExpandedCode] = useState(null);
-  // 계산 규약·각주 펼침 — 기본은 접힘(사용자 요청 2026-08 "평소에는 숨기고 확인이 필요할 때만").
-  // ⚠️ 세션 로컬이다. Drive 저장 지점 0곳 — 뷰 선호도이고, 영속화하면 계좌 필드(hiddenTaxMonths)나
-  //    chartPrefs 5지점을 새로 걸어야 하는데 '?' 한 번 클릭으로 복구되는 상태라 값이 없다.
-  const [showTaxHelp, setShowTaxHelp] = useState(false);
-  // 평균 과표 계산기 월별 접기 — `${code}|${ym}` → 펼침 여부. 누른 적 없는 달은 taxMonthOpen 기본값(지난 달만 접힘).
-  // ⚠️ 세션 로컬이다(showTaxHelp와 같은 근거) — 기본값이 '지난 달 접힘'이라 저장하지 않아도 다시 열면 같은 모양이다.
-  const [calcMonthOpen, setCalcMonthOpen] = useState({});
-  // 계산기 '사진으로 넣기'(주문내역 사진 → AI가 읽어 바로 넣음 · 다른 방법 = AI 답 직접 붙여넣기) — 열린 종목 코드와 붙여넣은 글. 세션 로컬.
-  const [pasteFor, setPasteFor] = useState(null);
-  const [pasteText, setPasteText] = useState('');
-  // 'AI 부탁 문장 복사' 결과 — 'copied'(버튼 글씨로 확인) | 'manual'(클립보드 거부 → 문장을 보여 주고 직접 복사).
-  const [promptCopy, setPromptCopy] = useState('');
-  // 올린 주문내역 사진 [{file,url}](url=미리보기용 object URL). 세션 로컬·메모리만 — 줄여서 /api/tax-photo로 읽힐 뿐 저장하지 않는다.
-  // 읽기에 실패하면 남겨 둔다(다시 읽기 · '다른 방법'의 AI 앱으로 보내기에 쓴다).
-  const [pastePhotos, setPastePhotos] = useState([]);
-  // AI 앱으로 보내기 결과 'sent'|'cancel'|'fail'|'nosupport' · 클립보드 읽기 결과 'empty'|'fail' · 사진 고르기에서 뺀 것 안내
-  const [photoNote, setPhotoNote] = useState('');
-  const [clipNote, setClipNote] = useState('');
-  const [pickNote, setPickNote] = useState('');
-  const pasteBoxRef = useRef(null);
-  // 사진으로 넣기(사용자 요청 2026-11-24 — 사진만 올리면 AI가 읽고 바로 넣는다). 세션 로컬.
-  // phase: 'idle'|'shrink'|'read'|'apply'|'same'|'none'|'error'|'undone' · undo = 넣기 전 이벤트(되돌리기용)
-  const [photoRun, setPhotoRun] = useState({ phase: 'idle' });
-  const [pasteMore, setPasteMore] = useState(false);
-  const photoRunId = useRef(0);
-  const photoAbort = useRef(null);
-  // 읽는 사이(10~30초) 사용자가 다른 행을 고쳤을 수 있다 — 넣을 때는 그 순간의 이벤트로 계획을 다시 세운다.
-  const portfolioRef = useRef(portfolio);
-  portfolioRef.current = portfolio;
-  // 머리줄 「📷 사진 맡기기」(관리자 — Claude 예약 작업이 사진에서 종목을 찾아 읽음) 칸 펼침과 읽는 중 수. 세션 로컬.
-  const [photoJobsOpen, setPhotoJobsOpen] = useState(false);
-  const [photoJobsBadge, setPhotoJobsBadge] = useState({ waiting: 0, connected: false });
+// 과표 계산기 종목 = 국내 ETF + 삭제됐지만 과표 이력이 남은 코드(유령 행). PC 계산기와 휴대폰 분배금 「과표」가 함께 쓴다.
+export function taxCalcStocks(portfolio) {
+  const base = getKrEtfStocks(portfolio);
+  const inPortfolio = new Set(base.map(s => String(s.code)));
+  const nameMap = buildHeldNameMap(portfolio); // 삭제된 종목명은 보유 스냅샷에서 복원
+  const orphans = Object.entries(portfolio?.taxBaseHistory || {})
+    .filter(([code, rec]) => isKrCode(code) && !inPortfolio.has(String(code)) && taxBaseHasData(rec))
+    .map(([code]) => ({ code, name: nameMap[code] || '', quantity: 0, type: 'stock', __orphan: true }));
+  return [...base, ...orphans];
+}
 
-  // 가로 스크롤 시 '평균 과표 계산기'(확장 행)를 왼쪽에 고정(엑셀 틀 고정)하기 위해, 스크롤
-  // 컨테이너의 가시 폭을 측정해 sticky 패널 너비로 사용한다. 콜백 ref + ResizeObserver로
-  // 마운트/리사이즈 시점에 자동 갱신(초기 0이면 패널은 블록 기본폭으로 폴백).
-  const [viewportW, setViewportW] = useState(0);
-  const roRef = useRef(null);
-  const setScrollRef = useCallback((node) => {
-    if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
-    if (node && typeof ResizeObserver !== 'undefined') {
-      const update = () => setViewportW(node.clientWidth);
-      update();
-      roRef.current = new ResizeObserver(update);
-      roRef.current.observe(node);
-    }
-  }, []);
-
-  // 포트폴리오 종목 + 삭제됐지만 과표 이력이 남은 코드('삭제됨' 유령 행). 종목 삭제는 종목 행만
-  // 지우고 taxBaseHistory[code]는 계좌에 그대로 남으므로, 그 입력값을 계속 표시·편집하도록 노출한다.
-  const krStocks = useMemo(() => {
-    const base = getKrEtfStocks(portfolio);
-    const inPortfolio = new Set(base.map(s => String(s.code)));
-    const nameMap = buildHeldNameMap(portfolio); // 삭제된 종목명은 보유 스냅샷에서 복원
-    const orphans = Object.entries(portfolio?.taxBaseHistory || {})
-      .filter(([code, rec]) => isKrCode(code) && !inPortfolio.has(String(code)) && taxBaseHasData(rec))
-      .map(([code]) => ({ code, name: nameMap[code] || '', quantity: 0, type: 'stock', __orphan: true }));
-    return [...base, ...orphans];
-  }, [portfolio?.portfolio, portfolio?.taxBaseHistory, portfolio?.holdingSnapshots]);
-  // 사진 맡기기의 종목 후보 — Claude가 사진 속 종목 이름을 이 목록에서 찾는다(이 계좌의 국내 ETF · 과표 이력이 남은 삭제 종목 포함).
-  const photoCands = useMemo(() => krStocks.map(s => ({ code: String(s.code), name: s.name || '' })), [krStocks]);
-
-  if (!portfolio) return null;
-
-  if (krStocks.length === 0) {
-    return (
-      <div className="py-10 text-center text-xs text-gray-500">
-        한국 ETF 종목이 없습니다. 종목을 추가하면 과표 계산을 사용할 수 있습니다.
-      </div>
-    );
-  }
-
-  // 보는 연도(분배금 현황 연도 버튼). 매매 이벤트는 날짜로 이어지므로 평균 과표는 연도와 무관하게 누적된다.
-  const gridYear = year ? String(year) : CURRENT_YEAR;
-  const monthYms = MONTHS.map((_, i) => `${gridYear}-${String(i + 1).padStart(2, '0')}`);
-
-  // 월(0~11) 컬럼 숨기기 — 계좌별 hiddenTaxMonths. 표시 편의용이라 연합계·월별 합계 계산에는
-  // 영향을 주지 않고(전 12개월로 계산 유지) 렌더만 숨긴다. 종목 열/연합계/평균 과표 계산기는 숨김 대상 아님.
-  const hiddenTaxMonths = portfolio?.hiddenTaxMonths ?? [];
-  const isMonthHidden = (i) => hiddenTaxMonths.includes(i);
-  const visibleMonthCount = MONTHS.reduce((n, _, i) => n + (isMonthHidden(i) ? 0 : 1), 0);
-  const monthHideStrip = (i) => (
-    <div
-      className="absolute top-0 left-0 right-0 h-3 cursor-pointer z-10 hover:bg-indigo-400/25 transition-colors"
-      onClick={e => { e.stopPropagation(); onToggleTaxMonth(portfolio.id, i); }}
-      title="클릭하여 이 월 숨기기"
-    />
-  );
-
-  // 자산검증 스냅샷에서 전일 수량 조회
-  const lookupPrevQty = (date, stockCode) => {
+// 자산검증 스냅샷에서 전일 수량 조회 — 새 매매 행의 전일 수량(PC 계산기·휴대폰 행 넣기 공용)
+export function taxPrevQty(portfolio, date, stockCode) {
     if (!ISO_DATE.test(date)) return 0;
     const d = new Date(date);
     d.setDate(d.getDate() - 1);
@@ -279,8 +185,11 @@ export default function KrEtfTaxMatrix({
     const { items } = resolveHoldings(portfolio, prevDate);
     const item = (items || []).find(i => i.code === stockCode);
     return item ? safeNum(item.quantity) : 0;
-  };
+}
 
+// 계산기 종목 행(월별 배당 과표·평균 과표·예상 과세 · 매매 행 러닝 평균 · 매수·매도 요약) — PC 계산기와 휴대폰 분배금 「과표」의 단일 소스.
+// ⚠️ 휴대폰에서 같은 값을 따로 계산하지 말 것(src/mobileDividend.ts 머리말). 본문 들여쓰기는 옮기기 전 그대로(검증 가드가 글자로 본다).
+export function buildTaxStockRows(portfolio, krStocks, monthYms) {
   // 이벤트 목록에서 날짜순 정렬 + 누적 평균 과표(runningAvg) + 누적 평균 매입단가(runningBuyAvg) 계산.
   // ⚠️ runningBuyAvg는 **매도 실현손익의 기준단가**다. 별도 함수(computeRunningAvgPurchaseSnapshots)를
   //    쓰지 않고 이 루프에서 함께 뽑는 이유: 그 함수는 change===0 행을 제외하는데 여기는 유지하므로
@@ -535,11 +444,121 @@ export default function KrEtfTaxMatrix({
     const annualExpected = monthData.reduce((s, d) => s + d.expected, 0);
     return { stock, events, sortedEventsWithAvg, buySummary, sellSummary, avgBuy, purchases, sales, currentQty, curPrice, monthData, annualExpected, avgTaxBaseAdj };
   });
+  return stockRows;
+}
 
+// 월별·연간 예상 과세 합계(머리줄 「연간 예상 과세 합계」·합계 줄) — PC 계산기와 휴대폰 분배금 「과표」 공용.
+export function taxExpectedTotals(stockRows, monthYms) {
   const monthlyExpected = monthYms.map((_, i) =>
     stockRows.reduce((s, r) => s + (r.monthData[i].expected || 0), 0),
   );
   const grandExpected = monthlyExpected.reduce((s, v) => s + v, 0);
+  return { monthlyExpected, grandExpected };
+}
+
+export default function KrEtfTaxMatrix({
+  portfolio,
+  year,
+  updateTaxBaseEvents,
+  updateTaxBasePurchases,
+  updateTaxBaseSales,
+  updateTaxBaseExPrice,
+  updateTaxBaseAvgPrice,
+  updateTaxBaseAvgAdj,
+  onToggleTaxMonth = () => {},
+  deletePortfolioTaxData,
+  confirmDialog,
+  notify,
+  aiPhoto = false,
+}) {
+  const [expandedCode, setExpandedCode] = useState(null);
+  // 계산 규약·각주 펼침 — 기본은 접힘(사용자 요청 2026-08 "평소에는 숨기고 확인이 필요할 때만").
+  // ⚠️ 세션 로컬이다. Drive 저장 지점 0곳 — 뷰 선호도이고, 영속화하면 계좌 필드(hiddenTaxMonths)나
+  //    chartPrefs 5지점을 새로 걸어야 하는데 '?' 한 번 클릭으로 복구되는 상태라 값이 없다.
+  const [showTaxHelp, setShowTaxHelp] = useState(false);
+  // 평균 과표 계산기 월별 접기 — `${code}|${ym}` → 펼침 여부. 누른 적 없는 달은 taxMonthOpen 기본값(지난 달만 접힘).
+  // ⚠️ 세션 로컬이다(showTaxHelp와 같은 근거) — 기본값이 '지난 달 접힘'이라 저장하지 않아도 다시 열면 같은 모양이다.
+  const [calcMonthOpen, setCalcMonthOpen] = useState({});
+  // 계산기 '사진으로 넣기'(주문내역 사진 → AI가 읽어 바로 넣음 · 다른 방법 = AI 답 직접 붙여넣기) — 열린 종목 코드와 붙여넣은 글. 세션 로컬.
+  const [pasteFor, setPasteFor] = useState(null);
+  const [pasteText, setPasteText] = useState('');
+  // 'AI 부탁 문장 복사' 결과 — 'copied'(버튼 글씨로 확인) | 'manual'(클립보드 거부 → 문장을 보여 주고 직접 복사).
+  const [promptCopy, setPromptCopy] = useState('');
+  // 올린 주문내역 사진 [{file,url}](url=미리보기용 object URL). 세션 로컬·메모리만 — 줄여서 /api/tax-photo로 읽힐 뿐 저장하지 않는다.
+  // 읽기에 실패하면 남겨 둔다(다시 읽기 · '다른 방법'의 AI 앱으로 보내기에 쓴다).
+  const [pastePhotos, setPastePhotos] = useState([]);
+  // AI 앱으로 보내기 결과 'sent'|'cancel'|'fail'|'nosupport' · 클립보드 읽기 결과 'empty'|'fail' · 사진 고르기에서 뺀 것 안내
+  const [photoNote, setPhotoNote] = useState('');
+  const [clipNote, setClipNote] = useState('');
+  const [pickNote, setPickNote] = useState('');
+  const pasteBoxRef = useRef(null);
+  // 사진으로 넣기(사용자 요청 2026-11-24 — 사진만 올리면 AI가 읽고 바로 넣는다). 세션 로컬.
+  // phase: 'idle'|'shrink'|'read'|'apply'|'same'|'none'|'error'|'undone' · undo = 넣기 전 이벤트(되돌리기용)
+  const [photoRun, setPhotoRun] = useState({ phase: 'idle' });
+  const [pasteMore, setPasteMore] = useState(false);
+  const photoRunId = useRef(0);
+  const photoAbort = useRef(null);
+  // 읽는 사이(10~30초) 사용자가 다른 행을 고쳤을 수 있다 — 넣을 때는 그 순간의 이벤트로 계획을 다시 세운다.
+  const portfolioRef = useRef(portfolio);
+  portfolioRef.current = portfolio;
+  // 머리줄 「📷 사진 맡기기」(관리자 — Claude 예약 작업이 사진에서 종목을 찾아 읽음) 칸 펼침과 읽는 중 수. 세션 로컬.
+  const [photoJobsOpen, setPhotoJobsOpen] = useState(false);
+  const [photoJobsBadge, setPhotoJobsBadge] = useState({ waiting: 0, connected: false });
+
+  // 가로 스크롤 시 '평균 과표 계산기'(확장 행)를 왼쪽에 고정(엑셀 틀 고정)하기 위해, 스크롤
+  // 컨테이너의 가시 폭을 측정해 sticky 패널 너비로 사용한다. 콜백 ref + ResizeObserver로
+  // 마운트/리사이즈 시점에 자동 갱신(초기 0이면 패널은 블록 기본폭으로 폴백).
+  const [viewportW, setViewportW] = useState(0);
+  const roRef = useRef(null);
+  const setScrollRef = useCallback((node) => {
+    if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
+    if (node && typeof ResizeObserver !== 'undefined') {
+      const update = () => setViewportW(node.clientWidth);
+      update();
+      roRef.current = new ResizeObserver(update);
+      roRef.current.observe(node);
+    }
+  }, []);
+
+  // 포트폴리오 종목 + 삭제됐지만 과표 이력이 남은 코드('삭제됨' 유령 행). 종목 삭제는 종목 행만
+  // 지우고 taxBaseHistory[code]는 계좌에 그대로 남으므로, 그 입력값을 계속 표시·편집하도록 노출한다.
+  const krStocks = useMemo(() => taxCalcStocks(portfolio), [portfolio?.portfolio, portfolio?.taxBaseHistory, portfolio?.holdingSnapshots]);
+  // 사진 맡기기의 종목 후보 — Claude가 사진 속 종목 이름을 이 목록에서 찾는다(이 계좌의 국내 ETF · 과표 이력이 남은 삭제 종목 포함).
+  const photoCands = useMemo(() => krStocks.map(s => ({ code: String(s.code), name: s.name || '' })), [krStocks]);
+
+  if (!portfolio) return null;
+
+  if (krStocks.length === 0) {
+    return (
+      <div className="py-10 text-center text-xs text-gray-500">
+        한국 ETF 종목이 없습니다. 종목을 추가하면 과표 계산을 사용할 수 있습니다.
+      </div>
+    );
+  }
+
+  // 보는 연도(분배금 현황 연도 버튼). 매매 이벤트는 날짜로 이어지므로 평균 과표는 연도와 무관하게 누적된다.
+  const gridYear = year ? String(year) : CURRENT_YEAR;
+  const monthYms = MONTHS.map((_, i) => `${gridYear}-${String(i + 1).padStart(2, '0')}`);
+
+  // 월(0~11) 컬럼 숨기기 — 계좌별 hiddenTaxMonths. 표시 편의용이라 연합계·월별 합계 계산에는
+  // 영향을 주지 않고(전 12개월로 계산 유지) 렌더만 숨긴다. 종목 열/연합계/평균 과표 계산기는 숨김 대상 아님.
+  const hiddenTaxMonths = portfolio?.hiddenTaxMonths ?? [];
+  const isMonthHidden = (i) => hiddenTaxMonths.includes(i);
+  const visibleMonthCount = MONTHS.reduce((n, _, i) => n + (isMonthHidden(i) ? 0 : 1), 0);
+  const monthHideStrip = (i) => (
+    <div
+      className="absolute top-0 left-0 right-0 h-3 cursor-pointer z-10 hover:bg-indigo-400/25 transition-colors"
+      onClick={e => { e.stopPropagation(); onToggleTaxMonth(portfolio.id, i); }}
+      title="클릭하여 이 월 숨기기"
+    />
+  );
+
+  // 자산검증 스냅샷에서 전일 수량 조회
+  const lookupPrevQty = (date, stockCode) => taxPrevQty(portfolio, date, stockCode);
+
+  const stockRows = buildTaxStockRows(portfolio, krStocks, monthYms);
+
+  const { monthlyExpected, grandExpected } = taxExpectedTotals(stockRows, monthYms);
 
   // ── 이벤트 CRUD ─────────────────────────────────────────────────────────────
   const persistEvents = (code, next) => updateTaxBaseEvents(portfolio.id, code, next);

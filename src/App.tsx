@@ -6115,6 +6115,12 @@ export default function App() {
             compStocks={compStocks}
             stockHistoryMap={stockHistoryMap}
             marketIndices={marketIndices}
+            div={(authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? {
+              portfolios: allPortfoliosForDividend, usdkrw: marketIndicators.usdkrw || 1300, holidays: marketHolidays, dividendTaxHistory,
+              onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,
+              onAfterUsd: updatePortfolioActualAfterTaxUsd, onAfterKrw: updatePortfolioActualAfterTaxKrw,
+              onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,
+            } : null}
           />
         </ErrorBoundary>
       )}

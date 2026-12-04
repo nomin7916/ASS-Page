@@ -17,6 +17,8 @@ import { cleanNum } from '../utils';
 import { detectMarket } from '../watchlistQuote';
 import MobileStockChart from './MobileStockChart';
 import MobileReturnChart from './MobileReturnChart';
+import MobileDividend from './MobileDividend';
+import ErrorBoundary from './ErrorBoundary';
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 // 종목명 칸은 미래에셋처럼 약 38% — 나머지 세 칸은 숫자 길이에 맞춰(평가금액 9자리까지 한 줄)
@@ -52,6 +54,7 @@ export default function MobileView({
   onRefresh, isLoading, onPcView, onLogout,
   rebalanceData, rebalExtraQty, rebalSettings, trades,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
+  div,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -60,6 +63,7 @@ export default function MobileView({
   const [openRow, setOpenRow] = useState('');
   const [chartId, setChartId] = useState('');   // 종목 차트 화면(잔고 줄 id) — MobileStockChart
   const [retOpen, setRetOpen] = useState(false);   // 대시보드 「투자수익」 화면 — MobileReturnChart
+  const [divOpen, setDivOpen] = useState(false);   // 대시보드 「분배금」 화면 — MobileDividend(관리자·feature3만 — App이 div를 넘길 때만)
   const [rebal, setRebal] = useState(false);
   const scrollRef = useRef(null);
   const metaOrigRef = useRef(null);
@@ -93,11 +97,20 @@ export default function MobileView({
   const ignorePopRef = useRef(false);
   const chartPushedRef = useRef(false);   // 종목 차트 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 차트 → 잔고
   const retPushedRef = useRef(false);     // 「투자수익」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 투자수익 → 대시보드
+  const divPushedRef = useRef(false);     // 「분배금」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 계산기 → 분배금 → 대시보드
+  const divBackRef = useRef(null);
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
       if (chartPushedRef.current) { chartPushedRef.current = false; setChartId(''); return; }
       if (retPushedRef.current) { retPushedRef.current = false; setRetOpen(false); return; }
+      if (divPushedRef.current) {
+        if (divBackRef.current?.()) {
+          try { window.history.pushState(window.history.state, ''); } catch { divPushedRef.current = false; }
+          return;
+        }
+        divPushedRef.current = false; setDivOpen(false); return;
+      }
       if (!pushedRef.current) return;
       pushedRef.current = false;
       setSheet('');
@@ -148,6 +161,21 @@ export default function MobileView({
     setRetOpen(false);
     if (retPushedRef.current) {
       retPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  };
+  // 대시보드 「분배금」 → 예상 · 입금 · 과표(사용자 요청 2026-12-04 · 시안 A) — PC 분배금 현황과 같은 함수·같은 저장
+  const openDividend = () => {
+    setDivOpen(true);
+    if (!divPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); divPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  const closeDividend = () => {
+    setDivOpen(false);
+    if (divPushedRef.current) {
+      divPushedRef.current = false;
       ignorePopRef.current = true;
       try { window.history.back(); } catch { ignorePopRef.current = false; }
     }
@@ -363,6 +391,14 @@ export default function MobileView({
                 </span>
                 <span style={{ fontSize: 15, fontWeight: 500 }}>투자수익</span>
               </button>
+              {div && (
+                <button type="button" aria-haspopup="dialog" onClick={openDividend} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                  <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><circle cx="9" cy="9" r="5.5" /><path d="M15.6 9.6a5.5 5.5 0 1 1-6 6" /><path d="M9 6.8v4.4M7.4 9h3.2" /></svg>
+                  </span>
+                  <span style={{ fontSize: 15, fontWeight: 500 }}>분배금</span>
+                </button>
+              )}
             </div>
 
             <div style={{ margin: '16px 20px 10px', padding: 4, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4, background: C.chip, borderRadius: 16 }}>
@@ -572,6 +608,13 @@ export default function MobileView({
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}
           totalPrincipal={intTotals?.totalPrincipal || 0} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeReturns} />
+      )}
+      {div && divOpen && showDashboard && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text, overflowY: 'auto' }}>
+          <ErrorBoundary label="분배금">
+            <MobileDividend C={C} hideAmounts={hideAmounts} div={div} onClose={closeDividend} onPhoto={(pid) => startPhoto(pid)} backRef={divBackRef} />
+          </ErrorBoundary>
+        </div>
       )}
       </div>
 

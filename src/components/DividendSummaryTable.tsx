@@ -427,6 +427,483 @@ function DividendLinkBar({ links, onChange, note }) {
   );
 }
 
+// 분배금 현황 계좌 — 금현물 제외 · 삭제 계좌 제외(지난 연도 보기는 그 해 말일 뒤 삭제된 계좌 포함). PC 표·휴대폰 분배금 공용.
+export function divPortfolios(portfolios, viewYear, isPastYear) {
+  return (portfolios || []).filter(p => p.accountType !== 'gold'
+    && (!p.deletedAt || (isPastYear && String(p.deletedAt) > `${viewYear}-12-31`)));
+}
+
+// 월 예상 분배금 종목 행 — PC 표와 휴대폰 분배금 「예상」의 단일 소스(⚠️ 휴대폰에서 따로 계산하지 말 것).
+export function buildExpectedDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear, todayKST }) {
+  const result = [];
+  nonGoldPortfolios.forEach(pf => {
+    const divHistory = pf.dividendHistory || {};
+    const isOverseas = pf.accountType === 'overseas';
+    const fxRate = isOverseas ? usdkrw : 1;
+    const exHistoryAll = pf.dividendExDate || {};
+    const actualDiv = pf.actualDividend || {};
+    const actualDivUsd = pf.actualDividendUsd || {};
+    const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
+    holdingsForYear(pf, viewYear, isPastYear).forEach(item => {
+      if (!getCodeType(item.code, pf)) return;
+      const baseQty = cleanNum(item.quantity);
+      if (!baseQty) return;
+      const pred = divHistory[item.code] ? buildMonthPrediction(divHistory[item.code]) : {};
+      const exHistory = exHistoryAll[item.code] || {};
+      const codeActual = isOverseas ? (actualDivUsd[item.code] || {}) : (actualDiv[item.code] || {});
+      // 지급월 기준 재배치 (저장 키는 배당락월 유지)
+      const slots = buildPaySlots(divHistory[item.code], exHistory, hol, viewYear);
+      const monthData = slots.map((srcs) => {
+        if (!srcs.length) {
+          return {
+            amount: 0, amountUsd: 0, isActual: false, qty: baseQty, perShare: 0,
+            qtyBackCalc: false, qtyRecord: false, qtyDate: '', exMD: '', payMD: '', exPredicted: false, yearMonth: '', srcCount: 0,
+          };
+        }
+        let amountUsd = 0;
+        const parts = srcs.map(s => {
+          // 수량: 실지급액이 입력된 달은 (실지급액 ÷ 주당분배금) 역산 → 공시된 분배금은 공시일 보유 수량 → 그 외 지금 수량
+          const actualAmt = codeActual[s.exYm];
+          const backCalc = actualAmt > 0 && s.perShare > 0;
+          const rq = backCalc ? null : srcDividendQty(pf, item.code, s, divHistory[item.code], baseQty, todayKST, hol);
+          const q = backCalc ? Math.round(actualAmt / s.perShare) : rq.qty;
+          const aUsd = s.perShare * q;
+          amountUsd += aUsd;
+          return { ...s, q, _w: aUsd, backCalc, recordQty: rq?.source === 'record', qtyDate: rq?.qtyDate || '' };
+        });
+        const dom = pickDominant(parts);
+        const isActual = srcs.some(s => !s.exPredicted && !!divHistory[item.code]?.[s.exYm]);
+        return {
+          amount: amountUsd * fxRate, amountUsd: isOverseas ? amountUsd : 0, isActual,
+          qty: dom.q, perShare: dom.perShare, qtyBackCalc: dom.backCalc, qtyRecord: dom.recordQty, qtyDate: dom.qtyDate,
+          exMD: fmtMD(dom.exDateRaw), payMD: fmtMD(dom.payDateRaw), exPredicted: dom.exPredicted,
+          yearMonth: dom.exYm, srcCount: parts.length,
+        };
+      });
+      result.push({
+        portfolioTitle: pf.title || pf.name || '계좌',
+        portfolioId: pf.id,
+        code: item.code,
+        name: item.name,
+        qty: baseQty,
+        isOverseas,
+        cadence: classifyCadence(divHistory[item.code], exHistory, hol),
+        hasDivData: Object.keys(pred).length > 0,
+        monthData,
+        // 종목별 분배율의 분모(USD). ⚠️ 해외는 `item.investAmount`(원화 잔존값 가능 → ≈1,390배 오염)가
+        // 아니라 반드시 `overseasInvestAmount`(investAmountUsd ?? 매입가×수량)를 쓴다.
+        investUsd: isOverseas ? overseasInvestAmount(item) : 0,
+        annual: monthData.reduce((s, d) => s + d.amount, 0),
+        annualUsd: isOverseas ? monthData.reduce((s, d) => s + d.amountUsd, 0) : 0,
+      });
+    });
+  });
+  return result;
+}
+
+// 월 입금 내역 종목 행(예상값 + 사용자 입력) — PC 표와 휴대폰 분배금 「입금」의 단일 소스.
+export function buildActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear, todayKST, compact }) {
+  const result = [];
+  nonGoldPortfolios.forEach(pf => {
+    const divHistory = pf.dividendHistory || {};
+    const actualDividend = pf.actualDividend || {};
+    const actualDividendUsd = pf.actualDividendUsd || {};
+    const actualDividendQty = pf.actualDividendQty || {};
+    const isOverseas = pf.accountType === 'overseas';
+    const taxRate = pf.dividendTaxRate ?? 15.4;
+    const exHistoryAll = pf.dividendExDate || {};
+    const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
+    const orphanNameMap = buildHeldNameMap(pf);
+    const yearItems = holdingsForYear(pf, viewYear, isPastYear);
+    const orphanItems = getDividendOrphanCodes(pf, yearItems).map(code => ({ code, name: orphanNameMap[code] || '', quantity: 0, __orphan: true }));
+    [...yearItems, ...orphanItems].forEach(item => {
+      if (!getCodeType(item.code, pf)) return;
+      const qty = cleanNum(item.quantity);
+      if (!qty && !item.__orphan) return;
+      const pred = divHistory[item.code] ? buildMonthPrediction(divHistory[item.code]) : {};
+      const codeQtyOv = actualDividendQty[item.code] || {};
+      // 지급월 기준 재배치 (저장 키는 배당락월 유지)
+      const slots = buildPaySlots(divHistory[item.code], exHistoryAll[item.code] || {}, hol, viewYear);
+      const fbExYms = buildFallbackExYms(slots, viewYear);
+      const monthData = slots.map((slotSrcs, payIdx) => {
+        // 예상 분배금 슬롯이 없어도 사용자가 실수령액을 직접 기록할 수 있도록
+        // 충돌 없는 폴백 배당락 키를 가진 합성 소스를 사용한다. 단 예측 분배금은
+        // 표시하지 않으므로(빈 셀) perShare=0 — 사용자가 입력해야만 값이 표시된다.
+        const srcs = slotSrcs.length ? slotSrcs : [{
+          exYm: fbExYms[payIdx],
+          exMonthIdx: Number(fbExYms[payIdx].slice(5, 7)) - 1,
+          perShare: 0,
+          exDateRaw: '', payDateRaw: '', exPredicted: false,
+        }];
+        if (isOverseas) {
+          const codeActualUsd = actualDividendUsd[item.code] || {};
+          const codeAfterTaxUsd = (pf.actualAfterTaxUsd || {})[item.code] || {};
+          const codeAfterTaxKrw = (pf.actualAfterTaxKrw || {})[item.code] || {};
+          let grossUsd = 0, grossKrw = 0, afterTaxUsd = 0, afterTaxKrw = 0, effectiveTaxKrw = 0, taxKrwManual = 0, calcQty = 0;
+          let hasManualGross = false, hasManualAfterTax = false;
+          const parts = srcs.map(s => {
+            const ek = s.exYm;
+            const tkm = (pf.dividendTaxAmounts || {})[item.code]?.[ek] || 0;
+            const hmg = ek in codeActualUsd;
+            const sAfterUsd = codeAfterTaxUsd[ek];
+            const sAfterKrw = codeAfterTaxKrw[ek];
+            const hmat = sAfterUsd != null || sAfterKrw != null;
+            let gUsd, gKrw, etk;
+            if (hmat) {
+              const atKrw = sAfterKrw != null ? sAfterKrw : Math.round((sAfterUsd || 0) * usdkrw);
+              etk = tkm > 0 ? tkm : (taxRate > 0 && taxRate < 100 ? Math.round(atKrw * taxRate / (100 - taxRate)) : 0);
+              gKrw = atKrw + etk;
+              gUsd = gKrw / (usdkrw || 1);
+            } else if (hmg) {
+              gUsd = codeActualUsd[ek];
+              gKrw = Math.round(gUsd * usdkrw);
+              etk = tkm > 0 ? tkm : (taxRate > 0 ? Math.round(gKrw * taxRate / 100) : 0);
+            } else {
+              gUsd = s.perShare * qty;
+              gKrw = Math.round(gUsd * usdkrw);
+              etk = 0;
+            }
+            const autoAfterUsd = gUsd * (1 - taxRate / 100);
+            const atUsd = sAfterUsd != null ? sAfterUsd : autoAfterUsd;
+            const atKrw = sAfterKrw != null ? sAfterKrw : Math.round(atUsd * usdkrw);
+            const cq = (s.perShare > 0 && gUsd > 0) ? Math.round(gUsd / s.perShare) : 0;
+            grossUsd += gUsd; grossKrw += gKrw; afterTaxUsd += atUsd; afterTaxKrw += atKrw;
+            effectiveTaxKrw += etk; taxKrwManual += tkm; calcQty += cq;
+            if (hmg) hasManualGross = true;
+            if (hmat) hasManualAfterTax = true;
+            return { ...s, _w: gKrw };
+          });
+          const dom = pickDominant(parts);
+          const overrideQty = codeQtyOv[dom.exYm];
+          return { grossUsd, grossKrw, afterTaxUsd, afterTaxKrw, hasManualGross, hasManualAfterTax, hasManual: hasManualGross || hasManualAfterTax, taxKrwManual, effectiveTaxKrw, yearMonth: dom.exYm, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0 };
+        } else {
+          const codeActual = actualDividend[item.code] || {};
+          let amount = 0, predicted = 0, calcQty = 0, taxSum = 0, hasManual = false, taxAny = false;
+          const parts = srcs.map(s => {
+            const ek = s.exYm;
+            const cm = ek in codeActual;
+            // 예상값(입력 전 기본값)도 월 예상 분배금과 같은 수량 — 공시된 분배금은 공시일 보유 수량.
+            // 유령 행(삭제 종목)은 종전대로 0주(예상값을 새로 만들지 않는다 — 실입력만 보여 준다).
+            const predS = s.perShare * (item.__orphan ? qty : srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol).qty);
+            const amtS = cm ? codeActual[ek] : predS;
+            const taxS = (pf.dividendTaxAmounts || {})[item.code]?.[ek];
+            const gS = amtS + (taxS || 0);
+            const cqS = (s.perShare > 0 && gS > 0) ? Math.round(gS / s.perShare) : 0;
+            amount += amtS; predicted += predS; calcQty += cqS;
+            if (cm) hasManual = true;
+            if (taxS != null) { taxSum += taxS; taxAny = true; }
+            return { ...s, _w: amtS };
+          });
+          const dom = pickDominant(parts);
+          const overrideQty = codeQtyOv[dom.exYm];
+          // 평균 과표 조정 상태 — 사용자가 입력한 실제 과세금과 과표 계산 탭의 평균 과표가
+          // 어긋나면 역산값을 여기서 보여 준다(적용은 과표 계산 탭에서).
+          // ⚠️ 판정·역산은 resolveAvgAdjState(=avgTaxBaseAdjNeeded) 공유 함수가 한다 — 여기서
+          //    산식을 손복제하면 같은 달에 두 화면이 다른 값을 제시한다.
+          // ⚠️ 키는 지배 소스의 배당락월(dom.exYm)이다. 한 지급월에 2건이 합산된 셀이어도
+          //    조정은 그 exYm 하나의 저장값(배당과표·과세금)만 보므로 합산과 무관하게 정확하다.
+          // ⚠️ 과표 계산 탭 그리드는 **올해 12개월만** 그리므로, 전년 배당락월(직전연도 12월
+          //    배당락 → 올해 1월 지급분)은 적용 버튼이 화면에 존재하지 않는다. 그런데도 제안을
+          //    띄우면 "적용은 과표 계산 탭에서" 안내가 갈 곳 없는 거짓말이 된다 → 제안은 끄고,
+          //    이미 적용된 조정의 배지만 남긴다(해제는 계산기 확장 행의 조정 목록에서).
+          // ⚠️ 통합(compact) 뷰는 조정 UI를 렌더하지 않는데도 이 memo는 계좌×종목×12개월 전부
+          //    돌아간다 — resolveAvgAdjState는 과세금이 입력된 달에서 전체 이벤트 스냅샷을
+          //    만들므로, 안 쓸 결과를 위해 그 비용을 치를 이유가 없다.
+          const avgAdjRaw = compact ? null : resolveAvgAdjState(pf, item.code, dom.exYm);
+          const avgAdj = (avgAdjRaw && !String(dom.exYm).startsWith(String(viewYear)))
+            ? { ...avgAdjRaw, showSuggest: false }
+            : avgAdjRaw;
+          return { amount, amountUsd: 0, predicted, hasManual, yearMonth: dom.exYm, taxAmount: taxAny ? taxSum : null, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0, avgAdj, srcCount: parts.length };
+        }
+      });
+      result.push({
+        portfolioTitle: pf.title || pf.name || '계좌',
+        portfolioId: pf.id,
+        code: item.code,
+        name: item.name,
+        qty,
+        isOverseas,
+        isOrphan: !!item.__orphan,
+        cadence: classifyCadence(divHistory[item.code], exHistoryAll[item.code] || {}, hol),
+        hasDivData: Object.keys(pred).length > 0,
+        monthData,
+        // 종목별 분배율의 분모(USD). ⚠️ 해외는 `item.investAmount`(원화 잔존값 가능 → ≈1,390배 오염)가
+        // 아니라 반드시 `overseasInvestAmount`를 쓴다. 유령 행(__orphan)은 필드가 없어 0 → '-'로 표시.
+        investUsd: isOverseas ? overseasInvestAmount(item) : 0,
+        annual: isOverseas
+          ? monthData.reduce((s, d) => s + (d.hasManual ? d.grossKrw : 0), 0)
+          : monthData.reduce((s, d) => s + (d.hasManual ? d.amount : 0), 0),
+        annualUsd: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.grossUsd : 0), 0) : 0,
+        annualAfterKrw: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.afterTaxKrw : 0), 0) : 0,
+        annualAfterUsd: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.afterTaxUsd : 0), 0) : 0,
+      });
+    });
+  });
+  return result;
+}
+
+// 수동 추가 행(포트폴리오에서 제거된 종목의 과거 배당금 기록) — PC 표·휴대폰 공용.
+export function buildExtraActualDivRows(nonGoldPortfolios, { viewYear }) {
+  const result = [];
+  nonGoldPortfolios.forEach(pf => {
+    const isOverseas = pf.accountType === 'overseas';
+    (pf.extraDividendRows || []).forEach(row => {
+      const monthData = Array.from({ length: 12 }, (_, i) => {
+        const mo = String(i + 1).padStart(2, '0');
+        const yearMonth = `${viewYear}-${mo}`;
+        const entry = row.monthData?.[yearMonth] || {};
+        return { yearMonth, afterTaxUsd: entry.afterTaxUsd || 0, afterTaxKrw: entry.afterTaxKrw || 0, taxKrw: entry.taxKrw || 0 };
+      });
+      result.push({
+        portfolioId: pf.id,
+        rowId: row.id,
+        code: row.code || '',
+        name: row.name || '',
+        isOverseas,
+        isExtra: true,
+        monthData,
+        annualAfterKrw: monthData.reduce((s, d) => s + d.afterTaxKrw, 0),
+        annualTaxKrw: monthData.reduce((s, d) => s + d.taxKrw, 0),
+        annualAfterUsd: isOverseas ? monthData.reduce((s, d) => s + d.afterTaxUsd, 0) : 0,
+      });
+    });
+  });
+  return result;
+}
+
+// 통합(compact) 계좌별 월 예상 합계 — PC 통합 대시보드 분배금과 휴대폰 분배금 「전체」 공용.
+export function buildCompactExpectedDivRows(nonGoldPortfolios, { dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST }) {
+  return nonGoldPortfolios.map(pf => {
+    const divHistory = pf.dividendHistory || {};
+    const isOverseas = pf.accountType === 'overseas';
+    const fxRate = isOverseas ? usdkrw : 1;
+    const taxRate = pf.dividendTaxRate ?? 15.4;
+    const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
+    const monthData = Array.from({ length: 12 }, () => ({ amount: 0, amountUsd: 0, taxKrw: 0, hasActual: false }));
+    holdingsForYear(pf, viewYear, isPastYear).forEach(item => {
+      if (!getCodeType(item.code, pf)) return;
+      const qty = cleanNum(item.quantity);
+      if (!qty) return;
+      const exH = (pf.dividendExDate || {})[item.code] || {};
+      const slots = buildPaySlots(divHistory[item.code], exH, hol, viewYear);
+      slots.forEach((srcs, pi) => {
+        srcs.forEach(s => {
+          const perShareUsd = s.perShare || 0;
+          // 계좌 합계도 종목 표와 같은 수량 — 공시된 분배금은 공시일 보유 수량
+          const q = srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol).qty;
+          if (isOverseas) monthData[pi].amountUsd += perShareUsd * q;
+          const grossKrw = perShareUsd * q * fxRate;
+          monthData[pi].amount += grossKrw;
+          const taxRec = !isOverseas && dividendTaxHistory?.[item.code]?.records?.[s.exYm];
+          monthData[pi].taxKrw += taxRec && q > 0
+            ? Math.round(taxRec.perShareTaxableBase * q * taxRate / 100)
+            : Math.round(grossKrw * taxRate / 100);
+          if (!s.exPredicted && !!divHistory[item.code]?.[s.exYm]) monthData[pi].hasActual = true;
+        });
+      });
+    });
+    monthData.forEach(d => { if (!isOverseas) d.amountUsd = 0; });
+    const annual = monthData.reduce((s, d) => s + d.amount, 0);
+    const annualUsd = isOverseas ? monthData.reduce((s, d) => s + d.amountUsd, 0) : 0;
+    const annualTax = monthData.reduce((s, d) => s + d.taxKrw, 0);
+    return { portfolioId: pf.id, portfolioTitle: pf.title || pf.name || '계좌', rowColor: pf.rowColor || '', isOverseas, monthData, annual, annualUsd, annualTax };
+  }).filter(row => row.annual > 0);
+}
+
+// 통합(compact) 계좌별 월 입금 합계 — PC 통합 대시보드 분배금과 휴대폰 분배금 「전체」 공용.
+export function buildCompactActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear }) {
+  return nonGoldPortfolios.map(pf => {
+    const divHistory = pf.dividendHistory || {};
+    const actualDividend = pf.actualDividend || {};
+    const actualDividendUsd = pf.actualDividendUsd || {};
+    const isOverseas = pf.accountType === 'overseas';
+    const taxRate = pf.dividendTaxRate ?? 15.4;
+    const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
+    // 종목별 지급월 슬롯 1회 산출 (저장 키는 배당락월 유지). 삭제된 종목의 유령 코드도 포함 —
+    // 그 계좌 월별/연간 합계에 과거 실입금이 계속 반영되도록(수량 없이 절대 입력값 사용).
+    const yearItems = holdingsForYear(pf, viewYear, isPastYear);
+    const orphanItems = getDividendOrphanCodes(pf, yearItems).map(code => ({ code, quantity: 0, __orphan: true }));
+    const stockSlots = [...yearItems, ...orphanItems].map(item => {
+      if (!getCodeType(item.code, pf)) return null;
+      const qty = cleanNum(item.quantity);
+      if (!qty && !item.__orphan) return null;
+      const exH = (pf.dividendExDate || {})[item.code] || {};
+      const slots = buildPaySlots(divHistory[item.code], exH, hol, viewYear);
+      return { code: item.code, slots, fbExYms: buildFallbackExYms(slots, viewYear) };
+    }).filter(Boolean);
+    const monthData = Array.from({ length: 12 }, (_, i) => {
+      const mo = String(i + 1).padStart(2, '0');
+      const yearMonth = `${viewYear}-${mo}`;
+      if (isOverseas) {
+        let pfAfterUsd = 0, pfAfterKrw = 0, pfHasActual = false;
+        stockSlots.forEach(({ code, slots, fbExYms }) => {
+          const codeActualUsd = actualDividendUsd[code] || {};
+          const codeAfterTaxUsd = (pf.actualAfterTaxUsd || {})[code] || {};
+          const codeAfterTaxKrw = (pf.actualAfterTaxKrw || {})[code] || {};
+          (slots[i].length ? slots[i] : [{ exYm: fbExYms[i] }]).forEach(s => {
+            const ek = s.exYm;
+            const hasManualGross = ek in codeActualUsd;
+            const storedAfterUsd = codeAfterTaxUsd[ek];
+            const storedAfterKrw = codeAfterTaxKrw[ek];
+            const hasManualAfterTax = storedAfterUsd != null || storedAfterKrw != null;
+            if (!hasManualGross && !hasManualAfterTax) return;
+            pfHasActual = true;
+            let afterUsd, afterKrw;
+            if (hasManualAfterTax) {
+              afterUsd = storedAfterUsd != null ? storedAfterUsd : (storedAfterKrw != null && usdkrw > 0 ? storedAfterKrw / usdkrw : 0);
+              afterKrw = storedAfterKrw != null ? storedAfterKrw : Math.round(afterUsd * usdkrw);
+            } else {
+              const grossUsd = codeActualUsd[ek];
+              afterUsd = grossUsd * (1 - taxRate / 100);
+              afterKrw = Math.round(afterUsd * usdkrw);
+            }
+            pfAfterUsd += afterUsd;
+            pfAfterKrw += afterKrw;
+          });
+        });
+        let extraAfterUsd = 0, extraAfterKrw = 0, extraHasActual = false;
+        (pf.extraDividendRows || []).forEach(row => {
+          const entry = row.monthData?.[yearMonth] || {};
+          const atKrw = entry.afterTaxKrw || 0;
+          extraAfterUsd += entry.afterTaxUsd || 0;
+          extraAfterKrw += atKrw;
+          if ((entry.afterTaxUsd || 0) > 0 || atKrw > 0) extraHasActual = true;
+        });
+        const totalAfterKrw = pfAfterKrw + extraAfterKrw;
+        const hasActual = pfHasActual || extraHasActual;
+        const taxKrw = (hasActual && taxRate > 0 && taxRate < 100)
+          ? Math.round(totalAfterKrw * taxRate / (100 - taxRate))
+          : 0;
+        return { amount: totalAfterKrw, amountUsd: pfAfterUsd + extraAfterUsd, taxKrw, yearMonth, hasActual };
+      } else {
+        let amount = 0, taxKrw = 0, hasManual = false;
+        stockSlots.forEach(({ code, slots, fbExYms }) => {
+          const codeActual = actualDividend[code] || {};
+          (slots[i].length ? slots[i] : [{ exYm: fbExYms[i] }]).forEach(s => {
+            const ek = s.exYm;
+            if (!(ek in codeActual)) return;
+            amount += codeActual[ek];
+            taxKrw += (pf.dividendTaxAmounts || {})[code]?.[ek] || 0;
+            hasManual = true;
+          });
+        });
+        amount += (pf.extraDividendRows || []).reduce((s, row) => {
+          const entry = row.monthData?.[yearMonth] || {};
+          return s + (entry.afterTaxKrw || 0);
+        }, 0);
+        if ((pf.extraDividendRows || []).some(row => ((row.monthData?.[yearMonth] || {}).afterTaxKrw || 0) > 0)) hasManual = true;
+        taxKrw += (pf.extraDividendRows || []).reduce((s, row) => {
+          const entry = row.monthData?.[yearMonth] || {};
+          return s + (entry.taxKrw || 0);
+        }, 0);
+        return { amount, amountUsd: 0, taxKrw, yearMonth, hasManual };
+      }
+    });
+    const annual = isOverseas
+      ? monthData.reduce((s, d) => s + (d.hasActual ? d.amount : 0), 0)
+      : monthData.reduce((s, d) => s + (d.hasManual ? d.amount : 0), 0);
+    const annualUsd = isOverseas ? monthData.reduce((s, d) => s + (d.hasActual ? d.amountUsd : 0), 0) : 0;
+    const annualTax = isOverseas
+      ? monthData.reduce((s, d) => s + (d.hasActual ? (d.taxKrw || 0) : 0), 0)
+      : monthData.reduce((s, d) => s + (d.hasManual ? (d.taxKrw || 0) : 0), 0);
+    return { portfolioId: pf.id, portfolioTitle: pf.title || pf.name || '계좌', rowColor: pf.rowColor || '', isOverseas, monthData, annual, annualUsd, annualTax };
+  }).filter(row => row.annual > 0);
+}
+
+// 계좌 보기 월·연간 합계(월 예상 세전·과세 · 월 입금 세전·세후·과세) — PC 표 머리·합계 줄과 휴대폰 분배금이 같은 값을 쓴다.
+export function divTabTotals({ expectedRows, actualRows, extraActualRows, getTaxRate, dividendTaxHistory }) {
+  // ── 월 예상 분배금 탭 totals ──
+  const monthlyTotals = Array.from({ length: 12 }, (_, i) =>
+    expectedRows.reduce((sum, row) => sum + row.monthData[i].amount, 0)
+  );
+  const annualTotal = monthlyTotals.reduce((s, v) => s + v, 0);
+  const monthlyTaxTotals = Array.from({ length: 12 }, (_, i) => {
+    return expectedRows.reduce((sum, row) => {
+      const rate = getTaxRate(row.portfolioId);
+      const taxRec = dividendTaxHistory?.[row.code]?.records?.[row.monthData[i].yearMonth];
+      const mQty = row.monthData[i].qty;
+      if (taxRec && mQty > 0) {
+        return sum + Math.round(taxRec.perShareTaxableBase * mQty * rate / 100);
+      }
+      return sum + Math.round(row.monthData[i].amount * rate / 100);
+    }, 0);
+  });
+  const annualTaxTotal = monthlyTaxTotals.reduce((s, v) => s + v, 0);
+  const monthlyUsdTotals = Array.from({ length: 12 }, (_, i) =>
+    expectedRows.filter(r => r.isOverseas).reduce((sum, row) => sum + row.monthData[i].amountUsd, 0)
+  );
+  const annualUsdTotal = monthlyUsdTotals.reduce((s, v) => s + v, 0);
+  const monthlyUsdTaxTotals = Array.from({ length: 12 }, (_, i) =>
+    expectedRows.filter(r => r.isOverseas).reduce((sum, row) => {
+      const rate = getTaxRate(row.portfolioId);
+      return sum + row.monthData[i].amountUsd * rate / 100;
+    }, 0)
+  );
+  const annualUsdTaxTotal = monthlyUsdTaxTotals.reduce((s, v) => s + v, 0);
+
+  // ── 월 입금 내역 탭 totals (수동 추가 행 포함) ──
+  const actualHasOverseas = actualRows.some(r => r.isOverseas) || extraActualRows.some(r => r.isOverseas);
+
+  const actualMonthlyGrossKrw = Array.from({ length: 12 }, (_, i) =>
+    actualRows.reduce((s, r) => {
+      if (r.isOverseas) return s + (r.monthData[i].hasManual ? r.monthData[i].grossKrw : 0);
+      const d = r.monthData[i];
+      return s + (d.hasManual ? d.amount + (d.taxAmount || 0) : 0);
+    }, 0) +
+    extraActualRows.reduce((s, r) => s + r.monthData[i].afterTaxKrw + (r.monthData[i].taxKrw || 0), 0)
+  );
+  const actualMonthlyGrossUsd = Array.from({ length: 12 }, (_, i) =>
+    actualRows.filter(r => r.isOverseas).reduce((s, r) => s + (r.monthData[i].hasManual ? r.monthData[i].grossUsd : 0), 0) +
+    extraActualRows.filter(r => r.isOverseas).reduce((s, r) => s + r.monthData[i].afterTaxUsd, 0)
+  );
+  const actualMonthlyAfterKrw = Array.from({ length: 12 }, (_, i) =>
+    actualRows.reduce((s, r) => {
+      if (r.isOverseas) return s + (r.monthData[i].hasManual ? r.monthData[i].afterTaxKrw : 0);
+      const d = r.monthData[i];
+      return s + (d.hasManual ? d.amount : 0);
+    }, 0) +
+    extraActualRows.reduce((s, r) => s + r.monthData[i].afterTaxKrw, 0)
+  );
+  const actualMonthlyAfterUsd = Array.from({ length: 12 }, (_, i) =>
+    actualRows.filter(r => r.isOverseas).reduce((s, r) => s + (r.monthData[i].hasManual ? r.monthData[i].afterTaxUsd : 0), 0) +
+    extraActualRows.filter(r => r.isOverseas).reduce((s, r) => s + r.monthData[i].afterTaxUsd, 0)
+  );
+  const actualAnnualGrossKrw = actualMonthlyGrossKrw.reduce((s, v) => s + v, 0);
+  const actualAnnualGrossUsd = actualMonthlyGrossUsd.reduce((s, v) => s + v, 0);
+  const actualAnnualAfterKrw = actualMonthlyAfterKrw.reduce((s, v) => s + v, 0);
+  const actualAnnualAfterUsd = actualMonthlyAfterUsd.reduce((s, v) => s + v, 0);
+  const actualMonthlyTaxTotals = Array.from({ length: 12 }, (_, i) =>
+    actualRows.filter(r => !r.isOverseas).reduce((s, r) => {
+      const d = r.monthData[i];
+      if (!d.hasManual) return s;
+      return s + (d.taxAmount || 0);
+    }, 0) +
+    extraActualRows.filter(r => !r.isOverseas).reduce((s, r) => s + (r.monthData[i].taxKrw || 0), 0)
+  );
+  const actualAnnualTaxTotal = actualMonthlyTaxTotals.reduce((s, v) => s + v, 0);
+
+  const actualMonthlyOverseasTaxKrw = Array.from({ length: 12 }, (_, i) =>
+    actualRows.filter(r => r.isOverseas).reduce((s, r) => {
+      const d = r.monthData[i];
+      return s + (d.hasManual ? (d.effectiveTaxKrw || 0) : 0);
+    }, 0)
+  );
+  const actualAnnualOverseasTaxKrw = actualMonthlyOverseasTaxKrw.reduce((s, v) => s + v, 0);
+  return { monthlyTotals, annualTotal, monthlyTaxTotals, annualTaxTotal, monthlyUsdTotals, annualUsdTotal, monthlyUsdTaxTotals, annualUsdTaxTotal, actualHasOverseas, actualMonthlyGrossKrw, actualMonthlyGrossUsd, actualMonthlyAfterKrw, actualMonthlyAfterUsd, actualAnnualGrossKrw, actualAnnualGrossUsd, actualAnnualAfterKrw, actualAnnualAfterUsd, actualMonthlyTaxTotals, actualAnnualTaxTotal, actualMonthlyOverseasTaxKrw, actualAnnualOverseasTaxKrw };
+}
+
+// 통합(compact) 행 합계 — 분리과세 계좌(dividendSeparateTax)는 뺀다. monthly = 월 금액 · monthlyTax = 월 과세(taxKrw) · annualTax = 행의 연간 과세 합.
+// PC 통합 분배금 머리·합계 줄과 휴대폰 분배금 「전체」가 같은 값을 쓴다.
+export function compactDivSums(rows, isSeparate) {
+  const live = (rows || []).filter(r => !isSeparate(r.portfolioId));
+  return {
+    monthly: Array.from({ length: 12 }, (_, i) => live.reduce((sum, row) => sum + row.monthData[i].amount, 0)),
+    monthlyTax: Array.from({ length: 12 }, (_, i) => live.reduce((s, r) => s + (r.monthData[i].taxKrw || 0), 0)),
+    annual: live.reduce((s, r) => s + r.annual, 0),
+    annualTax: live.reduce((sum, row) => sum + (row.annualTax || 0), 0),
+  };
+}
+
 export default function DividendSummaryTable({ portfolios, updatePortfolioDividendHistory, updatePortfolioActualDividend, updatePortfolioActualDividendUsd, updatePortfolioActualDividendQty, updatePortfolioDividendTaxRate, updatePortfolioDividendSeparateTax, updatePortfolioDividendTaxAmount, updatePortfolioActualAfterTaxUsd, updatePortfolioActualAfterTaxKrw, addPortfolioExtraRow, updatePortfolioExtraRowCode, deletePortfolioExtraRow, updatePortfolioExtraRowMonth, updateTaxBaseEvents, updateTaxBasePurchases, updateTaxBaseSales, updateTaxBaseExPrice, updateTaxBaseAvgPrice, updateTaxBaseAvgAdj, onToggleTaxMonth, hiddenMonths = { expected: [], actual: [] }, onToggleHiddenMonth, deletePortfolioDividendData, deletePortfolioTaxData, confirmDialog, notify, compact = false, usdkrw = 1300, dividendTaxHistory = {}, onDividendTaxHistoryUpdate, holidays = { kr: [], us: [] }, dividendLinks = [], setDividendLinks, dividendLinksNote = null, onExpand, cardWindowOpen, aiPhoto = false }) {
   const [activeTab, setActiveTab] = useState('expected');
   const [loading, setLoading] = useState(false);
@@ -471,11 +948,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
 
   // 삭제 계좌는 분배금 현황(통합 compact)에서 제외 — 데이터는 계좌에 보존(복원 시 재노출).
   // 단 지난 연도 보기에서는 그 해 말일 뒤에 삭제된 계좌가 그 해엔 있었으므로 포함한다.
-  const nonGoldPortfolios = useMemo(() =>
-    (portfolios || []).filter(p => p.accountType !== 'gold'
-      && (!p.deletedAt || (isPastYear && String(p.deletedAt) > `${viewYear}-12-31`))),
-    [portfolios, viewYear, isPastYear]
-  );
+  const nonGoldPortfolios = useMemo(() => divPortfolios(portfolios, viewYear, isPastYear), [portfolios, viewYear, isPastYear]);
 
   // Fix: 셀 identity(code+monthIdx+field)가 바뀔 때만 focus/select 실행
   const editingCellKey = editingCell
@@ -518,213 +991,10 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
   }, [nonGoldPortfolios, updatePortfolioDividendHistory]);
 
   // 월 예상 분배금 rows
-  const expectedRows = useMemo(() => {
-    const result = [];
-    nonGoldPortfolios.forEach(pf => {
-      const divHistory = pf.dividendHistory || {};
-      const isOverseas = pf.accountType === 'overseas';
-      const fxRate = isOverseas ? usdkrw : 1;
-      const exHistoryAll = pf.dividendExDate || {};
-      const actualDiv = pf.actualDividend || {};
-      const actualDivUsd = pf.actualDividendUsd || {};
-      const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
-      holdingsForYear(pf, viewYear, isPastYear).forEach(item => {
-        if (!getCodeType(item.code, pf)) return;
-        const baseQty = cleanNum(item.quantity);
-        if (!baseQty) return;
-        const pred = divHistory[item.code] ? buildMonthPrediction(divHistory[item.code]) : {};
-        const exHistory = exHistoryAll[item.code] || {};
-        const codeActual = isOverseas ? (actualDivUsd[item.code] || {}) : (actualDiv[item.code] || {});
-        // 지급월 기준 재배치 (저장 키는 배당락월 유지)
-        const slots = buildPaySlots(divHistory[item.code], exHistory, hol, viewYear);
-        const monthData = slots.map((srcs) => {
-          if (!srcs.length) {
-            return {
-              amount: 0, amountUsd: 0, isActual: false, qty: baseQty, perShare: 0,
-              qtyBackCalc: false, qtyRecord: false, qtyDate: '', exMD: '', payMD: '', exPredicted: false, yearMonth: '', srcCount: 0,
-            };
-          }
-          let amountUsd = 0;
-          const parts = srcs.map(s => {
-            // 수량: 실지급액이 입력된 달은 (실지급액 ÷ 주당분배금) 역산 → 공시된 분배금은 공시일 보유 수량 → 그 외 지금 수량
-            const actualAmt = codeActual[s.exYm];
-            const backCalc = actualAmt > 0 && s.perShare > 0;
-            const rq = backCalc ? null : srcDividendQty(pf, item.code, s, divHistory[item.code], baseQty, todayKST, hol);
-            const q = backCalc ? Math.round(actualAmt / s.perShare) : rq.qty;
-            const aUsd = s.perShare * q;
-            amountUsd += aUsd;
-            return { ...s, q, _w: aUsd, backCalc, recordQty: rq?.source === 'record', qtyDate: rq?.qtyDate || '' };
-          });
-          const dom = pickDominant(parts);
-          const isActual = srcs.some(s => !s.exPredicted && !!divHistory[item.code]?.[s.exYm]);
-          return {
-            amount: amountUsd * fxRate, amountUsd: isOverseas ? amountUsd : 0, isActual,
-            qty: dom.q, perShare: dom.perShare, qtyBackCalc: dom.backCalc, qtyRecord: dom.recordQty, qtyDate: dom.qtyDate,
-            exMD: fmtMD(dom.exDateRaw), payMD: fmtMD(dom.payDateRaw), exPredicted: dom.exPredicted,
-            yearMonth: dom.exYm, srcCount: parts.length,
-          };
-        });
-        result.push({
-          portfolioTitle: pf.title || pf.name || '계좌',
-          portfolioId: pf.id,
-          code: item.code,
-          name: item.name,
-          qty: baseQty,
-          isOverseas,
-          cadence: classifyCadence(divHistory[item.code], exHistory, hol),
-          hasDivData: Object.keys(pred).length > 0,
-          monthData,
-          // 종목별 분배율의 분모(USD). ⚠️ 해외는 `item.investAmount`(원화 잔존값 가능 → ≈1,390배 오염)가
-          // 아니라 반드시 `overseasInvestAmount`(investAmountUsd ?? 매입가×수량)를 쓴다.
-          investUsd: isOverseas ? overseasInvestAmount(item) : 0,
-          annual: monthData.reduce((s, d) => s + d.amount, 0),
-          annualUsd: isOverseas ? monthData.reduce((s, d) => s + d.amountUsd, 0) : 0,
-        });
-      });
-    });
-    return result;
-  }, [nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear, todayKST]);
+  const expectedRows = useMemo(() => buildExpectedDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear, todayKST }), [nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear, todayKST]);
 
   // 월 입금 내역 rows — 예상값 기반 + 사용자 직접 입력 override
-  const actualRows = useMemo(() => {
-    const result = [];
-    nonGoldPortfolios.forEach(pf => {
-      const divHistory = pf.dividendHistory || {};
-      const actualDividend = pf.actualDividend || {};
-      const actualDividendUsd = pf.actualDividendUsd || {};
-      const actualDividendQty = pf.actualDividendQty || {};
-      const isOverseas = pf.accountType === 'overseas';
-      const taxRate = pf.dividendTaxRate ?? 15.4;
-      const exHistoryAll = pf.dividendExDate || {};
-      const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
-      const orphanNameMap = buildHeldNameMap(pf);
-      const yearItems = holdingsForYear(pf, viewYear, isPastYear);
-      const orphanItems = getDividendOrphanCodes(pf, yearItems).map(code => ({ code, name: orphanNameMap[code] || '', quantity: 0, __orphan: true }));
-      [...yearItems, ...orphanItems].forEach(item => {
-        if (!getCodeType(item.code, pf)) return;
-        const qty = cleanNum(item.quantity);
-        if (!qty && !item.__orphan) return;
-        const pred = divHistory[item.code] ? buildMonthPrediction(divHistory[item.code]) : {};
-        const codeQtyOv = actualDividendQty[item.code] || {};
-        // 지급월 기준 재배치 (저장 키는 배당락월 유지)
-        const slots = buildPaySlots(divHistory[item.code], exHistoryAll[item.code] || {}, hol, viewYear);
-        const fbExYms = buildFallbackExYms(slots, viewYear);
-        const monthData = slots.map((slotSrcs, payIdx) => {
-          // 예상 분배금 슬롯이 없어도 사용자가 실수령액을 직접 기록할 수 있도록
-          // 충돌 없는 폴백 배당락 키를 가진 합성 소스를 사용한다. 단 예측 분배금은
-          // 표시하지 않으므로(빈 셀) perShare=0 — 사용자가 입력해야만 값이 표시된다.
-          const srcs = slotSrcs.length ? slotSrcs : [{
-            exYm: fbExYms[payIdx],
-            exMonthIdx: Number(fbExYms[payIdx].slice(5, 7)) - 1,
-            perShare: 0,
-            exDateRaw: '', payDateRaw: '', exPredicted: false,
-          }];
-          if (isOverseas) {
-            const codeActualUsd = actualDividendUsd[item.code] || {};
-            const codeAfterTaxUsd = (pf.actualAfterTaxUsd || {})[item.code] || {};
-            const codeAfterTaxKrw = (pf.actualAfterTaxKrw || {})[item.code] || {};
-            let grossUsd = 0, grossKrw = 0, afterTaxUsd = 0, afterTaxKrw = 0, effectiveTaxKrw = 0, taxKrwManual = 0, calcQty = 0;
-            let hasManualGross = false, hasManualAfterTax = false;
-            const parts = srcs.map(s => {
-              const ek = s.exYm;
-              const tkm = (pf.dividendTaxAmounts || {})[item.code]?.[ek] || 0;
-              const hmg = ek in codeActualUsd;
-              const sAfterUsd = codeAfterTaxUsd[ek];
-              const sAfterKrw = codeAfterTaxKrw[ek];
-              const hmat = sAfterUsd != null || sAfterKrw != null;
-              let gUsd, gKrw, etk;
-              if (hmat) {
-                const atKrw = sAfterKrw != null ? sAfterKrw : Math.round((sAfterUsd || 0) * usdkrw);
-                etk = tkm > 0 ? tkm : (taxRate > 0 && taxRate < 100 ? Math.round(atKrw * taxRate / (100 - taxRate)) : 0);
-                gKrw = atKrw + etk;
-                gUsd = gKrw / (usdkrw || 1);
-              } else if (hmg) {
-                gUsd = codeActualUsd[ek];
-                gKrw = Math.round(gUsd * usdkrw);
-                etk = tkm > 0 ? tkm : (taxRate > 0 ? Math.round(gKrw * taxRate / 100) : 0);
-              } else {
-                gUsd = s.perShare * qty;
-                gKrw = Math.round(gUsd * usdkrw);
-                etk = 0;
-              }
-              const autoAfterUsd = gUsd * (1 - taxRate / 100);
-              const atUsd = sAfterUsd != null ? sAfterUsd : autoAfterUsd;
-              const atKrw = sAfterKrw != null ? sAfterKrw : Math.round(atUsd * usdkrw);
-              const cq = (s.perShare > 0 && gUsd > 0) ? Math.round(gUsd / s.perShare) : 0;
-              grossUsd += gUsd; grossKrw += gKrw; afterTaxUsd += atUsd; afterTaxKrw += atKrw;
-              effectiveTaxKrw += etk; taxKrwManual += tkm; calcQty += cq;
-              if (hmg) hasManualGross = true;
-              if (hmat) hasManualAfterTax = true;
-              return { ...s, _w: gKrw };
-            });
-            const dom = pickDominant(parts);
-            const overrideQty = codeQtyOv[dom.exYm];
-            return { grossUsd, grossKrw, afterTaxUsd, afterTaxKrw, hasManualGross, hasManualAfterTax, hasManual: hasManualGross || hasManualAfterTax, taxKrwManual, effectiveTaxKrw, yearMonth: dom.exYm, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0 };
-          } else {
-            const codeActual = actualDividend[item.code] || {};
-            let amount = 0, predicted = 0, calcQty = 0, taxSum = 0, hasManual = false, taxAny = false;
-            const parts = srcs.map(s => {
-              const ek = s.exYm;
-              const cm = ek in codeActual;
-              // 예상값(입력 전 기본값)도 월 예상 분배금과 같은 수량 — 공시된 분배금은 공시일 보유 수량.
-              // 유령 행(삭제 종목)은 종전대로 0주(예상값을 새로 만들지 않는다 — 실입력만 보여 준다).
-              const predS = s.perShare * (item.__orphan ? qty : srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol).qty);
-              const amtS = cm ? codeActual[ek] : predS;
-              const taxS = (pf.dividendTaxAmounts || {})[item.code]?.[ek];
-              const gS = amtS + (taxS || 0);
-              const cqS = (s.perShare > 0 && gS > 0) ? Math.round(gS / s.perShare) : 0;
-              amount += amtS; predicted += predS; calcQty += cqS;
-              if (cm) hasManual = true;
-              if (taxS != null) { taxSum += taxS; taxAny = true; }
-              return { ...s, _w: amtS };
-            });
-            const dom = pickDominant(parts);
-            const overrideQty = codeQtyOv[dom.exYm];
-            // 평균 과표 조정 상태 — 사용자가 입력한 실제 과세금과 과표 계산 탭의 평균 과표가
-            // 어긋나면 역산값을 여기서 보여 준다(적용은 과표 계산 탭에서).
-            // ⚠️ 판정·역산은 resolveAvgAdjState(=avgTaxBaseAdjNeeded) 공유 함수가 한다 — 여기서
-            //    산식을 손복제하면 같은 달에 두 화면이 다른 값을 제시한다.
-            // ⚠️ 키는 지배 소스의 배당락월(dom.exYm)이다. 한 지급월에 2건이 합산된 셀이어도
-            //    조정은 그 exYm 하나의 저장값(배당과표·과세금)만 보므로 합산과 무관하게 정확하다.
-            // ⚠️ 과표 계산 탭 그리드는 **올해 12개월만** 그리므로, 전년 배당락월(직전연도 12월
-            //    배당락 → 올해 1월 지급분)은 적용 버튼이 화면에 존재하지 않는다. 그런데도 제안을
-            //    띄우면 "적용은 과표 계산 탭에서" 안내가 갈 곳 없는 거짓말이 된다 → 제안은 끄고,
-            //    이미 적용된 조정의 배지만 남긴다(해제는 계산기 확장 행의 조정 목록에서).
-            // ⚠️ 통합(compact) 뷰는 조정 UI를 렌더하지 않는데도 이 memo는 계좌×종목×12개월 전부
-            //    돌아간다 — resolveAvgAdjState는 과세금이 입력된 달에서 전체 이벤트 스냅샷을
-            //    만들므로, 안 쓸 결과를 위해 그 비용을 치를 이유가 없다.
-            const avgAdjRaw = compact ? null : resolveAvgAdjState(pf, item.code, dom.exYm);
-            const avgAdj = (avgAdjRaw && !String(dom.exYm).startsWith(String(viewYear)))
-              ? { ...avgAdjRaw, showSuggest: false }
-              : avgAdjRaw;
-            return { amount, amountUsd: 0, predicted, hasManual, yearMonth: dom.exYm, taxAmount: taxAny ? taxSum : null, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0, avgAdj, srcCount: parts.length };
-          }
-        });
-        result.push({
-          portfolioTitle: pf.title || pf.name || '계좌',
-          portfolioId: pf.id,
-          code: item.code,
-          name: item.name,
-          qty,
-          isOverseas,
-          isOrphan: !!item.__orphan,
-          cadence: classifyCadence(divHistory[item.code], exHistoryAll[item.code] || {}, hol),
-          hasDivData: Object.keys(pred).length > 0,
-          monthData,
-          // 종목별 분배율의 분모(USD). ⚠️ 해외는 `item.investAmount`(원화 잔존값 가능 → ≈1,390배 오염)가
-          // 아니라 반드시 `overseasInvestAmount`를 쓴다. 유령 행(__orphan)은 필드가 없어 0 → '-'로 표시.
-          investUsd: isOverseas ? overseasInvestAmount(item) : 0,
-          annual: isOverseas
-            ? monthData.reduce((s, d) => s + (d.hasManual ? d.grossKrw : 0), 0)
-            : monthData.reduce((s, d) => s + (d.hasManual ? d.amount : 0), 0),
-          annualUsd: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.grossUsd : 0), 0) : 0,
-          annualAfterKrw: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.afterTaxKrw : 0), 0) : 0,
-          annualAfterUsd: isOverseas ? monthData.reduce((s, d) => s + (d.hasManual ? d.afterTaxUsd : 0), 0) : 0,
-        });
-      });
-    });
-    return result;
-  }, [nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear, todayKST]);
+  const actualRows = useMemo(() => buildActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear, todayKST, compact }), [nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear, todayKST]);
 
   // ── 거래내역 「분배금 입금」 사진(사용자 요청 2026-12-02 — 입금 날짜에 그 종목의 분배금·세금·세후 금액) ──
   // 프로그램 읽기(PP-OCRv5 · 사진은 기기 밖으로 나가지 않음) → parseOcrDividends → planDivPhoto → 바로 넣기 + 「되돌리기」.
@@ -895,173 +1165,12 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
   };
 
   // 수동 추가 행 (포트폴리오에서 제거된 종목의 과거 배당금 기록용)
-  const extraActualRows = useMemo(() => {
-    const result = [];
-    nonGoldPortfolios.forEach(pf => {
-      const isOverseas = pf.accountType === 'overseas';
-      (pf.extraDividendRows || []).forEach(row => {
-        const monthData = Array.from({ length: 12 }, (_, i) => {
-          const mo = String(i + 1).padStart(2, '0');
-          const yearMonth = `${viewYear}-${mo}`;
-          const entry = row.monthData?.[yearMonth] || {};
-          return { yearMonth, afterTaxUsd: entry.afterTaxUsd || 0, afterTaxKrw: entry.afterTaxKrw || 0, taxKrw: entry.taxKrw || 0 };
-        });
-        result.push({
-          portfolioId: pf.id,
-          rowId: row.id,
-          code: row.code || '',
-          name: row.name || '',
-          isOverseas,
-          isExtra: true,
-          monthData,
-          annualAfterKrw: monthData.reduce((s, d) => s + d.afterTaxKrw, 0),
-          annualTaxKrw: monthData.reduce((s, d) => s + d.taxKrw, 0),
-          annualAfterUsd: isOverseas ? monthData.reduce((s, d) => s + d.afterTaxUsd, 0) : 0,
-        });
-      });
-    });
-    return result;
-  }, [nonGoldPortfolios, viewYear, isPastYear]);
+  const extraActualRows = useMemo(() => buildExtraActualDivRows(nonGoldPortfolios, { viewYear }), [nonGoldPortfolios, viewYear, isPastYear]);
 
   // compact 모드 — 계좌별 월 합계
-  const compactExpectedRows = useMemo(() => {
-    if (!compact) return [];
-    return nonGoldPortfolios.map(pf => {
-      const divHistory = pf.dividendHistory || {};
-      const isOverseas = pf.accountType === 'overseas';
-      const fxRate = isOverseas ? usdkrw : 1;
-      const taxRate = pf.dividendTaxRate ?? 15.4;
-      const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
-      const monthData = Array.from({ length: 12 }, () => ({ amount: 0, amountUsd: 0, taxKrw: 0, hasActual: false }));
-      holdingsForYear(pf, viewYear, isPastYear).forEach(item => {
-        if (!getCodeType(item.code, pf)) return;
-        const qty = cleanNum(item.quantity);
-        if (!qty) return;
-        const exH = (pf.dividendExDate || {})[item.code] || {};
-        const slots = buildPaySlots(divHistory[item.code], exH, hol, viewYear);
-        slots.forEach((srcs, pi) => {
-          srcs.forEach(s => {
-            const perShareUsd = s.perShare || 0;
-            // 계좌 합계도 종목 표와 같은 수량 — 공시된 분배금은 공시일 보유 수량
-            const q = srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol).qty;
-            if (isOverseas) monthData[pi].amountUsd += perShareUsd * q;
-            const grossKrw = perShareUsd * q * fxRate;
-            monthData[pi].amount += grossKrw;
-            const taxRec = !isOverseas && dividendTaxHistory?.[item.code]?.records?.[s.exYm];
-            monthData[pi].taxKrw += taxRec && q > 0
-              ? Math.round(taxRec.perShareTaxableBase * q * taxRate / 100)
-              : Math.round(grossKrw * taxRate / 100);
-            if (!s.exPredicted && !!divHistory[item.code]?.[s.exYm]) monthData[pi].hasActual = true;
-          });
-        });
-      });
-      monthData.forEach(d => { if (!isOverseas) d.amountUsd = 0; });
-      const annual = monthData.reduce((s, d) => s + d.amount, 0);
-      const annualUsd = isOverseas ? monthData.reduce((s, d) => s + d.amountUsd, 0) : 0;
-      const annualTax = monthData.reduce((s, d) => s + d.taxKrw, 0);
-      return { portfolioId: pf.id, portfolioTitle: pf.title || pf.name || '계좌', rowColor: pf.rowColor || '', isOverseas, monthData, annual, annualUsd, annualTax };
-    }).filter(row => row.annual > 0);
-  }, [compact, nonGoldPortfolios, dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST]);
+  const compactExpectedRows = useMemo(() => (compact ? buildCompactExpectedDivRows(nonGoldPortfolios, { dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST }) : []), [compact, nonGoldPortfolios, dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST]);
 
-  const compactActualRows = useMemo(() => {
-    if (!compact) return [];
-    return nonGoldPortfolios.map(pf => {
-      const divHistory = pf.dividendHistory || {};
-      const actualDividend = pf.actualDividend || {};
-      const actualDividendUsd = pf.actualDividendUsd || {};
-      const isOverseas = pf.accountType === 'overseas';
-      const taxRate = pf.dividendTaxRate ?? 15.4;
-      const hol = isOverseas ? (holidays?.us || []) : (holidays?.kr || []);
-      // 종목별 지급월 슬롯 1회 산출 (저장 키는 배당락월 유지). 삭제된 종목의 유령 코드도 포함 —
-      // 그 계좌 월별/연간 합계에 과거 실입금이 계속 반영되도록(수량 없이 절대 입력값 사용).
-      const yearItems = holdingsForYear(pf, viewYear, isPastYear);
-      const orphanItems = getDividendOrphanCodes(pf, yearItems).map(code => ({ code, quantity: 0, __orphan: true }));
-      const stockSlots = [...yearItems, ...orphanItems].map(item => {
-        if (!getCodeType(item.code, pf)) return null;
-        const qty = cleanNum(item.quantity);
-        if (!qty && !item.__orphan) return null;
-        const exH = (pf.dividendExDate || {})[item.code] || {};
-        const slots = buildPaySlots(divHistory[item.code], exH, hol, viewYear);
-        return { code: item.code, slots, fbExYms: buildFallbackExYms(slots, viewYear) };
-      }).filter(Boolean);
-      const monthData = Array.from({ length: 12 }, (_, i) => {
-        const mo = String(i + 1).padStart(2, '0');
-        const yearMonth = `${viewYear}-${mo}`;
-        if (isOverseas) {
-          let pfAfterUsd = 0, pfAfterKrw = 0, pfHasActual = false;
-          stockSlots.forEach(({ code, slots, fbExYms }) => {
-            const codeActualUsd = actualDividendUsd[code] || {};
-            const codeAfterTaxUsd = (pf.actualAfterTaxUsd || {})[code] || {};
-            const codeAfterTaxKrw = (pf.actualAfterTaxKrw || {})[code] || {};
-            (slots[i].length ? slots[i] : [{ exYm: fbExYms[i] }]).forEach(s => {
-              const ek = s.exYm;
-              const hasManualGross = ek in codeActualUsd;
-              const storedAfterUsd = codeAfterTaxUsd[ek];
-              const storedAfterKrw = codeAfterTaxKrw[ek];
-              const hasManualAfterTax = storedAfterUsd != null || storedAfterKrw != null;
-              if (!hasManualGross && !hasManualAfterTax) return;
-              pfHasActual = true;
-              let afterUsd, afterKrw;
-              if (hasManualAfterTax) {
-                afterUsd = storedAfterUsd != null ? storedAfterUsd : (storedAfterKrw != null && usdkrw > 0 ? storedAfterKrw / usdkrw : 0);
-                afterKrw = storedAfterKrw != null ? storedAfterKrw : Math.round(afterUsd * usdkrw);
-              } else {
-                const grossUsd = codeActualUsd[ek];
-                afterUsd = grossUsd * (1 - taxRate / 100);
-                afterKrw = Math.round(afterUsd * usdkrw);
-              }
-              pfAfterUsd += afterUsd;
-              pfAfterKrw += afterKrw;
-            });
-          });
-          let extraAfterUsd = 0, extraAfterKrw = 0, extraHasActual = false;
-          (pf.extraDividendRows || []).forEach(row => {
-            const entry = row.monthData?.[yearMonth] || {};
-            const atKrw = entry.afterTaxKrw || 0;
-            extraAfterUsd += entry.afterTaxUsd || 0;
-            extraAfterKrw += atKrw;
-            if ((entry.afterTaxUsd || 0) > 0 || atKrw > 0) extraHasActual = true;
-          });
-          const totalAfterKrw = pfAfterKrw + extraAfterKrw;
-          const hasActual = pfHasActual || extraHasActual;
-          const taxKrw = (hasActual && taxRate > 0 && taxRate < 100)
-            ? Math.round(totalAfterKrw * taxRate / (100 - taxRate))
-            : 0;
-          return { amount: totalAfterKrw, amountUsd: pfAfterUsd + extraAfterUsd, taxKrw, yearMonth, hasActual };
-        } else {
-          let amount = 0, taxKrw = 0, hasManual = false;
-          stockSlots.forEach(({ code, slots, fbExYms }) => {
-            const codeActual = actualDividend[code] || {};
-            (slots[i].length ? slots[i] : [{ exYm: fbExYms[i] }]).forEach(s => {
-              const ek = s.exYm;
-              if (!(ek in codeActual)) return;
-              amount += codeActual[ek];
-              taxKrw += (pf.dividendTaxAmounts || {})[code]?.[ek] || 0;
-              hasManual = true;
-            });
-          });
-          amount += (pf.extraDividendRows || []).reduce((s, row) => {
-            const entry = row.monthData?.[yearMonth] || {};
-            return s + (entry.afterTaxKrw || 0);
-          }, 0);
-          if ((pf.extraDividendRows || []).some(row => ((row.monthData?.[yearMonth] || {}).afterTaxKrw || 0) > 0)) hasManual = true;
-          taxKrw += (pf.extraDividendRows || []).reduce((s, row) => {
-            const entry = row.monthData?.[yearMonth] || {};
-            return s + (entry.taxKrw || 0);
-          }, 0);
-          return { amount, amountUsd: 0, taxKrw, yearMonth, hasManual };
-        }
-      });
-      const annual = isOverseas
-        ? monthData.reduce((s, d) => s + (d.hasActual ? d.amount : 0), 0)
-        : monthData.reduce((s, d) => s + (d.hasManual ? d.amount : 0), 0);
-      const annualUsd = isOverseas ? monthData.reduce((s, d) => s + (d.hasActual ? d.amountUsd : 0), 0) : 0;
-      const annualTax = isOverseas
-        ? monthData.reduce((s, d) => s + (d.hasActual ? (d.taxKrw || 0) : 0), 0)
-        : monthData.reduce((s, d) => s + (d.hasManual ? (d.taxKrw || 0) : 0), 0);
-      return { portfolioId: pf.id, portfolioTitle: pf.title || pf.name || '계좌', rowColor: pf.rowColor || '', isOverseas, monthData, annual, annualUsd, annualTax };
-    }).filter(row => row.annual > 0);
-  }, [compact, nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear]);
+  const compactActualRows = useMemo(() => (compact ? buildCompactActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYear, isPastYear }) : []), [compact, nonGoldPortfolios, holidays, usdkrw, viewYear, isPastYear]);
 
   const commitEdit = () => {
     if (!editingCell) return;
@@ -1468,96 +1577,13 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     annual: r.annualAfterUsd,
   })).filter(r => r.annual > 0);
 
-  // ── 월 예상 분배금 탭 totals ──
-  const monthlyTotals = Array.from({ length: 12 }, (_, i) =>
-    expectedRows.reduce((sum, row) => sum + row.monthData[i].amount, 0)
-  );
-  const annualTotal = monthlyTotals.reduce((s, v) => s + v, 0);
-  const monthlyTaxTotals = Array.from({ length: 12 }, (_, i) => {
-    return expectedRows.reduce((sum, row) => {
-      const rate = getTaxRate(row.portfolioId);
-      const taxRec = dividendTaxHistory?.[row.code]?.records?.[row.monthData[i].yearMonth];
-      const mQty = row.monthData[i].qty;
-      if (taxRec && mQty > 0) {
-        return sum + Math.round(taxRec.perShareTaxableBase * mQty * rate / 100);
-      }
-      return sum + Math.round(row.monthData[i].amount * rate / 100);
-    }, 0);
-  });
-  const annualTaxTotal = monthlyTaxTotals.reduce((s, v) => s + v, 0);
-  const monthlyUsdTotals = Array.from({ length: 12 }, (_, i) =>
-    expectedRows.filter(r => r.isOverseas).reduce((sum, row) => sum + row.monthData[i].amountUsd, 0)
-  );
-  const annualUsdTotal = monthlyUsdTotals.reduce((s, v) => s + v, 0);
-  const monthlyUsdTaxTotals = Array.from({ length: 12 }, (_, i) =>
-    expectedRows.filter(r => r.isOverseas).reduce((sum, row) => {
-      const rate = getTaxRate(row.portfolioId);
-      return sum + row.monthData[i].amountUsd * rate / 100;
-    }, 0)
-  );
-  const annualUsdTaxTotal = monthlyUsdTaxTotals.reduce((s, v) => s + v, 0);
-
-  // ── 월 입금 내역 탭 totals (수동 추가 행 포함) ──
-  const actualHasOverseas = actualRows.some(r => r.isOverseas) || extraActualRows.some(r => r.isOverseas);
-
-  const actualMonthlyGrossKrw = Array.from({ length: 12 }, (_, i) =>
-    actualRows.reduce((s, r) => {
-      if (r.isOverseas) return s + (r.monthData[i].hasManual ? r.monthData[i].grossKrw : 0);
-      const d = r.monthData[i];
-      return s + (d.hasManual ? d.amount + (d.taxAmount || 0) : 0);
-    }, 0) +
-    extraActualRows.reduce((s, r) => s + r.monthData[i].afterTaxKrw + (r.monthData[i].taxKrw || 0), 0)
-  );
-  const actualMonthlyGrossUsd = Array.from({ length: 12 }, (_, i) =>
-    actualRows.filter(r => r.isOverseas).reduce((s, r) => s + (r.monthData[i].hasManual ? r.monthData[i].grossUsd : 0), 0) +
-    extraActualRows.filter(r => r.isOverseas).reduce((s, r) => s + r.monthData[i].afterTaxUsd, 0)
-  );
-  const actualMonthlyAfterKrw = Array.from({ length: 12 }, (_, i) =>
-    actualRows.reduce((s, r) => {
-      if (r.isOverseas) return s + (r.monthData[i].hasManual ? r.monthData[i].afterTaxKrw : 0);
-      const d = r.monthData[i];
-      return s + (d.hasManual ? d.amount : 0);
-    }, 0) +
-    extraActualRows.reduce((s, r) => s + r.monthData[i].afterTaxKrw, 0)
-  );
-  const actualMonthlyAfterUsd = Array.from({ length: 12 }, (_, i) =>
-    actualRows.filter(r => r.isOverseas).reduce((s, r) => s + (r.monthData[i].hasManual ? r.monthData[i].afterTaxUsd : 0), 0) +
-    extraActualRows.filter(r => r.isOverseas).reduce((s, r) => s + r.monthData[i].afterTaxUsd, 0)
-  );
-  const actualAnnualGrossKrw = actualMonthlyGrossKrw.reduce((s, v) => s + v, 0);
-  const actualAnnualGrossUsd = actualMonthlyGrossUsd.reduce((s, v) => s + v, 0);
-  const actualAnnualAfterKrw = actualMonthlyAfterKrw.reduce((s, v) => s + v, 0);
-  const actualAnnualAfterUsd = actualMonthlyAfterUsd.reduce((s, v) => s + v, 0);
-  const actualMonthlyTaxTotals = Array.from({ length: 12 }, (_, i) =>
-    actualRows.filter(r => !r.isOverseas).reduce((s, r) => {
-      const d = r.monthData[i];
-      if (!d.hasManual) return s;
-      return s + (d.taxAmount || 0);
-    }, 0) +
-    extraActualRows.filter(r => !r.isOverseas).reduce((s, r) => s + (r.monthData[i].taxKrw || 0), 0)
-  );
-  const actualAnnualTaxTotal = actualMonthlyTaxTotals.reduce((s, v) => s + v, 0);
-
-  const actualMonthlyOverseasTaxKrw = Array.from({ length: 12 }, (_, i) =>
-    actualRows.filter(r => r.isOverseas).reduce((s, r) => {
-      const d = r.monthData[i];
-      return s + (d.hasManual ? (d.effectiveTaxKrw || 0) : 0);
-    }, 0)
-  );
-  const actualAnnualOverseasTaxKrw = actualMonthlyOverseasTaxKrw.reduce((s, v) => s + v, 0);
+  const { monthlyTotals, annualTotal, monthlyTaxTotals, annualTaxTotal, monthlyUsdTotals, annualUsdTotal, monthlyUsdTaxTotals, annualUsdTaxTotal, actualHasOverseas, actualMonthlyGrossKrw, actualMonthlyGrossUsd, actualMonthlyAfterKrw, actualMonthlyAfterUsd, actualAnnualGrossKrw, actualAnnualGrossUsd, actualAnnualAfterKrw, actualAnnualAfterUsd, actualMonthlyTaxTotals, actualAnnualTaxTotal, actualMonthlyOverseasTaxKrw, actualAnnualOverseasTaxKrw } = divTabTotals({ expectedRows, actualRows, extraActualRows, getTaxRate, dividendTaxHistory });
 
   // ── compact 모드 totals ──
-  const compactAnnualTotal = (activeTab === 'expected' ? compactExpectedRows : compactActualRows)
-    .filter(r => !isSeparateTax(r.portfolioId))
-    .reduce((s, r) => s + r.annual, 0);
-  const compactAnnualTax = compactExpectedRows
-    .filter(r => !isSeparateTax(r.portfolioId))
-    .reduce((sum, row) => sum + (row.annualTax || 0), 0);
-  const compactMonthlyTotals = Array.from({ length: 12 }, (_, i) =>
-    (activeTab === 'expected' ? compactExpectedRows : compactActualRows)
-      .filter(r => !isSeparateTax(r.portfolioId))
-      .reduce((sum, row) => sum + row.monthData[i].amount, 0)
-  );
+  const compactTabSums = compactDivSums(activeTab === 'expected' ? compactExpectedRows : compactActualRows, isSeparateTax);
+  const compactAnnualTotal = compactTabSums.annual;
+  const compactAnnualTax = compactDivSums(compactExpectedRows, isSeparateTax).annualTax;
+  const compactMonthlyTotals = compactTabSums.monthly;
 
   if (compact) {
     const rows = activeTab === 'expected' ? compactExpectedRows : compactActualRows;
@@ -1576,9 +1602,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     const compactActualMonthlyUsd = Array.from({ length: 12 }, (_, i) =>
       compactActualRows.filter(r => r.isOverseas && !isSeparateTax(r.portfolioId)).reduce((s, r) => s + (r.monthData[i].amountUsd || 0), 0)
     );
-    const compactActualMonthlyTaxCombined = Array.from({ length: 12 }, (_, i) =>
-      compactActualRows.filter(r => !isSeparateTax(r.portfolioId)).reduce((s, r) => s + (r.monthData[i].taxKrw || 0), 0)
-    );
+    const compactActualMonthlyTaxCombined = compactDivSums(compactActualRows, isSeparateTax).monthlyTax;
     const compactActualAnnualTaxCombined = compactActualMonthlyTaxCombined.reduce((s, v) => s + v, 0);
     const compactActualMonthlyDomesticKrw = Array.from({ length: 12 }, (_, i) =>
       compactActualRows.filter(r => !r.isOverseas && !isSeparateTax(r.portfolioId)).reduce((s, r) => s + r.monthData[i].amount, 0)

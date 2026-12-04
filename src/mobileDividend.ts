@@ -1,0 +1,328 @@
+// 휴대폰 화면 「분배금」(대시보드 투자수익 옆 — 사용자 요청 2026-12-04 · 시안 A 승인: 예상 · 입금 · 과표) 순수 로직.
+// ⚠️ import 0 — verify:mobile-dividend 가 직접 import한다.
+// ⚠️ 숫자는 PC 분배금 현황·과표 계산기가 만든 행을 받아 고르고 묶기만 한다:
+//    DividendSummaryTable — divPortfolios · build{Expected,Actual,ExtraActual,CompactExpected,CompactActual}DivRows · divTabTotals · compactDivSums
+//    KrEtfTaxMatrix — taxCalcStocks · buildTaxStockRows · taxPrevQty
+//    여기서 분배금·과세·평균 과표를 새로 계산하지 말 것(같은 날 PC와 휴대폰 숫자가 갈린다).
+// ⚠️ 저장은 PC와 같은 App 핸들러뿐(updatePortfolioActualDividend·…DividendTaxAmount·…AfterTaxUsd/Krw·updateTaxBaseEvents·…ExPrice).
+
+export type DivTone = 'paid' | 'sure' | 'plan' | '';
+export const DIV_TONE_LABEL: Record<string, string> = { paid: '입금', sure: '확정', plan: '예상' };
+export const DIV_TABS = [['expected', '예상'], ['actual', '입금'], ['tax', '과표']];
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const num = (v: unknown): number => {
+  if (v === '' || v == null) return 0;
+  const n = parseFloat(String(v).replace(/,/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+// 색 — 어두운 배경(블랙·남색)과 밝은 배경(베이지). tag = [바탕, 글자]
+export function divColors(scheme: string) {
+  if (scheme === 'light') {
+    return {
+      plan: '#A16207', paid: '#047857', sure: '#1D4ED8', tax: '#C2410C', ex: '#6B7280',
+      tag: {
+        paid: ['#D1FAE5', '#065F46'], sure: ['#DBEAFE', '#1E40AF'], plan: ['#FEF3C7', '#92400E'],
+        buy: ['#FEE2E2', '#B91C1C'], sell: ['#DBEAFE', '#1D4ED8'], div: ['#FFEDD5', '#9A3412'], none: ['#E7E5E4', '#57534E'],
+      },
+    };
+  }
+  return {
+    plan: '#FACC15', paid: '#34D399', sure: '#93C5FD', tax: '#FDBA74', ex: '#A1A1AA',
+    tag: {
+      paid: ['#0F2E24', '#34D399'], sure: ['#13294B', '#93C5FD'], plan: ['#3A2F0B', '#FACC15'],
+      buy: ['#3B1416', '#FF8A8E'], sell: ['#132443', '#8DB4F5'], div: ['#3B2A14', '#FDBA74'], none: ['#26262A', '#A1A1AA'],
+    },
+  };
+}
+
+// 계좌 칩 — 전체 + 분배금 현황 계좌(금현물·삭제 계좌는 divPortfolios가 이미 뺐다)
+export function divAccountChips(pfs: any[]) {
+  return [{ id: 'all', name: '전체' }, ...(pfs || []).map(p => ({ id: p.id, name: p.title || p.name || '계좌' }))];
+}
+
+// 과표 칩 — 과표 계산기가 있는 계좌(PC 과표 탭과 같은 표 TAX_CALC_TYPES)이면서 계산기 종목이 하나라도 있는 계좌
+export function taxAccountChips(pfs: any[], taxTypes: string[], stocksOf: (pf: any) => any[]) {
+  return (pfs || [])
+    .filter(p => (taxTypes || []).includes(String(p.accountType || '')) && (stocksOf(p) || []).length > 0)
+    .map(p => ({ id: p.id, name: p.title || p.name || '계좌' }));
+}
+
+// 보이는 달 — 올해는 이번 달까지(지급 전인 달은 넣을 것이 없다), 지난 해는 12달. 최근 달이 먼저.
+export function divShowMonths(viewYear: number, currentYear: number, currentMonthIdx: number): number[] {
+  const last = viewYear < currentYear ? 11 : Math.max(0, Math.min(11, currentMonthIdx));
+  const out: number[] = [];
+  for (let i = last; i >= 0; i--) out.push(i);
+  return out;
+}
+
+// 막대 높이(px) — 0은 0, 0보다 크면 최소 minPx
+export function barHeights(values: number[], maxPx: number, minPx = 3): number[] {
+  const vs = (values || []).map(v => Math.max(0, num(v)));
+  const max = Math.max(0, ...vs);
+  return vs.map(v => (v > 0 && max > 0 ? Math.max(minPx, Math.round((v / max) * maxPx)) : 0));
+}
+
+export function pctOf(part: number, whole: number): number {
+  const p = num(part), w = num(whole);
+  if (!(w > 0) || !(p > 0)) return 0;
+  return Math.max(0, Math.min(100, (p / w) * 100));
+}
+
+// 그 달(지급월 칸) 상태 — 입금(세후를 넣은 종목이 있음) > 확정(공시된 주당 분배금) > 예상
+export function divMonthTone(expectedRows: any[], actualRows: any[], mi: number, extraRows: any[] = []): DivTone {
+  if ((actualRows || []).some(r => r.monthData?.[mi]?.hasManual)) return 'paid';
+  if ((extraRows || []).some(r => num(r.monthData?.[mi]?.afterTaxKrw) > 0 || num(r.monthData?.[mi]?.afterTaxUsd) > 0)) return 'paid';
+  const ex = (expectedRows || []).filter(r => num(r.monthData?.[mi]?.amount) > 0);
+  if (!ex.length) return '';
+  return ex.some(r => r.monthData[mi].isActual) ? 'sure' : 'plan';
+}
+
+const keyOf = (r: any) => `${r.portfolioId}|${r.code}`;
+
+// 「예상」 그 달 종목 줄 — 예상 세전(월 예상 분배금 칸) + 입금했으면 세후(월 입금 내역 칸). 지급일 순.
+export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: number) {
+  const act = new Map((actualRows || []).map(r => [keyOf(r), r]));
+  const out: any[] = [];
+  const seen = new Set<string>();
+  for (const r of expectedRows || []) {
+    const d = r.monthData?.[mi];
+    if (!d || !(num(d.amount) > 0)) continue;
+    const a = act.get(keyOf(r));
+    const ad = a?.monthData?.[mi];
+    const paid = !!ad?.hasManual;
+    seen.add(keyOf(r));
+    out.push({
+      key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
+      overseas: !!r.isOverseas, amount: d.amount, amountUsd: d.amountUsd || 0, qty: d.qty, perShare: d.perShare,
+      exMD: d.exMD || '', payMD: d.payMD || '', srcCount: d.srcCount || 0,
+      tone: paid ? 'paid' : d.isActual ? 'sure' : 'plan',
+      net: paid ? (r.isOverseas ? ad.afterTaxKrw : ad.amount) : null,
+    });
+  }
+  // 예상은 없는데 세후를 넣은 줄(삭제된 종목 · 예상 밖 입금)도 그 달에 보인다
+  for (const a of actualRows || []) {
+    const ad = a.monthData?.[mi];
+    if (!ad?.hasManual || seen.has(keyOf(a))) continue;
+    out.push({
+      key: keyOf(a), pid: a.portfolioId, code: a.code, name: a.name || a.code, acct: a.portfolioTitle || '',
+      overseas: !!a.isOverseas, amount: 0, amountUsd: 0, qty: 0, perShare: ad.perShare || 0,
+      exMD: '', payMD: '', srcCount: 0, tone: 'paid', net: a.isOverseas ? ad.afterTaxKrw : ad.amount,
+    });
+  }
+  return out.sort((x, y) => (x.payMD || '99').localeCompare(y.payMD || '99') || num(y.amount) - num(x.amount));
+}
+
+// 「입금」 달별 묶음 — 월 입금 내역 칸(세후·과세) · 넣지 않은 칸은 예상 세전과 「입력」. 수동 추가 행은 보기만.
+export function divActualMonths(actualRows: any[], extraRows: any[], months: number[]) {
+  const groups: any[] = [];
+  for (const mi of months || []) {
+    const rows: any[] = [];
+    for (const r of actualRows || []) {
+      const d = r.monthData?.[mi];
+      if (!d) continue;
+      if (r.isOverseas) {
+        if (!d.hasManual && !(num(d.grossKrw) > 0)) continue;
+        rows.push({
+          key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
+          overseas: true, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
+          net: d.hasManual ? d.afterTaxKrw : null, netUsd: d.hasManual ? d.afterTaxUsd : null,
+          tax: d.hasManual ? d.effectiveTaxKrw : null,
+          predicted: d.hasManual ? null : d.grossKrw, predictedUsd: d.hasManual ? null : d.grossUsd,
+          cur: {
+            usd: d.hasManualAfterTax ? Number(num(d.afterTaxUsd).toFixed(4)) : null,
+            krw: d.hasManualAfterTax ? d.afterTaxKrw : null,
+            tax: num(d.taxKrwManual) > 0 ? d.taxKrwManual : null,
+          },
+        });
+      } else {
+        if (!d.hasManual && !(num(d.predicted) > 0)) continue;
+        rows.push({
+          key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
+          overseas: false, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
+          net: d.hasManual ? d.amount : null, netUsd: null,
+          tax: d.hasManual ? (d.taxAmount ?? null) : null,
+          predicted: d.hasManual ? null : d.predicted, predictedUsd: null,
+          cur: { amt: d.hasManual ? d.amount : null, tax: d.taxAmount ?? null },
+        });
+      }
+    }
+    for (const x of extraRows || []) {
+      const e = x.monthData?.[mi];
+      if (!e || !(num(e.afterTaxKrw) > 0 || num(e.afterTaxUsd) > 0)) continue;
+      rows.push({
+        key: `x|${x.portfolioId}|${x.rowId}`, pid: x.portfolioId, code: x.code, name: x.name || x.code || '추가 행', acct: '',
+        overseas: !!x.isOverseas, extra: true, exYm: e.yearMonth, entered: true,
+        net: e.afterTaxKrw, netUsd: x.isOverseas ? e.afterTaxUsd : null, tax: num(e.taxKrw) > 0 ? e.taxKrw : null,
+        predicted: null, predictedUsd: null, cur: null,
+      });
+    }
+    if (rows.length) groups.push({ mi, rows, entered: rows.filter(r => r.entered).length, total: rows.length });
+  }
+  return groups;
+}
+
+// 처음 펼칠 달 — 넣지 않은 칸이 있는 가장 최근 달, 없으면 가장 최근 달
+export function divFirstOpen(groups: any[]): number {
+  const g = (groups || []).find(x => x.entered < x.total) || (groups || [])[0];
+  return g ? g.mi : -1;
+}
+
+// 금액 칸 — 빈칸 = 미입력(null) · 그 밖은 숫자(쉼표 허용, 못 읽으면 0). PC 월 입금 칸 commitEdit와 같은 규칙.
+export function parseAmountInput(s: unknown): number | null {
+  const raw = String(s ?? '').trim();
+  if (raw === '') return null;
+  return parseFloat(raw.replace(/,/g, '')) || 0;
+}
+
+export function amountText(v: unknown): string {
+  return v == null || v === '' ? '' : String(v);
+}
+
+// ── 과표 ──
+
+// 과표 카드 — 계산기 종목 행(buildTaxStockRows)의 그 달 칸: 배당 과표 · 평균 과표 · 과세 과표(주당) · 예상 과세 + 12달 예상 과세
+export function taxCards(stockRows: any[], mi: number) {
+  return (stockRows || []).map(r => {
+    const d = r.monthData?.[mi] || {};
+    return {
+      code: String(r.stock?.code || ''), name: r.stock?.name || String(r.stock?.code || ''), orphan: !!r.stock?.__orphan,
+      qty: r.currentQty || 0, monthQty: d.monthQty || 0,
+      ex: num(d.exNum), avg: num(d.avgNum), perShare: num(d.taxBasePerShare), expected: num(d.expected),
+      bars: (r.monthData || []).map((x: any) => num(x.expected)),
+      annual: num(r.annualExpected),
+    };
+  });
+}
+
+// 지금 평균 과표 — 오늘까지 매매 행의 마지막 러닝 평균(실제 과세 앵커 포함 · PC 계산기 행 값). 행이 없으면 0.
+export function taxNowAvg(stockRow: any, today: string): number {
+  let v = 0;
+  for (const row of stockRow?.sortedEventsWithAvg || []) {
+    const d = String(row?.evt?.date || '');
+    if (ISO.test(d) && d <= today) v = num(row.runningAvg);
+  }
+  return v;
+}
+
+export function taxKindOf(evt: any): 'buy' | 'sell' | 'none' {
+  const c = num(evt?.change);
+  return c > 0 ? 'buy' : c < 0 ? 'sell' : 'none';
+}
+export const TAX_KIND_LABEL: Record<string, string> = { buy: '매수', sell: '매도', div: '배당', none: '빈 행' };
+
+// 계산기 줄 — 매매 행(러닝 평균 과표 · 매도 손익) + 그 해 배당 과표가 있는 달의 「배당」 줄. 달별로 묶어 최근 달이 먼저.
+// 일자 없는 행은 맨 위 묶음(ym '').
+export function taxCalcGroups(stockRow: any) {
+  const items: any[] = [];
+  for (const row of stockRow?.sortedEventsWithAvg || []) {
+    const e = row.evt || {};
+    const kind = taxKindOf(e);
+    const date = ISO.test(String(e.date || '')) ? String(e.date) : '';
+    items.push({
+      id: String(e.id ?? ''), kind, date, ym: date ? date.slice(0, 7) : '',
+      qty: Math.abs(num(e.change)), price: kind === 'sell' ? num(e.sellPrice) : num(e.purchasePrice),
+      taxBase: num(e.taxBasePrice), avgAfter: num(row.runningAvg), qtyAfter: num(row.runningQty),
+      profit: row.realized && row.realized.profit != null ? row.realized.profit : null,
+      evt: e,
+    });
+  }
+  for (const d of stockRow?.monthData || []) {
+    if (!(num(d.exNum) > 0)) continue;
+    const date = ISO.test(String(d.anchorDate || '')) ? String(d.anchorDate) : '';
+    items.push({
+      id: `ex:${d.ym}`, kind: 'div', date, ym: d.ym, qty: num(d.monthQty), price: 0,
+      ex: num(d.exNum), avg: num(d.avgNum), perShare: num(d.taxBasePerShare), expected: num(d.expected),
+    });
+  }
+  const map = new Map<string, any[]>();
+  for (const it of items) {
+    if (!map.has(it.ym)) map.set(it.ym, []);
+    map.get(it.ym)!.push(it);
+  }
+  const yms = [...map.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : b.localeCompare(a)));
+  return yms.map(ym => {
+    const rows = map.get(ym)!.slice().sort((a, b) => {
+      if (a.kind === 'div' && !a.date) return -1;
+      if (b.kind === 'div' && !b.date) return 1;
+      return (b.date || '').localeCompare(a.date || '') || (a.kind === 'div' ? -1 : b.kind === 'div' ? 1 : 0);
+    });
+    const buy = rows.filter(r => r.kind === 'buy').length;
+    const sell = rows.filter(r => r.kind === 'sell').length;
+    const div = rows.find(r => r.kind === 'div');
+    return { ym, rows, buy, sell, hasDiv: !!div, expected: div ? div.expected : 0 };
+  });
+}
+
+export function taxGroupLabel(ym: string): string {
+  if (!ym) return '일자 없음';
+  return `${Number(ym.slice(0, 4))}.${ym.slice(5, 7)}`;
+}
+
+export function taxGroupSummary(g: any): string {
+  const parts: string[] = [];
+  if (g.buy) parts.push(`매수 ${g.buy}`);
+  if (g.sell) parts.push(`매도 ${g.sell}`);
+  if (g.hasDiv) parts.push('배당');
+  return parts.join(' · ');
+}
+
+// 행 넣기·고치기 칸 — 매매 행과 같은 모양(PC 「행 추가」·applyTaxCalcPaste: change 부호 · 매수 purchasePrice · 매도 sellPrice · taxBasePrice)
+export type TaxForm = { side: 'buy' | 'sell'; date: string; qty: string; price: string; taxBase: string };
+
+export function taxFormOf(evt: any, today: string): TaxForm {
+  if (!evt) return { side: 'buy', date: today, qty: '', price: '', taxBase: '' };
+  const side = num(evt.change) < 0 ? 'sell' : 'buy';
+  const p = side === 'sell' ? num(evt.sellPrice) : num(evt.purchasePrice);
+  return {
+    side, date: ISO.test(String(evt.date || '')) ? String(evt.date) : today,
+    qty: num(evt.change) ? String(Math.abs(num(evt.change))) : '',
+    price: p > 0 ? String(p) : '', taxBase: num(evt.taxBasePrice) > 0 ? String(num(evt.taxBasePrice)) : '',
+  };
+}
+
+export function taxFormOk(f: TaxForm): boolean {
+  return !!f && ISO.test(String(f.date || '')) && num(f.qty) > 0;
+}
+
+export function taxEventOf(f: TaxForm, base: { id: string; prevQty: number; evt?: any }) {
+  const qty = Math.abs(num(f.qty));
+  const price = num(f.price);
+  const { purchasePrice, sellPrice, ...rest } = base.evt || ({} as any);
+  void purchasePrice; void sellPrice;
+  return {
+    ...rest,
+    id: base.id,
+    date: String(f.date),
+    prevQty: num(base.prevQty),
+    change: f.side === 'sell' ? -qty : qty,
+    [f.side === 'sell' ? 'sellPrice' : 'purchasePrice']: price,
+    taxBasePrice: num(f.taxBase) > 0 ? num(f.taxBase) : 0,
+  };
+}
+
+// 이벤트 목록 바꾸기 — id가 있으면 그 행을 바꾸고, 없으면 끝에 더한다(PC 「행 추가」와 같은 자리)
+export function taxEventsWith(events: any[], next: any): any[] {
+  const list = Array.isArray(events) ? events : [];
+  return list.some(e => e.id === next.id) ? list.map(e => (e.id === next.id ? next : e)) : [...list, next];
+}
+
+export function taxEventsWithout(events: any[], id: string): any[] {
+  return (Array.isArray(events) ? events : []).filter(e => e.id !== id);
+}
+
+// 그 해 달 칸 키 — 'YYYY-01' … 'YYYY-12' (PC 계산기 monthYms와 같은 모양)
+export function taxMonthYms(year: number | string): string[] {
+  return Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+}
+
+// 배당 과표 칸 — 빈칸·0 = 지움(null), 그 밖은 숫자 (PC 계산기 배당 과표 칸과 같은 규칙: 0 이하는 지운다)
+export function parseExInput(s: unknown): number | null {
+  const v = num(s);
+  return v > 0 ? v : null;
+}
+
+export function mdOf(date: string): string {
+  return ISO.test(String(date || '')) ? `${date.slice(5, 7)}.${date.slice(8, 10)}` : '';
+}
