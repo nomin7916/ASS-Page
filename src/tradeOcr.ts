@@ -798,6 +798,32 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
     if (n) { usd = num(n.t.replace(/[원$]/g, '')); uConf = n.conf; usdLabel = '외화 주문가능금액'; }
   }
   let label = krw != null ? '원화예수금' : '';
+  // 키움 「환전하기」 화면(사용자 사진 2026-12-08 — 키움 새 화면: 「환전가능금액을 계좌의 예수금으로 · 이 화면이 들어가면 예수금으로 반영」):
+  //   한국 KRW 칸 「환전가능금액 10원」 = 원화 예수금 · 미국 USD 칸 「잔고 497.26달러」 = 달러 예수금. 위아래를 바꾼 화면(USD → KRW)은
+  //   USD 칸이 환전가능금액·KRW 칸이 잔고라 통화는 숫자 꼬리(원·달러·$)로, 꼬리가 없으면 바로 위 통화 줄(한국 KRW·미국 USD)로 가린다.
+  //   「환전가능」 글이 있는 화면에서만 — 「적용환율 1,322.13」·「환율우대 95%」는 이름표가 달라 읽지 않는다.
+  if ((lines || []).some(l => /환전가능/.test(String(l.text).replace(/\s/g, '')))) {
+    const FX_RE = /^(환전가능(?:금액|금)?|잔고)[:：]?([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(원|달러|\$|USD)?$/i;
+    let cur = '';
+    for (const row of ocrRows(lines || [])) {
+      const toks = row.flatMap(toksOf);
+      const whole = toks.map(k => k.t).join('');
+      if (/KRW|한국/i.test(whole)) cur = 'krw';
+      else if (/USD|미국/i.test(whole)) cur = 'usd';
+      for (let i = 0; i < toks.length; i++) {
+        const m = (toks[i].t + (toks[i + 1] ? toks[i + 1].t : '')).replace(/\s/g, '').match(FX_RE) || toks[i].t.replace(/\s/g, '').match(FX_RE);
+        if (!m) continue;
+        const v = num(m[2]);
+        const c = m[3] ? (m[3] === '원' ? 'krw' : 'usd') : cur;
+        const conf = Math.min(toks[i].conf, toks[i + 1] ? toks[i + 1].conf : 1);
+        const lab = m[1].startsWith('환전') ? '환전가능금액' : '잔고';
+        if (!Number.isFinite(v) || v < 0 || !c) break;
+        if (c === 'krw' && krw == null) { krw = v; kConf = Math.min(kConf, conf); label = lab; }
+        if (c === 'usd' && usd == null) { usd = v; uConf = conf; usdLabel = `달러 ${lab}`; }
+        break;
+      }
+    }
+  }
   if (krw == null && best && Number.isFinite(best.v) && best.v >= 0) { krw = best.v; kConf = Math.min(kConf, best.conf); label = best.label; }
   const conf = Math.min(krw != null ? kConf : 1, usd != null ? uConf : 1);
   return krw == null && usd == null ? null : { krw, usd, conf, ...(label ? { label } : {}), ...(usdLabel ? { usdLabel } : {}), ...(popup ? { popup } : {}) };

@@ -39,7 +39,7 @@ try {
   else { fail++; console.log(`  ✗ 모듈 로드 실패 — ${e && (e.code || e.message)}`); }
 }
 if (R && O && P && HP && U && B0) {
-  ok('#R0 고정본 사진 23장을 읽었다', Object.keys(FX).length >= 23);
+  ok('#R0 고정본 사진 24장을 읽었다', Object.keys(FX).length >= 24);
   // ── 사진 한 장의 갈 곳(실제 사진 글자 인식 결과) ──
   const kindOf = (k) => {
     const r = R.photoRouteOf(L(k), CANDS, TODAY);
@@ -49,12 +49,12 @@ if (R && O && P && HP && U && B0) {
   };
   const WANT = {
     hold: 'holdings', mirae_card1: 'holdings', mirae_card2: 'holdings', mirae_fund: 'holdings', mirae_dc_cards: 'holdings', kw_hold_usd: 'holdings', kw_hold_krw: 'holdings', kw_hold_krw_real: 'holdings',
-    kw_cash: 'cash', kw_cash2: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
+    kw_cash: 'cash', kw_cash2: 'cash', kw_fx: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
     mirae_div_p1: 'divs', mirae_div_p3: 'divNoName',
     mock: 'trades', mock2: 'trades', kw_trades: 'trades', mirae_orders_rise: 'trades', mirae_orders_kodex: 'trades',
     tax: 'tax', tax2: 'tax', kw_div_us: 'usDivs',
   };
-  eq('#R1 화면 종류 — 잔고 8 · 예수금 5 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2 · 키움 미국 배당 상세', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
+  eq('#R1 화면 종류 — 잔고 8 · 예수금 6(키움 환전하기 포함) · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2 · 키움 미국 배당 상세', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
   eq('#R2 예수금 상세 창(popup) 뒤의 잔고 표는 보유 종목이 아니다 · 주문 화면의 「매수가능금액」은 매매가 아니라 예수금', [R.photoRouteOf(L('mirae_cash_dc'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).other], [10596, 10596, null]);
   eq('#R2b 키움 해외 예수금(사용자 사진 2026-12-04) — 예수금 화면으로 가고 달러 = 외화 주문가능금액 1,533.66(외화예수금 1,823.32 아님) · 원화 10원 · 분배금·매매로 읽지 않음',
     [R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.usd, R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.krw, R.otherPhotoOf(L('kw_cash2'), CANDS, TODAY)], [1533.66, 10, null]);
@@ -221,6 +221,13 @@ if (R && O && P && HP && U && B0) {
   eq('#R43 사진을 찍은 날(한국 시각) — 12/8 15:30 UTC = 12/9 · 없음·앞날·400일 넘게 전 = 오늘',
     [R.shotDateOf(Date.parse('2026-12-08T15:30:00Z'), '2026-12-09'), R.shotDateOf(0, '2026-12-09'), R.shotDateOf(Date.parse('2026-12-20T00:00:00Z'), '2026-12-09'), R.shotDateOf(Date.parse('2025-01-01T00:00:00Z'), '2026-12-09')],
     ['2026-12-09', '2026-12-09', '2026-12-09', '2026-12-09']);
+  // ── 키움 「환전하기」(사용자 사진 2026-12-08 — 「이 화면이 들어가면 예수금으로 반영」) → 사진 속 계좌번호의 해외 계좌 예수금 행 ──
+  const fxr = R.photoRouteOf(L('kw_fx'), CANDS, TODAY);
+  const fxItems = [{ id: 'd', type: 'deposit', depositAmount: 1533.66, depositAmountKrw: 0 }, { id: 'g', type: 'stock', code: 'GPIQ', quantity: 1 }];
+  const fxp = HP.planCashSync(fxr.cash, fxItems), fxAfter = HP.applyCashPlan(fxItems, fxp);
+  eq('#R47 환전하기 화면 — 예수금 화면(분배금·매매 아님) · 계좌번호 끝으로 해외 계좌 · 달러 칸 497.26 · 원화 칸 10 · 이름표 「달러 잔고」 · 되돌리기',
+    [fxr.kind, fxr.other, ofA(L('kw_fx')), fxp.same, fxp.usdLabel, fxAfter[0].depositAmount, fxAfter[0].depositAmountKrw, fxAfter[1] === fxItems[1], HP.undoCashPlan(fxAfter, fxp)[0].depositAmount],
+    ['cash', null, ['match', 'a', ['a'], '1234'], false, '달러 잔고', 497.26, 10, true, 1533.66]);
   // ── 키움 미국 배당 상세 → 이 해외 계좌 분배금 현황(세후 $ · 세후 원 · 세금 원) ──
   const usAcct = { id: 'a', accountType: 'overseas', portfolio: [{ id: 'g', type: 'stock', code: 'GPIQ', name: '나스닥 100 코어 프리미엄 인컴' }, { id: 'o', type: 'stock', code: 'GOOGL', name: '알파벳A' }, { id: 'k', type: 'stock', code: '0043B0', name: 'TIGER 머니마켓액티브' }, { id: 'd', type: 'deposit' }] };
   const usRow = { ...R.photoRouteOf(L('kw_div_us'), [], '2026-12-09').other.usDivs[0], shot: '2026-12-09' };
