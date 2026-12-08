@@ -1,10 +1,25 @@
 # ASS-Page 작업 로그
 
-> 마지막 작업일: 2026-12-04  
+> 마지막 작업일: 2026-12-08  
 > 브랜치: main  
 > 작업 PC: 집 PC(Windows · CRLF 체크아웃 · 이 worktree는 node_modules 없음 — build 실행 불가)
 
 ---
+
+## 2026-12-08 — 사진 맞추기: 사진 속 계좌번호로 계좌 정하기 · 키움 미국 배당 상세 → 해외 계좌 분배금
+
+- 사용자 요청(키움 앱 캡처 5장 — 해외잔고 · 예수금 · 「미국 배당내역 상세」): 「총자산 화면 카메라든 계좌 카메라든 어떤 사진이든 해외·국내 계좌를 가려
+  해외면 종목 수량·금액·예수금 · 분배금은 세전·세금을 계산해 원화 금액까지」. 물어 정한 것: 계좌 = 계좌 이름 끝 자리와 사진 계좌번호 ·
+  판별하기 어려우면 알리고 고르게 · 날짜가 없는 배당은 사진을 찍은 날(12월로) · 해외계좌 음수 투자원금은 이번엔 그대로.
+- 설계 확인: 첫 화면 카메라·공유 캡처는 계좌를 먼저 묻고(시트) 그 계좌로만 넣었고, 해외 계좌는 분배금 사진을 건너뛰었으며(국내 「분배금입」만),
+  「미국 배당내역 상세」 창은 읽는 함수가 없었다.
+- 고친 것: `src/tradeOcr.ts` `parseOcrUsDividends` · `src/photoRoute.ts` 계좌번호 → 계좌(`photoAcctNos`·`acctOfPhoto`·`planPhotoAccounts`) ·
+  미국 배당 계획(`planUsDivPhoto`·`usDivCandsOf`·`shotDateOf`) · `HoldingsPhotoSync` 글자 인식 한 번 → 계좌 정하기 → 다른 계좌면
+  `onPickAccount` 뒤 이어서(`pendingRef`·`processRef`) · 고르기 칸(amber)·다음 계좌 단추 · `PhotoExtraResult` 배당 줄(지급월·세후 $·원·세금) ·
+  `MobileView` 첫 화면 카메라·여러 계좌 공유 = `'*'`(계좌 시트 뺌) · App `hpPid`·`onDividendUsd`·`onPickAccount`·해외 계좌 지급월은 미국 휴장일.
+- 검증: 사용자 사진 3장을 같은 엔진(PP-OCRv5, 크로미움)으로 읽어 확인(GPIQ 세전 $21.31 · 세후 $18.11 · 세금 $3.20 · 30,886원 · 26,248원 → 세금 4,638원).
+  고정본 FX10(계좌번호 가림) · `verify:trade-ocr` 105 · `verify:photo-route` 58 · `verify:mobile-view` 135 · `verify:holdings-photo` 119 · gate 65단계 통과(build는 실행 불가 — 클라우드).
+  휴대폰 화면은 확인 못 함.
 
 ## 2026-12-04 — 휴대폰 잔고: 해외 계좌 예수금 = 달러 예수금(달러) · 원화 예수금(원화) 따로
 

@@ -972,3 +972,48 @@ export function pickDivPlan(plan: DivPlanRow[], i: number, c: DivCand, opts: Div
   if (t.status === 'set') { t.done = false; if (sameDiv(t)) t.status = 'same'; }
   return out;
 }
+
+// ── 해외 배당 상세(키움 「미국 배당내역 상세」 → 「배당내역 상세」 창, 사용자 요청 2026-12-08) ──
+// 이름표(왼쪽) · 값(오른쪽)이 한 줄씩: 종목명 GPIQ · 배당금(세전) $21.31 · 배당금(세후) $18.11 · 원화배당금(세전) 30,886원 ·
+//   원화배당금(세후) 26,248원 · 납부세액 $3.20 · 수수료 $0.00 · 원천징수세액 0원 · 통화 USD.
+// 세금(원) = 원화 세전 − 원화 세후(원화가 없으면 납부세액 × 그 창의 환율 = 원화 세전 ÷ 달러 세전). 날짜는 창에 없다(있으면 읽는다 — 배당일·지급일·입금일).
+// ok = 세전 − 납부세액 − 수수료 ≈ 세후(달러 1센트 안) — 숫자 하나를 잘못 읽으면 어긋난다.
+export interface OcrUsDiv { date: string; name: string; grossUsd: number | null; netUsd: number | null; taxUsd: number | null; feeUsd: number; grossKrw: number | null; netKrw: number | null; taxKrw: number | null; conf: number; ok: boolean }
+const US_DIV_LAB: [RegExp, string][] = [
+  [/^종목(명|코드)?$/, 'name'],
+  [/^원화배당금\(?세전\)?$/, 'grossKrw'],
+  [/^원화배당금\(?세후\)?$/, 'netKrw'],
+  [/^배당금\(?세전\)?$/, 'grossUsd'],
+  [/^배당금\(?세후\)?$/, 'netUsd'],
+  [/^(납부세액|외국납부세액|현지세금|세금)$/, 'taxUsd'],
+  [/^수수료$/, 'feeUsd'],
+  [/^(배당|지급|입금|결제)(일|일자)$/, 'date'],
+];
+export function parseOcrUsDividends(lines: OcrLineIn[]): { rows: OcrUsDiv[] } {
+  const v: Record<string, { t: string; conf: number }> = {};
+  for (const row of ocrRows((lines || []).filter(l => l && typeof l.text === 'string' && l.text.trim()))) {
+    if (row.length < 2) continue;
+    const lab = row[0].text.replace(/\s/g, '');
+    const hit = US_DIV_LAB.find(([re]) => re.test(lab));
+    if (!hit || v[hit[1]]) continue;
+    const last = row[row.length - 1];
+    v[hit[1]] = { t: last.text.trim(), conf: Math.min(row[0].conf, last.conf) };
+  }
+  if (!v.grossUsd && !v.netUsd) return { rows: [] };
+  const money = (k: string) => {
+    if (!v[k]) return null;
+    const s = v[k].t.replace(/[$원\s]/g, '').replace(/^US\$?/i, '');
+    return NUM_RE.test(s) ? num(s) : null;
+  };
+  const name = v.name ? v.name.t.replace(/[>›〉»\s]+$/g, '').replace(/^[<‹〈«\s]+/g, '').trim() : '';
+  if (!name) return { rows: [] };
+  const grossUsd = money('grossUsd'), netUsd = money('netUsd'), taxUsd = money('taxUsd'), feeUsd = money('feeUsd') || 0;
+  const grossKrw = money('grossKrw'), netKrw = money('netKrw');
+  let taxKrw: number | null = null;
+  if (grossKrw != null && netKrw != null && grossKrw >= netKrw) taxKrw = Math.round(grossKrw - netKrw);
+  else if (taxUsd != null && grossKrw != null && grossUsd) taxKrw = Math.round(taxUsd * grossKrw / grossUsd);
+  const d = v.date ? normTradeDate(v.date.t.replace(/\s/g, ''), '') : '';
+  const ok = grossUsd != null && netUsd != null && Math.abs(grossUsd - (taxUsd || 0) - feeUsd - netUsd) <= 0.011;
+  const conf = Math.min(...Object.values(v).map(x => x.conf));
+  return { rows: [{ date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '', name, grossUsd, netUsd, taxUsd, feeUsd, grossKrw, netKrw, taxKrw, conf, ok }] };
+}

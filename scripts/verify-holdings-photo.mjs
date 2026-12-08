@@ -512,8 +512,8 @@ ok("#S2 쓰기 경로 — syncNote는 글(빈 글 = 필드 삭제), cleanNum으�
 ok('#S3 표 — 📷 버튼(onPhotoSync)과 종목명 칸 📝 메모(마우스 올림 title + 눌러 보기·지우기)', /onPhotoSync = null \}\) => \{/.test(pt) && /\{onPhotoSync && <button onClick=\{onPhotoSync\}/.test(pt)
   && /\{item\.syncNote && \(/.test(pt) && /title=\{`\$\{item\.syncNote\}/.test(pt) && /onUpdate\(notePop\.id, 'syncNote', ''\)/.test(pt) && /import \{[^}]*\bCamera\b[^}]*\} from 'lucide-react'/.test(pt) && /<Camera size=\{14\} \/><\/button>\}/.test(pt));
 ok('#S4 App — 해외계좌도(2026-11-26 — 달러 원가 usd 모드) · 연 계좌 id에만 쓴다 · 창과 키 API 연결', /onPhotoSync=\{\(\) => setHoldPhotoPid\(activePortfolioId\)\}/.test(app)
-  && /usd=\{\(portfolios\.find\(p => p\.id === holdPhotoPid\)\?\.accountType\) === 'overseas'\}/.test(app)
-  && /<HoldingsPhotoSync[\s\S]*?applyItems=\{\(fn\) => \{ const pid = holdPhotoPid;/.test(app) && /keyApi=\{geminiKeyApi\}/.test(app)
+  && /usd=\{\(portfolios\.find\(p => p\.id === hpPid\)\?\.accountType\) === 'overseas'\}/.test(app) && /const hpPid = holdPhotoPid && holdPhotoPid !== '\*' \? holdPhotoPid : null;/.test(app)
+  && /<HoldingsPhotoSync[\s\S]*?applyItems=\{\(fn\) => \{ const pid = hpPid;/.test(app) && /keyApi=\{geminiKeyApi\}/.test(app)
   && /import HoldingsPhotoSync from '\.\/components\/HoldingsPhotoSync';/.test(app));
 const keyApi = app.slice(app.indexOf('const geminiKeyApi = useMemo('), app.indexOf('}), []);', app.indexOf('const geminiKeyApi = useMemo(')));
 ok('#S5 키 = 내 Drive ai_settings.json(saveDriveFile만 · 버전 백업·브라우저 저장소 금지 · 관리자 접속 중 읽기/쓰기 안 함)',
@@ -557,7 +557,7 @@ ok('#S18 고르기 — 고른 것만 applyItems(최신 prev)로 · 되돌리기�
   /applyItems\(prev => applyHoldingPick\(prev, p\.row, choice, \{ newId: \(\) => nid, today \}\)\.next\);/.test(hp) && /undo: mergeHoldUndo\(r\.undo, res\.undo\)/.test(hp)
   && /if \(res\.code && onCodeSet\) onCodeSet\(res\.id, res\.code\);/.test(hp) && /<CodeSuggestList name=\{title\}/.test(hp) && /targets=\{pickTargets\(p\.row, items, usedNow\)\}/.test(hp)
   && /import CodeSuggestList from '\.\/CodeSuggestList';/.test(hp)
-  && /portfolios=\{portfolios\}\s*onCodeSet=\{\(id, code\) => \{ const pid = holdPhotoPid; if \(pid\) \{ inheritSharedCategoryFor\(pid, id\); handleSingleStockRefreshFor\(pid, id, code\); \} \}\}/.test(app2));
+  && /portfolios=\{portfolios\}\s*onCodeSet=\{\(id, code\) => \{ const pid = hpPid; if \(pid\) \{ inheritSharedCategoryFor\(pid, id\); handleSingleStockRefreshFor\(pid, id, code\); \} \}\}/.test(app2));
 const sugList = stripComments(read('src/components/CodeSuggestList.tsx'));
 ok('#S19 표의 노란 코드 칸 — 추천(돋보기) → 고르면 코드 넣기·조회(onBlur)·구분 물려받기·메모 「추천에서 골랐습니다」 · 추천은 api.suggestKrStockCodes(/api/proxy)만',
   /\{codeState === 'miss' && \(\s*<button type="button" onClick=\{e => \{ const r = e\.currentTarget\.getBoundingClientRect\(\); setCodePop\(/.test(pt)

@@ -6,7 +6,7 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, taxExFills } from './taxCalcPaste.ts';
@@ -30,9 +30,12 @@ export function photoRouteOf(lines: any[], cands: { code: string; name: string }
 // divs = 분배금 입금 줄 · divNoName = 분배금 줄은 있는데 종목명 칸이 안 보이는 화면(옆으로 넘긴 둘째 화면) ·
 // trades = 주문·체결내역 줄(머리줄을 찾은 표만 — 주문 화면의 「매수가능금액」 같은 숫자는 매매가 아니다) · tax = 과세(과표) 화면 ·
 // lines = 그 사진의 글자 인식 결과(과표 계산기가 종목마다 다시 읽는다 — 메모리에만, 사진은 아님).
-export interface PhotoOther { divs: any[]; divNoName: boolean; trades: any[] | null; tax: boolean; lines: any[] }
+// usDivs = 해외 배당 상세(키움 「배당내역 상세」 창 — parseOcrUsDividends) · shot = 그 사진을 찍은 날(창에 날짜가 없을 때의 칸).
+export interface PhotoOther { divs: any[]; divNoName: boolean; trades: any[] | null; tax: boolean; lines: any[]; usDivs: any[] }
 export function otherPhotoOf(lines: any[], cands: { code: string; name: string }[], today: string): PhotoOther | null {
   const ls = Array.isArray(lines) ? lines : [];
+  const us = parseOcrUsDividends(ls).rows;
+  if (us.length) return { divs: [], divNoName: false, trades: null, tax: false, lines: ls, usDivs: us };
   const d = parseOcrDividends(ls);
   const t = classifyOcr(ls) === 'orders' ? parseOcrTrades(ls, cands || [], today) : null;
   const trades = t && t.header && t.trades.length > 0 ? t.trades : null;
@@ -40,7 +43,7 @@ export function otherPhotoOf(lines: any[], cands: { code: string; name: string }
   const tb = !trades && d.rows.length === 0 ? parseOcrTaxBase(ls, null, today) : null;
   const tax = !!tb && tb.header && tb.bases.length + tb.exs.length > 0;
   if (d.rows.length === 0 && !divNoName && !trades && !tax) return null;
-  return { divs: d.rows, divNoName, trades, tax, lines: ls };
+  return { divs: d.rows, divNoName, trades, tax, lines: ls, usDivs: [] };
 }
 
 // ── 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창 TradePhotoSync와 이 창이 같이 쓴다) ──
@@ -181,3 +184,130 @@ export function taxNextEvents(t: any, acctAfter: any, newId: () => string): any[
   if (!t || t.kind !== 'apply') return null;
   return applyTaxCalcPaste(t.before, t.plan, { newId, prevQtyOf: (d: string) => taxPrevQty(acctAfter, d, t.code) });
 }
+
+// ── 사진 속 계좌번호 → 계좌(사용자 확정 2026-12-08 「계좌 이름 끝 네 자리를 기준으로 — 사진에 계좌번호가 있으면 그 번호로 계좌를 찾아
+//   종목·분배금을 넣고, 판별하기 어렵다면 알려서 어느 계좌에 넣을지 고르게」) ──
+// 계좌번호 꼴 = 숫자 묶음을 줄표로 이은 것(「6225-1234」·「010-1234-5678-9」 — 가린 자리 * 포함). 날짜(2026-12-08 · 2026-12)는 아니다.
+export interface PhotoAcctNo { raw: string; digits: string; segs: string[] }
+const ACCT_NO_RE = /[\d*]{2,6}(?:[-‐–][\d*]{1,8}){1,3}/g;
+export function photoAcctNos(lines: any[]): PhotoAcctNo[] {
+  const out: PhotoAcctNo[] = [];
+  const seen = new Set<string>();
+  for (const l of Array.isArray(lines) ? lines : []) {
+    const t = String((l && l.text) || '');
+    for (const mm of t.matchAll(ACCT_NO_RE)) {
+      const m = mm[0], at = mm.index || 0;
+      // 금액·비율의 한 조각(「-6,356,825-3.34%」)은 아니다 — 앞에 숫자·쉼표·점, 뒤에 숫자·점·쉼표·%가 붙으면 뺀다
+      if (/[\d.,]/.test(t.charAt(at - 1)) || /[\d.,%]/.test(t.charAt(at + m.length))) continue;
+      const raw = m.replace(/[‐–]/g, '-');
+      const segs = raw.split('-');
+      if (/^(19|20)\d{2}-\d{1,2}(-\d{1,2})?$/.test(raw)) continue;
+      const digits = segs.join('').replace(/\*/g, '');
+      if (digits.length < 4 || seen.has(raw)) continue;
+      seen.add(raw);
+      out.push({ raw, digits: segs.join(''), segs });
+    }
+  }
+  return out;
+}
+// 사진이 맞출 수 있는 계좌 — 지운 계좌·금현물·간편·마통 밖
+export function photoAcctsOf(portfolios: any[]): { id: string; name: string; type: string }[] {
+  return (portfolios || []).filter(p => p && p.id && !p.deletedAt && !['gold', 'simple', 'matong'].includes(p.accountType))
+    .map(p => ({ id: String(p.id), name: String(p.name || ''), type: String(p.accountType || 'portfolio') }));
+}
+// 계좌 이름 속 숫자(세 자리 이상)가 사진 계좌번호의 끝(또는 한 묶음의 끝)과 같으면 그 계좌. 끝의 한 자리 검증 숫자(미래에셋 「…-5678-9」)는 떼고도 본다.
+const noEnds = (no: PhotoAcctNo, tail: string) => {
+  const ends = (s: string) => s.length >= tail.length && !s.slice(-tail.length).includes('*') && s.endsWith(tail);
+  if (ends(no.digits) || no.segs.some(ends)) return true;
+  const last = no.segs[no.segs.length - 1];
+  return no.segs.length > 2 && last.length === 1 && ends(no.segs.slice(0, -1).join(''));
+};
+export function acctNameTails(name: string): string[] {
+  return (String(name || '').match(/\d{3,}/g) || []).map(d => d.slice(-4));
+}
+// 결과: match(그 계좌 하나) · many(여러 계좌에 맞음 — 고르게) · nomatch(번호는 있는데 이름이 맞는 계좌가 없음 — 고르게) · none(번호가 안 보임)
+export interface PhotoAcct { status: 'match' | 'many' | 'nomatch' | 'none'; id: string; ids: string[]; tail: string }
+export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }[]): PhotoAcct {
+  const nos = photoAcctNos(lines);
+  if (!nos.length) return { status: 'none', id: '', ids: [], tail: '' };
+  const vis = nos[0].digits.replace(/\*/g, '');
+  const tail = vis.slice(-4);
+  const ids = (accounts || []).filter(a => acctNameTails(a.name).some(t => nos.some(no => noEnds(no, t)))).map(a => a.id);
+  const uniq = [...new Set(ids)];
+  if (uniq.length === 1) return { status: 'match', id: uniq[0], ids: uniq, tail };
+  return { status: uniq.length > 1 ? 'many' : 'nomatch', id: '', ids: uniq, tail };
+}
+// 사진 묶음 → 넣을 계좌. cur = 창을 연 계좌('' = 휴대폰 첫 화면 카메라 · 공유로 받은 캡처 — 아직 계좌 없음).
+//   번호가 맞은 계좌가 있으면 그 계좌(지금 계좌가 그 가운데 있으면 지금 계좌) — 번호가 안 보이는 사진은 같이 · 다른 계좌의 사진은 rest(다음 차례).
+//   번호가 맞는 계좌가 없으면: 지금 계좌가 있고 모든 사진에 번호가 안 보이면 지금 계좌(종전 그대로) · 그 밖은 ask(알리고 고르게).
+export interface PhotoAcctPlan { id: string; idx: number[]; rest: { id: string; idx: number[] }[]; ask: null | { why: 'none' | 'nomatch' | 'many'; tail: string; ids: string[]; idx: number[] } }
+export function planPhotoAccounts(per: PhotoAcct[], cur: string): PhotoAcctPlan {
+  const byId = new Map<string, number[]>();
+  per.forEach((r, i) => { if (r.status === 'match') byId.set(r.id, [...(byId.get(r.id) || []), i]); });
+  const loose = per.map((r, i) => ({ r, i })).filter(x => x.r.status === 'none').map(x => x.i);
+  const odd = per.map((r, i) => ({ r, i })).filter(x => x.r.status === 'nomatch' || x.r.status === 'many');
+  if (byId.size) {
+    const id = cur && byId.has(cur) ? cur : [...byId.keys()][0];
+    const rest = [...byId.entries()].filter(([k]) => k !== id).map(([k, idx]) => ({ id: k, idx }));
+    const ask = odd.length ? { why: odd[0].r.status as 'nomatch' | 'many', tail: odd[0].r.tail, ids: [...new Set(odd.flatMap(x => x.r.ids))], idx: odd.map(x => x.i) } : null;
+    return { id, idx: [...(byId.get(id) || []), ...loose].sort((a, b) => a - b), rest, ask };
+  }
+  if (cur && !odd.length) return { id: cur, idx: per.map((_, i) => i), rest: [], ask: null };
+  const first = odd[0];
+  return { id: '', idx: [], rest: [], ask: { why: first ? first.r.status as 'nomatch' | 'many' : 'none', tail: first ? first.r.tail : '', ids: first ? [...new Set(odd.flatMap(x => x.r.ids))] : [], idx: per.map((_, i) => i) } };
+}
+
+// ── 해외 배당 상세 → 분배금 현황(이 계좌 해외 종목 · 사용자 확정 2026-12-08) ──
+// 넣는 칸 = 휴대폰 분배금 입금 창의 해외 칸과 같다: 세후 $(actualAfterTaxUsd) · 세후 원(actualAfterTaxKrw) · 과세 원(dividendTaxAmounts).
+// 날짜: 창에 날짜가 없으면 사진을 찍은 날(shot — 「캡처한 날을 기준으로 · 분배금은 월 단위라 12월로」) → 그 지급월 칸(exYmOf).
+export function usDivCandsOf(acct: any): { code: string; name: string }[] {
+  const seen = new Set<string>();
+  const out: { code: string; name: string }[] = [];
+  for (const it of (acct && acct.portfolio) || []) {
+    if (!it || it.type !== 'stock' || it.isManualCash) continue;
+    const code = String(it.code ?? '').trim().toUpperCase();
+    if (!code || KR_CODE_RE.test(code) || !/^[A-Z][A-Z0-9.\-]{0,11}$/.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    out.push({ code, name: String(it.name || code) });
+  }
+  return out;
+}
+// 사진을 찍은 날(한국 시각) — 파일의 마지막 수정 시각이 이상하면(없음·앞날·400일 넘게 전) 오늘
+export function shotDateOf(ms: number, today: string): string {
+  if (!(Number(ms) > 0)) return today;
+  const d = new Date(Number(ms) + 9 * 3600e3).toISOString().slice(0, 10);
+  const age = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 864e5;
+  return age < 0 || age > 400 ? today : d;
+}
+export interface UsDivPlanRow { date: string; dateFrom: 'photo' | 'shot'; name: string; grossUsd: number | null; netUsd: number | null; netKrw: number | null; taxKrw: number | null; status: 'set' | 'same' | 'nomatch' | 'bad' | 'year' | 'dup'; code?: string; holdName?: string; exYm?: string; before?: { usd: number | null; krw: number | null; tax: number | null }; done?: boolean }
+export interface UsDivPlanOpts { year: number; today: string; exYmOf: (code: string, date: string) => string | null; cur: (code: string, exYm: string) => { usd: number | null; krw: number | null; tax: number | null } }
+export function planUsDivPhoto(rows: any[], acct: any, opts: UsDivPlanOpts): UsDivPlanRow[] {
+  const cands = usDivCandsOf(acct);
+  const out: UsDivPlanRow[] = [];
+  for (const r of rows || []) {
+    const date = r.date || r.shot || opts.today;
+    const rate = r.grossKrw != null && r.grossUsd ? r.grossKrw / r.grossUsd : 0;
+    const netKrw = r.netKrw != null ? r.netKrw : (rate && r.netUsd != null ? Math.round(r.netUsd * rate) : null);
+    const base = { date, dateFrom: (r.date ? 'photo' : 'shot') as 'photo' | 'shot', name: r.name, grossUsd: r.grossUsd, netUsd: r.netUsd, netKrw, taxKrw: r.taxKrw };
+    if (!r.ok || r.netUsd == null) { out.push({ ...base, status: 'bad' }); continue; }
+    const up = String(r.name || '').toUpperCase().replace(/\s/g, '');
+    const c = cands.find(x => x.code === up) || matchCand(r.name, cands);
+    if (!c) { out.push({ ...base, status: 'nomatch' }); continue; }
+    const who = { code: c.code, holdName: c.name };
+    if (Number(date.slice(0, 4)) !== opts.year) { out.push({ ...base, ...who, status: 'year' }); continue; }
+    const exYm = opts.exYmOf(c.code, date);
+    if (!exYm) { out.push({ ...base, ...who, status: 'bad' }); continue; }
+    const prev = out.find(x => (x.status === 'set' || x.status === 'same') && x.code === c.code && x.exYm === exYm);
+    if (prev) {
+      if (prev.netUsd === r.netUsd && prev.netKrw === netKrw) continue;
+      out.push({ ...base, ...who, exYm, status: 'dup' });
+      continue;
+    }
+    const before = opts.cur(c.code, exYm);
+    const same = before.usd != null && Math.round(before.usd * 100) === Math.round(r.netUsd * 100)
+      && (netKrw == null || before.krw === netKrw) && (r.taxKrw == null || before.tax === r.taxKrw);
+    out.push({ ...base, ...who, exYm, status: same ? 'same' : 'set', before });
+  }
+  return out;
+}
+export const usDivTodo = (plan: UsDivPlanRow[]) => (plan || []).map((r, i) => ({ r, i })).filter(x => x.r.status === 'set' && !x.r.done);

@@ -39,22 +39,22 @@ try {
   else { fail++; console.log(`  ✗ 모듈 로드 실패 — ${e && (e.code || e.message)}`); }
 }
 if (R && O && P && HP && U && B0) {
-  ok('#R0 고정본 사진 22장을 읽었다', Object.keys(FX).length >= 22);
+  ok('#R0 고정본 사진 23장을 읽었다', Object.keys(FX).length >= 23);
   // ── 사진 한 장의 갈 곳(실제 사진 글자 인식 결과) ──
   const kindOf = (k) => {
     const r = R.photoRouteOf(L(k), CANDS, TODAY);
     if (r.kind !== 'other') return r.kind;
     const o = r.other;
-    return o.trades ? 'trades' : o.divs.length ? 'divs' : o.divNoName ? 'divNoName' : o.tax ? 'tax' : 'other?';
+    return o.usDivs.length ? 'usDivs' : o.trades ? 'trades' : o.divs.length ? 'divs' : o.divNoName ? 'divNoName' : o.tax ? 'tax' : 'other?';
   };
   const WANT = {
     hold: 'holdings', mirae_card1: 'holdings', mirae_card2: 'holdings', mirae_fund: 'holdings', mirae_dc_cards: 'holdings', kw_hold_usd: 'holdings', kw_hold_krw: 'holdings', kw_hold_krw_real: 'holdings',
     kw_cash: 'cash', kw_cash2: 'cash', mirae_cash_detail: 'cash', mirae_cash_dc: 'cash', mirae_cash_order: 'cash',
     mirae_div_p1: 'divs', mirae_div_p3: 'divNoName',
     mock: 'trades', mock2: 'trades', kw_trades: 'trades', mirae_orders_rise: 'trades', mirae_orders_kodex: 'trades',
-    tax: 'tax', tax2: 'tax',
+    tax: 'tax', tax2: 'tax', kw_div_us: 'usDivs',
   };
-  eq('#R1 화면 종류 — 잔고 8 · 예수금 5 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
+  eq('#R1 화면 종류 — 잔고 8 · 예수금 5 · 분배금 입금 · 종목명 칸 없는 분배금 · 주문·체결내역 5 · 과표 2 · 키움 미국 배당 상세', Object.keys(WANT).map(k => [k, kindOf(k)]), Object.entries(WANT));
   eq('#R2 예수금 상세 창(popup) 뒤의 잔고 표는 보유 종목이 아니다 · 주문 화면의 「매수가능금액」은 매매가 아니라 예수금', [R.photoRouteOf(L('mirae_cash_dc'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).cash?.krw, R.photoRouteOf(L('mirae_cash_order'), CANDS, TODAY).other], [10596, 10596, null]);
   eq('#R2b 키움 해외 예수금(사용자 사진 2026-12-04) — 예수금 화면으로 가고 달러 = 외화 주문가능금액 1,533.66(외화예수금 1,823.32 아님) · 원화 10원 · 분배금·매매로 읽지 않음',
     [R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.usd, R.photoRouteOf(L('kw_cash2'), CANDS, TODAY).cash?.krw, R.otherPhotoOf(L('kw_cash2'), CANDS, TODAY)], [1533.66, 10, null]);
@@ -199,6 +199,44 @@ if (R && O && P && HP && U && B0) {
       [['0190G0', 'same', { add: 0, fill: 0 }, 3, 1]], [['0190G0', 4]]]);
   eq('#R31 계산기가 있는 계좌만(분배금 현황 과표 탭과 같은 표 TAX_CALC_TYPES) — 국내·배당·ISA·연금저축·퇴직연금',
     ['portfolio', 'dividend', 'isa', 'pension', 'dc-irp', 'cma', 'overseas', undefined].map(t => TP.taxCalcOn({ accountType: t })).concat(TP.taxCalcOn(null)), [true, true, true, true, true, false, false, false, false]);
+
+  // ── 사진 속 계좌번호 → 계좌(사용자 확정 2026-12-08 「계좌 이름 끝 자리 기준 · 판별하기 어려우면 알리고 고르게」) ──
+  const T = (arr) => arr.map((text, i) => ({ text, conf: 1, x0: 0.05, y0: 0.1 + i * 0.04, x1: 0.6, y1: 0.13 + i * 0.04 }));
+  eq('#R40 계좌번호 꼴 — 사진의 「위탁종합 6225-1234√」 · 가린 번호 · 미래에셋 검증 자리 · 금액 「–6,356,825-3.34%」·날짜·조회 기간은 계좌번호 아님',
+    [R.photoAcctNos(L('kw_div_us')).map(n => n.raw), R.photoAcctNos(T(['–6,356,825-3.34%', '2026-12-08', '2026-12', '2026.01.01~2026.12.08v', '6225-0000[위탁종합]홍길동', '010-**00-1234-5', '+12-3', '1,234-5']))
+      .map(n => [n.raw, n.digits])],
+    [['6225-1234'], [['6225-0000', '62250000'], ['010-**00-1234-5', '010**0012345']]]);
+  const ACC = [{ id: 'a', name: '해외계좌1234' }, { id: 'b', name: 'ISA 5678' }, { id: 'c', name: '일반' }, { id: 'e', name: '연금 2345' }];
+  const ofA = (lines, accs = ACC) => { const r = R.acctOfPhoto(lines, accs); return [r.status, r.id, r.ids, r.tail]; };
+  eq('#R41 계좌 이름 끝 숫자 = 사진 계좌번호 끝 → 그 계좌 · 이름에 없는 번호 = nomatch(끝 네 자리 알림) · 번호 없음 = none · 두 계좌 = many · 검증 자리 하나는 떼고도 봄',
+    [ofA(L('kw_div_us')), ofA(L('kw_cash2')), ofA(T(['예수금', '원화예수금 10원'])), ofA(L('kw_div_us'), [...ACC, { id: 'd', name: '키움 1234' }]), ofA(T(['010-1112-345-6']))],
+    [['match', 'a', ['a'], '1234'], ['nomatch', '', [], '0000'], ['none', '', [], ''], ['many', '', ['a', 'd'], '1234'], ['match', 'e', ['e'], '3456']]);
+  const M = (id) => ({ status: 'match', id, ids: [id], tail: id }), NONE = { status: 'none', id: '', ids: [], tail: '' };
+  const NOM = { status: 'nomatch', id: '', ids: [], tail: '0000' }, MANY = { status: 'many', id: '', ids: ['a', 'd'], tail: '1234' };
+  const pl = (per, cur) => { const r = R.planPhotoAccounts(per, cur); return [r.id, r.idx, r.rest, r.ask && [r.ask.why, r.ask.tail, r.ask.ids, r.ask.idx]]; };
+  eq('#R42 사진 묶음 → 계좌 — 번호가 맞은 계좌(번호 없는 사진은 같이 · 다른 계좌 사진은 다음 차례 · 이름이 안 맞는 사진은 고르게) · 지금 계좌가 맞은 가운데 있으면 지금 계좌 · 번호가 하나도 없으면 지금 계좌(종전 그대로) · 첫 화면 카메라(계좌 없음)는 고르게',
+    [pl([M('a'), NONE, M('b'), NOM], ''), pl([M('a'), NONE, M('b')], 'b'), pl([NONE, NONE], 'x'), pl([NONE], ''), pl([MANY, NONE], 'x'), pl([NOM], 'x')],
+    [['a', [0, 1], [{ id: 'b', idx: [2] }], ['nomatch', '0000', [], [3]]], ['b', [1, 2], [{ id: 'a', idx: [0] }], null], ['x', [0, 1], [], null],
+      ['', [], [], ['none', '', [], [0]]], ['', [], [], ['many', '1234', ['a', 'd'], [0, 1]]], ['', [], [], ['nomatch', '0000', [], [0]]]]);
+  eq('#R43 사진을 찍은 날(한국 시각) — 12/8 15:30 UTC = 12/9 · 없음·앞날·400일 넘게 전 = 오늘',
+    [R.shotDateOf(Date.parse('2026-12-08T15:30:00Z'), '2026-12-09'), R.shotDateOf(0, '2026-12-09'), R.shotDateOf(Date.parse('2026-12-20T00:00:00Z'), '2026-12-09'), R.shotDateOf(Date.parse('2025-01-01T00:00:00Z'), '2026-12-09')],
+    ['2026-12-09', '2026-12-09', '2026-12-09', '2026-12-09']);
+  // ── 키움 미국 배당 상세 → 이 해외 계좌 분배금 현황(세후 $ · 세후 원 · 세금 원) ──
+  const usAcct = { id: 'a', accountType: 'overseas', portfolio: [{ id: 'g', type: 'stock', code: 'GPIQ', name: '나스닥 100 코어 프리미엄 인컴' }, { id: 'o', type: 'stock', code: 'GOOGL', name: '알파벳A' }, { id: 'k', type: 'stock', code: '0043B0', name: 'TIGER 머니마켓액티브' }, { id: 'd', type: 'deposit' }] };
+  const usRow = { ...R.photoRouteOf(L('kw_div_us'), [], '2026-12-09').other.usDivs[0], shot: '2026-12-09' };
+  const blank = () => ({ usd: null, krw: null, tax: null });
+  const uo = (cur = blank) => ({ year: 2026, today: '2026-12-09', exYmOf: (code, date) => date.slice(0, 7), cur });
+  const up = (rows, cur, acct = usAcct) => R.planUsDivPhoto(rows, acct, uo(cur)).map(r => [r.status, r.code || '', r.exYm || '', r.date, r.dateFrom, r.netUsd, r.netKrw, r.taxKrw]);
+  eq('#R44 해외 종목만(국내 코드·예수금 행 빼고)', R.usDivCandsOf(usAcct).map(c => c.code), ['GPIQ', 'GOOGL']);
+  eq('#R45 창에 날짜가 없으면 사진을 찍은 날 → 12월 칸 · 세후 $18.11 · 세후 26,248원 · 세금 4,638원 · 이미 같은 값이면 same · 같은 사진 두 장은 한 번 · 값이 다른 두 장은 dup',
+    [up([usRow]), up([usRow], () => ({ usd: 18.11, krw: 26248, tax: 4638 })), up([usRow, { ...usRow }]), up([usRow, { ...usRow, netUsd: 18.2, ok: true, grossUsd: 21.4 }]).map(r => r[0])],
+    [[['set', 'GPIQ', '2026-12', '2026-12-09', 'shot', 18.11, 26248, 4638]], [['same', 'GPIQ', '2026-12', '2026-12-09', 'shot', 18.11, 26248, 4638]],
+      [['set', 'GPIQ', '2026-12', '2026-12-09', 'shot', 18.11, 26248, 4638]], ['set', 'dup']]);
+  eq('#R46 이 계좌에 없는 종목 = nomatch · 지난 해 = year(바로 넣지 않음) · 검산이 어긋난 줄 = bad · 창에 지급일이 있으면 그 날짜(photo) · 넣을 줄만 usDivTodo',
+    [up([usRow], blank, { ...usAcct, portfolio: usAcct.portfolio.filter(i => i.code !== 'GPIQ') }).map(r => r[0]), up([{ ...usRow, shot: '2025-12-30' }]).map(r => r[0]),
+      up([{ ...usRow, ok: false }]).map(r => r[0]), up([{ ...usRow, date: '2026-11-28' }]).map(r => [r[2], r[3], r[4]]),
+      R.usDivTodo([{ status: 'set' }, { status: 'same' }, { status: 'set', done: true }, { status: 'nomatch' }]).map(x => x.i)],
+    [['nomatch'], ['year'], ['bad'], [['2026-11', '2026-11-28', 'photo']], [0]]);
 }
 
 console.log('\n── 파트② 배선 ──');
@@ -211,13 +249,24 @@ const tw = stripComments(read('src/components/TradePhotoSync.tsx'));
 ok('#W1 photoRoute는 tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 import(React·화면 없음)',
   [...pr.matchAll(/^import [^\n]* from '([^']+)';/gm)].map(m => m[1]).join(',') === './tradeOcr.ts,./tradePhoto.ts,./holdingsPhoto.ts,./taxCalcPaste.ts,./utils.ts');
 const ocrFn = (hp.match(/const ocrFiles = async \(list\) => \{[\s\S]*?\n  \};/) || [''])[0];
+const procFn = (hp.match(/const processPhotos = \(photos, unknown0, files\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 밖 사진(others)은 잔고보다 먼저 넣는다 · AI(2순위)는 아무것도 못 알아봤을 때만',
-  /import \{ photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents \} from '\.\.\/photoRoute';/.test(hp)
-  && /const r = photoRouteOf\(lines, cands, today\);/.test(ocrFn) && /else if \(r\.kind === 'other'\) others\.push\(r\.other\);/.test(ocrFn)
-  && ocrFn.indexOf('const extra = anyOther ? applyOthers(others, holds, today) : null;') > 0
-  && ocrFn.indexOf('const extra = anyOther') < ocrFn.indexOf('applyHoldText(')
-  && ocrFn.indexOf('if (holds.length === 0 && (cashPlan || extra)) {') > 0
-  && ocrFn.indexOf('if (holds.length === 0 && (cashPlan || extra)) {') < ocrFn.indexOf('if (holds.length === 0 && !needKey) { readAndApply(add, true); return; }'));
+  /import \{ photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
+  && /const r = photoRouteOf\(lines, cands, today\);/.test(procFn) && /else if \(r\.kind === 'other'\) others\.push\(\{ \.\.\.r\.other, usDivs: \(r\.other\.usDivs \|\| \[\]\)\.map\(d => \(\{ \.\.\.d, shot: p\.shot \}\)\) \}\);/.test(procFn)
+  && procFn.indexOf('const extra = anyOther ? applyOthers(others, holds, today) : null;') > 0
+  && procFn.indexOf('const extra = anyOther') < procFn.indexOf('applyHoldText(')
+  && procFn.indexOf('if (holds.length === 0 && (cashPlan || extra)) {') > 0
+  && procFn.indexOf('if (holds.length === 0 && (cashPlan || extra)) {') < procFn.indexOf('if (holds.length === 0 && !needKey && files && files.length) { readAndApply(files, true); return; }'));
+// 사진 속 계좌번호 → 계좌(사용자 확정 2026-12-08) — 글자 인식은 한 번만 · 다른 계좌면 App이 그 계좌로 바꾼 뒤 읽어 둔 글자로 이어서
+const goFn = (hp.match(/const goAccount = \(pid, idx, q, tail\) => \{[\s\S]*?\n  \};/) || [''])[0];
+ok('#W2b 계좌 정하기 — 사진마다 acctOfPhoto(photoAcctsOf) → planPhotoAccounts · 정하지 못하면 고르기(phase pick) · 다른 계좌면 onPickAccount 뒤 accountId가 바뀌면 processRef로 이어서(다시 읽지 않음)',
+  /const accts = photoAcctsOf\(portfoliosRef\.current\);/.test(ocrFn) && /const per = photos\.map\(p => acctOfPhoto\(p\.lines, accts\)\);/.test(ocrFn)
+  && /const plan = planPhotoAccounts\(per, accountId\);/.test(ocrFn) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(ocrFn)
+  && /shot: shotDateOf\(add\[i\] && add\[i\]\.lastModified, today\)/.test(ocrFn) && !/photoRouteOf\(/.test(ocrFn)
+  && /if \(pid === accountId\) \{ processPhotos\(photos, q\.unknown, files\); return; \}/.test(goFn)
+  && goFn.indexOf('pendingRef.current = { pid, photos, files, unknown: q.unknown, run: runId.current };') > 0 && goFn.indexOf('pendingRef.current =') < goFn.indexOf('onPickAccount(pid);')
+  && /if \(!p \|\| p\.pid !== accountId \|\| p\.run !== runId\.current\) return;\s*pendingRef\.current = null;\s*if \(processRef\.current\) processRef\.current\(p\.photos, p\.unknown, p\.files\);\s*\}, \[accountId\]\);/.test(hp)
+  && /processRef\.current = processPhotos;/.test(hp));
 const othFn = (hp.match(/const applyOthers = \(others, holds, today\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W3 주문·체결내역 → 주문내역 창과 같은 ocrTradePlan(같은 묶음의 잔고 = 기준) · 넣기는 patchAccount(그 계좌만) · 되돌리기 스냅샷',
   /const tp = ocrTradePlan\(acct, per, holds, closeOfMap\(shmRef\.current\), \{ today \}\);/.test(othFn) && /undo = tradePhotoUndo\(acct\);/.test(othFn)
@@ -236,11 +285,21 @@ ok('#W5 되돌리기 하나 = 잔고 · 예수금 · 매매(스냅샷) · 분배
 ok('#W6 결과 화면(PhotoExtraResult) — 보여 주기·고르기뿐(fetch·저장 없음) · 되돌리기 단추는 한 곳',
   /import PhotoExtraResult from '\.\/PhotoExtraResult';/.test(hp) && /<PhotoExtraResult ex=\{run\.ocr\} phase=\{run\.phase\} usd=\{usd\} onPickDiv=\{pickDivRow\} onYearDiv=\{yearDivRow\}/.test(hp)
   && /onUndo=\{run\.phase === 'done' && !holdUndoShown &&/.test(hp) && !/fetch\(|setPortfolios|localStorage|sessionStorage/.test(ex) && /onClick=\{\(\) => onYearDiv\(i\)\}/.test(ex));
-ok('#W7 App — 사진 맞추기 창에 그 계좌 patchAccount·종가 표 · 분배금은 분배금 현황을 쓰는 계정만(관리자·feature3) · 쓰기 = 분배금 현황과 같은 두 함수',
+ok('#W7 App — 사진 맞추기 창에 그 계좌 patchAccount·종가 표 · 분배금은 분배금 현황을 쓰는 계정만(관리자·feature3) · 쓰기 = 분배금 현황과 같은 함수 · 해외 계좌는 미국 휴장일',
   /import DividendSummaryTable, \{ divPayExYm \} from '\.\/components\/DividendSummaryTable';/.test(app)
-  && /<HoldingsPhotoSync[\s\S]*?patchAccount=\{\(fn\) => \{ const pid = holdPhotoPid; if \(pid\) setPortfolios\(prev => prev\.map\(p => \(p\.id !== pid \? p : fn\(p\)\)\)\); \}\}\s*stockHistoryMap=\{stockHistoryMap\}/.test(app)
-  && /divExYm=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \(pf, code, date, year\) => divPayExYm\(pf, code, date, marketHolidays\?\.kr \|\| \[\], year\) : null\}/.test(app)
-  && /onDividend=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \(pid, code, ym, amt, tax\) => \{ updatePortfolioActualDividend\(pid, code, ym, amt\); updatePortfolioDividendTaxAmount\(pid, code, ym, tax\); \} : null\}/.test(app));
+  && /const hpPid = holdPhotoPid && holdPhotoPid !== '\*' \? holdPhotoPid : null;/.test(app)
+  && /<HoldingsPhotoSync[\s\S]*?accountId=\{hpPid \|\| ''\}/.test(app)
+  && /<HoldingsPhotoSync[\s\S]*?patchAccount=\{\(fn\) => \{ const pid = hpPid; if \(pid\) setPortfolios\(prev => prev\.map\(p => \(p\.id !== pid \? p : fn\(p\)\)\)\); \}\}\s*stockHistoryMap=\{stockHistoryMap\}/.test(app)
+  && /divExYm=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \(pf, code, date, year\) => divPayExYm\(pf, code, date, \(pf\?\.accountType === 'overseas' \? marketHolidays\?\.us : marketHolidays\?\.kr\) \|\| \[\], year\) : null\}/.test(app)
+  && /onDividend=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \(pid, code, ym, amt, tax\) => \{ updatePortfolioActualDividend\(pid, code, ym, amt\); updatePortfolioDividendTaxAmount\(pid, code, ym, tax\); \} : null\}/.test(app)
+  && /onDividendUsd=\{\(\(authUser\?\.email \|\| ''\)\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \(pid, code, ym, usd, krw, tax\) => \{ updatePortfolioActualAfterTaxUsd\(pid, code, ym, usd\); updatePortfolioActualAfterTaxKrw\(pid, code, ym, krw\); updatePortfolioDividendTaxAmount\(pid, code, ym, tax\); \} : null\}/.test(app)
+  && /onPickAccount=\{\(pid\) => \{ setHoldPhotoPid\(pid\); if \(pid !== activePortfolioId \|\| showIntegratedDashboard\) switchToPortfolioWithSnapshot\(pid\); \}\}/.test(app));
+ok('#W7b 해외 배당 상세 → 해외 계좌만 · 분배금 현황을 쓰는 계정만 · 세후 $·세후 원·세금 원(휴대폰 해외 입력 칸과 같은 세 값) · 되돌리기 = 넣기 전 값(뒤에서부터) · 결과 줄 = 지급월',
+  /if \(usd && acct && divExYm && onDividendUsd\) ex\.usDiv = \{ plan: putUsDivRows\(planUsDivPhoto\(usRows, acct, usDivOpts\(today\)\)\) \};/.test(othFn)
+  && /else ex\.usDivSkip = usRows\.length;/.test(othFn)
+  && /todo\.forEach\(\(\{ r \}\) => onDividendUsd\(accountId, r\.code, r\.exYm, r\.netUsd, r\.netKrw, r\.taxKrw != null \? r\.taxKrw : \(r\.before \? r\.before\.tax : null\)\)\);/.test(hp)
+  && /\[\.\.\.uv\]\.reverse\(\)\.forEach\(r => onDividendUsd\(accountId, r\.code, r\.exYm, r\.before \? r\.before\.usd : null, r\.before \? r\.before\.krw : null, r\.before \? r\.before\.tax : null\)\)/.test(undoFn)
+  && /ex\.usDiv/.test(ex) && /Number\(String\(r\.date\)\.slice\(5, 7\)\)\}월/.test(ex));
 ok('#W8 저장 키(배당락월)는 분배금 현황과 같은 함수 하나(divPayExYm — buildPaySlots·buildFallbackExYms)',
   /export function divPayExYm\(pf, code, date, hol, viewYear\) \{[\s\S]{0,300}buildPaySlots\(pf\.dividendHistory\?\.\[code\], exH, hol \|\| \[\], viewYear\);\s*const fb = buildFallbackExYms\(slots, viewYear\);/.test(dst)
   && /const divExYmOf = \(pid, code, date\) => divPayExYm\(nonGoldPortfolios\.find\(p => p\.id === pid\), code, date, holidays\?\.kr \|\| \[\], viewYear\);/.test(dst));

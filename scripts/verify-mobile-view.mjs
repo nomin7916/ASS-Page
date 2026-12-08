@@ -223,10 +223,10 @@ ok('#W19 리밸런싱 표 칸 = 종목명·코드 | 현재·예상 수량 | 매�
 
 // 카메라 = 누른 그 순간 사진 고르기(휴대폰은 최근 캡처가 맨 앞) + 뒤에서 창 열기 → 고르면 창이 바로 프로그램 읽기(사용자 요청 2026-11-28)
 const startFn = (mv.match(/const startPhoto = \(pid\) => \{[\s\S]*?\n  \};/) || [''])[0];
-ok('#W20 카메라 — 누름 안에서 사진 고르기를 연다(fileRef.click) · 창도 연다 · 고른 사진은 onPhotoFiles로 그 계좌에',
+ok('#W20 카메라 — 누름 안에서 사진 고르기를 연다(fileRef.click) · 창도 연다 · 고른 사진은 onPhotoFiles로 그 계좌에 · 첫 화면(총자산) 카메라는 계좌를 묻지 않음(\'*\' — 창이 사진 속 계좌번호로 정함, 사용자 확정 2026-12-08)',
   startFn.indexOf('fileRef.current.click()') > 0 && startFn.indexOf('fileRef.current.click()') < startFn.lastIndexOf('onPhotoSync(pid)')
   && /<input ref=\{fileRef\} type="file" accept=\{PASTE_PHOTO_ACCEPT\} multiple onChange=\{onFilesPicked\}/.test(mv) && /import \{ PASTE_PHOTO_ACCEPT \} from '\.\.\/taxCalcPaste';/.test(mv)
-  && /onPhotoFiles\(photoPidRef\.current, files\)/.test(mv) && /startPhoto\(activePortfolioId\)/.test(mv) && /pickPhotoAccount = \(id\) => \{ setSheet\(''\); onOpenAccount\(id\); startPhoto\(id\); \}/.test(mv)
+  && /onPhotoFiles\(photoPidRef\.current, files\)/.test(mv) && /startPhoto\(showDashboard \? '\*' : activePortfolioId\);/.test(mv) && !/pickPhotoAccount/.test(mv)
   && /onPhotoFiles=\{\(pid, files\) => \{ setHoldPhotoPid\(pid\); setHoldPhotoFiles\(files\); \}\}/.test(app)
   && /initialFiles=\{holdPhotoFiles\}/.test(app) && /onInitialFilesTaken=\{\(\) => setHoldPhotoFiles\(null\)\}/.test(app));
 ok('#W21 사진 맞추기 창 — 고른 사진은 키 확인 뒤 한 번만 읽는다(프로그램이 못 읽으면 AI로 넘길지 정하려고)',
@@ -315,7 +315,7 @@ ok('#BA16 사진 맞추기 창(휴대폰·태블릿) — 이 계좌 앱 큰 단�
   && /addCustomApp\(st, addName, addLink, `c_\$\{generateId\(\)\}`\)/.test(hps) && /removeCustomApp\(st, a\.id\)/.test(hps)
   && /if \(document\.visibilityState === 'hidden'\) away = true;\s*else if \(away\) \{ away = false; setGlow\(true\); \}/.test(hps)
   && /glow \? 'border-sky-300 bg-sky-900\/40 ring-4/.test(hps) && /if \(busy \|\| run\.phase === 'ocr'\) return;\s*setGlow\(false\);/.test(hps)
-  && /accountId=\{holdPhotoPid \|\| ''\}/.test(app));
+  && /accountId=\{hpPid \|\| ''\}/.test(app) && /const hpPid = holdPhotoPid && holdPhotoPid !== '\*' \? holdPhotoPid : null;/.test(app));
 ok('#BA17 휴대폰 화면 위 카메라 — 휴대폰·태블릿은 창을 연다(앱·카메라 칸을 고름) · PC는 바로 사진 고르기',
   /const plat = typeof navigator !== 'undefined' \? platformOf\(navigator\.userAgent, navigator\.maxTouchPoints\) : '';\s*if \(plat\) \{ onPhotoSync\(pid\); return; \}/.test(mv)
   && /import \{ platformOf \} from '\.\.\/brokerApps';/.test(mv));
@@ -416,11 +416,10 @@ ok('#SH16 App — 부팅 정착 뒤 · 관리자 접속 아닐 때 한 번 꺼�
   && /if \(histPhase !== 'settled' \|\| sharedTakenRef\.current \|\| ADMIN_VIEW_EMAIL \|\| adminViewingAsRef\.current\) return;/.test(app)
   && /takeSharedPhotos\(\)\.then\(\(files\) => \{\s*if \(!files\.length\) return;\s*if \(mobile\.pcView\) mobile\.setPcView\(false\);\s*setSharedPhotos\(files\);/.test(app)
   && /sharedFiles=\{sharedPhotos\}\s*onSharedTaken=\{\(\) => setSharedPhotos\(null\)\}/.test(app));
-ok('#SH17 휴대폰 화면 — 계좌가 하나면 바로 · 여럿이면 미리보기와 함께 묻고 → 고르면 그 계좌로 바로 읽기 · 닫으면 버림',
-  /if \(photoAccounts\.length === 1\) \{ const id = photoAccounts\[0\]\.id; onOpenAccount\(id\); onPhotoFiles\(id, files\); return; \}/.test(mv)
-  && /setShared\(files\);\s*setSheet\('shareAcct'\);/.test(mv) && /if \(sheet !== 'shareAcct' && shared\) setShared\(null\);/.test(mv)
-  && /sheet === 'shareAcct' \? pickShareAccount\(a\.id\)/.test(mv) && /if \(files && files\.length && onPhotoFiles\) onPhotoFiles\(id, files\);/.test(mv)
-  && /URL\.revokeObjectURL\(u\)/.test(mv));
+ok('#SH17 휴대폰 화면 — 계좌가 하나면 바로 · 여럿이면 계좌를 묻지 않고 사진 맞추기 창(\'*\')이 사진 속 계좌번호로 정함(판별하기 어려우면 창이 알리고 고르게 — 사용자 확정 2026-12-08)',
+  /if \(photoAccounts\.length === 1\) \{ const id = photoAccounts\[0\]\.id; onOpenAccount\(id\); onPhotoFiles\(id, files\); return; \}\s*setSheet\(''\);\s*onPhotoFiles\('\*', files\);/.test(mv)
+  && !/'shareAcct'|'photoAcct'|pickShareAccount/.test(mv)
+  && /const plan = planPhotoAccounts\(per, accountId\);/.test(hps) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(hps));
 
 // ── 파트⑧ 대시보드 「투자수익」(사용자 확정 2026-12-03 — 미래에셋 MY자산 「투자수익」 · 시안 승인 뒤 「자산·비교지수·차트 고르기 ·
 //    나의 수익률만 또는 비교만 · 평가자산·투자원금 켜고 끄기 · 앱을 다시 열어도 마지막 상태」) ──

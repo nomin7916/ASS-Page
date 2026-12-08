@@ -635,6 +635,8 @@ export default function App() {
   const [holdPhotoPid, setHoldPhotoPid] = useState(null);
   // 휴대폰 화면 위 카메라로 고른 사진 — 창이 열리자마자 프로그램 읽기를 시작하고 비운다(사진은 메모리에만)
   const [holdPhotoFiles, setHoldPhotoFiles] = useState(null);
+  // '*' = 휴대폰 첫 화면 카메라·공유 캡처 — 계좌를 먼저 정하지 않고 창이 사진 속 계좌번호로 정한다(onPickAccount)
+  const hpPid = holdPhotoPid && holdPhotoPid !== '*' ? holdPhotoPid : null;
   // 안드로이드 「공유」로 받은 캡처(src/shareTarget.ts) — 휴대폰 화면이 계좌를 묻고 넘겨받으면 비운다
   const [sharedPhotos, setSharedPhotos] = useState(null);
   const sharedTakenRef = useRef(false);
@@ -6136,23 +6138,25 @@ export default function App() {
         onClose={() => { setHoldPhotoPid(null); setHoldPhotoFiles(null); }}
         initialFiles={holdPhotoFiles}
         onInitialFilesTaken={() => setHoldPhotoFiles(null)}
-        accountId={holdPhotoPid || ''}
-        accountName={(portfolios.find(p => p.id === holdPhotoPid)?.name) || ''}
-        items={(portfolios.find(p => p.id === holdPhotoPid)?.portfolio) || []}
-        applyItems={(fn) => { const pid = holdPhotoPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : { ...p, portfolio: fn(p.portfolio ?? []) }))); }}
+        accountId={hpPid || ''}
+        accountName={(portfolios.find(p => p.id === hpPid)?.name) || ''}
+        items={(portfolios.find(p => p.id === hpPid)?.portfolio) || []}
+        applyItems={(fn) => { const pid = hpPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : { ...p, portfolio: fn(p.portfolio ?? []) }))); }}
         isAdmin={(authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()}
         viewingAs={!!ADMIN_VIEW_EMAIL}
         keyApi={geminiKeyApi}
         onOpenCalendarGuide
-        usd={(portfolios.find(p => p.id === holdPhotoPid)?.accountType) === 'overseas'}
+        usd={(portfolios.find(p => p.id === hpPid)?.accountType) === 'overseas'}
         portfolios={portfolios}
-        onCodeSet={(id, code) => { const pid = holdPhotoPid; if (pid) { inheritSharedCategoryFor(pid, id); handleSingleStockRefreshFor(pid, id, code); } }}
-        patchAccount={(fn) => { const pid = holdPhotoPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p)))); }}
+        onCodeSet={(id, code) => { const pid = hpPid; if (pid) { inheritSharedCategoryFor(pid, id); handleSingleStockRefreshFor(pid, id, code); } }}
+        patchAccount={(fn) => { const pid = hpPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p)))); }}
         stockHistoryMap={stockHistoryMap}
-        divExYm={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pf, code, date, year) => divPayExYm(pf, code, date, marketHolidays?.kr || [], year) : null}
+        divExYm={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pf, code, date, year) => divPayExYm(pf, code, date, (pf?.accountType === 'overseas' ? marketHolidays?.us : marketHolidays?.kr) || [], year) : null}
         onDividend={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pid, code, ym, amt, tax) => { updatePortfolioActualDividend(pid, code, ym, amt); updatePortfolioDividendTaxAmount(pid, code, ym, tax); } : null}
         onTaxEvents={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? updateTaxBaseEvents : null}
         onTaxEx={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? updateTaxBaseExPrice : null}
+        onDividendUsd={((authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? (pid, code, ym, usd, krw, tax) => { updatePortfolioActualAfterTaxUsd(pid, code, ym, usd); updatePortfolioActualAfterTaxKrw(pid, code, ym, krw); updatePortfolioDividendTaxAmount(pid, code, ym, tax); } : null}
+        onPickAccount={(pid) => { setHoldPhotoPid(pid); if (pid !== activePortfolioId || showIntegratedDashboard) switchToPortfolioWithSnapshot(pid); }}
       />
       <TradePhotoSync
         open={!!tradePhotoPid}

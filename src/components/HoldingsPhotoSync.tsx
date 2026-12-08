@@ -17,7 +17,7 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents } from '../photoRoute';
+import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
@@ -106,7 +106,11 @@ function PickCard({ p, targets, extra, onChoose, disabled }) {
 // 어떤 사진이든(사용자 요청 2026-12-03 — src/photoRoute.ts): 잔고·예수금 밖의 사진도 알아보고 그 카드에 넣는다 —
 //   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 지난 날짜 매매) ·
 //   과세(과표) 화면(onTaxEvents·onTaxEx — 과표 계산기, 분배금 현황과 같은 계정만).
-export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null, onTaxEvents = null, onTaxEx = null }) {
+// 사진 속 계좌번호(사용자 확정 2026-12-08 — src/photoRoute.ts planPhotoAccounts): 계좌 이름 끝 네 자리와 맞는 계좌에 넣는다(창을 연 계좌와 달라도 —
+//   onPickAccount(pid)로 App이 그 계좌로 바꾸면 읽어 둔 글자로 이어서 넣는다 · 글자 인식을 다시 하지 않음). 판별하기 어려우면 알리고 고르게(phase 'pick').
+//   accountId '' = 휴대폰 첫 화면 카메라·공유로 받은 캡처(계좌를 먼저 묻지 않는다).
+//   해외 배당 상세(키움 「배당내역 상세」) → onDividendUsd(pid, code, exYm, 세후$, 세후원, 세금원) — 날짜가 없으면 사진을 찍은 달 칸.
+export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null, onTaxEvents = null, onTaxEx = null, onPickAccount = null, onDividendUsd = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
   const [more, setMore] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -137,6 +141,18 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   portfoliosRef.current = portfolios;
   const shmRef = useRef(stockHistoryMap);
   shmRef.current = stockHistoryMap;
+  // 사진 속 계좌번호로 정한 계좌 — acctQ = 이번 묶음의 사진(글자 인식 결과)과 남은 차례(rest = 다른 계좌의 사진 · ask = 고를 사진) ·
+  // acctNote = 「사진 속 계좌번호 끝 1234 → 해외계좌1234」 · pendingRef = 계좌를 바꾸는 동안 기다리는 사진(바뀌면 processRef로 이어서)
+  const [acctQ, setAcctQ] = useState(null);
+  const [acctNote, setAcctNote] = useState('');
+  const pendingRef = useRef(null);
+  const processRef = useRef(null);
+  useEffect(() => {
+    const p = pendingRef.current;
+    if (!p || p.pid !== accountId || p.run !== runId.current) return;
+    pendingRef.current = null;
+    if (processRef.current) processRef.current(p.photos, p.unknown, p.files);
+  }, [accountId]);
 
   useEffect(() => {
     if (!open) return;
@@ -197,6 +213,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     if (abortRef.current) { try { abortRef.current.abort(); } catch { /* 끝남 */ } abortRef.current = null; }
     setRun({ phase: 'idle' });
     setPickNote('');
+    setAcctQ(null);
+    setAcctNote('');
+    pendingRef.current = null;
     setShowGuide(false);
     setMore(false);
     setDrag(false);
@@ -373,25 +392,91 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const id = ++runId.current;
     const live = () => runId.current === id;
     const n = add.length;
+    pendingRef.current = null;
+    setAcctQ(null);
+    setAcctNote('');
     setRun({ phase: 'ocr', stage: 'load', n, f: 0 });
     try { await loadOcrEngine(f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'load' ? { ...r, f } : r)); }); }
     catch (err) {
       if (live()) setRun({ phase: 'error', n, code: 'ocr', msg: err && err.message === 'old' ? '이 브라우저는 너무 오래되어 글자 인식을 할 수 없습니다 — 크롬·사파리 최신판에서 열어 주세요.' : '글자 인식 엔진을 받지 못했습니다 — 인터넷 연결을 확인하고 다시 눌러 주세요.' });
       return;
     }
+    const today = getTodayKST();
+    const photos = [];
+    let unknown = 0;
+    for (let i = 0; i < n; i++) {
+      if (!live()) return;
+      setRun({ phase: 'ocr', stage: 'read', n, i: i + 1, f: 0 });
+      try { photos.push({ lines: await ocrFile(add[i], f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'read' ? { ...r, f } : r)); }), file: add[i], shot: shotDateOf(add[i] && add[i].lastModified, today) }); }
+      catch { unknown++; }
+    }
+    if (!live()) return;
+    // 사진 속 계좌번호 → 넣을 계좌(src/photoRoute.ts) — 창을 연 계좌와 다르면 그 계좌로 바꿔 이어서 · 판별하기 어려우면 고르게
+    const accts = photoAcctsOf(portfoliosRef.current);
+    const per = photos.map(p => acctOfPhoto(p.lines, accts));
+    const plan = planPhotoAccounts(per, accountId);
+    const q = { photos, rest: plan.rest, ask: plan.ask, unknown, files: add };
+    setAcctQ(q);
+    if (!photos.length) {
+      if (accountId) processPhotos([], unknown, add);
+      else setRun({ phase: 'error', n, code: 'ocr', msg: '사진의 글자를 읽지 못했습니다 — 다시 찍어 올려 주세요.' });
+      return;
+    }
+    if (!plan.id) { setRun({ phase: 'pick', n }); return; }
+    const hit = per.find(r => r.status === 'match' && r.id === plan.id);
+    goAccount(plan.id, plan.idx, q, hit ? hit.tail : '');
+  };
+  ocrFilesRef.current = ocrFiles;
+
+  // 고른(또는 번호로 찾은) 계좌에 그 사진들을 넣는다 — 지금 계좌가 아니면 App이 계좌를 바꾼 뒤(accountId가 바뀌면 위 효과가) 이어서.
+  const acctName = (pid) => ((portfoliosRef.current || []).find(p => p && p.id === pid) || {}).name || '';
+  const acctAskText = (ask) => (ask.why === 'none' ? '사진에서 계좌번호를 찾지 못했습니다 — 넣을 계좌를 골라 주세요'
+    : ask.why === 'many' ? `계좌번호 끝 ${ask.tail}이 여러 계좌 이름에 있습니다 — 넣을 계좌를 골라 주세요`
+      : `사진 속 계좌번호 끝 ${ask.tail}과 이름이 맞는 계좌가 없습니다 — 넣을 계좌를 골라 주세요`);
+  // 고를 계좌 차례 — 번호가 맞은 계좌(여럿일 때) → 지금 계좌 → 나머지
+  const acctOrder = (ids) => {
+    const all = photoAcctsOf(portfoliosRef.current);
+    const rank = (a) => (ids && ids.includes(a.id) ? 0 : a.id === accountId ? 1 : 2);
+    return [...all].sort((a, b) => rank(a) - rank(b));
+  };
+  const goAccount = (pid, idx, q, tail) => {
+    const photos = idx.map(i => q.photos[i]).filter(Boolean);
+    const files = photos.map(p => p.file).filter(Boolean);
+    setAcctNote(tail ? `사진 속 계좌번호 끝 ${tail} → ${acctName(pid)}` : pid !== accountId ? `→ ${acctName(pid)}` : '');
+    if (pid === accountId) { processPhotos(photos, q.unknown, files); return; }
+    if (!onPickAccount) { setRun({ phase: 'error', n: photos.length, code: 'ocr', msg: `${acctName(pid)} 계좌의 사진입니다 — 그 계좌에서 카메라를 눌러 올려 주세요.` }); return; }
+    pendingRef.current = { pid, photos, files, unknown: q.unknown, run: runId.current };
+    setRun({ phase: 'ocr', stage: 'switch', n: photos.length, f: 1 });
+    onPickAccount(pid);
+  };
+  // 고르기 — from 'ask'(판별하기 어려운 사진) · 'rest'(번호로 찾은 다른 계좌의 사진 — 다음 차례)
+  const chooseAccount = (pid, from) => {
+    const q = acctQ;
+    if (!q || busy || run.phase === 'ocr') return;
+    if (from === 'ask') {
+      if (!q.ask) return;
+      setAcctQ({ ...q, ask: null });
+      goAccount(pid, q.ask.idx, { ...q, unknown: 0 }, '');
+      return;
+    }
+    const g = (q.rest || []).find(x => x.id === pid);
+    if (!g) return;
+    setAcctQ({ ...q, rest: q.rest.filter(x => x !== g) });
+    goAccount(pid, g.idx, { ...q, unknown: 0 }, acctOfPhoto(q.photos[g.idx[0]].lines, photoAcctsOf(portfoliosRef.current)).tail);
+  };
+
+  // 이 계좌의 사진(글자 인식 결과) → 잔고·예수금·분배금·매매·과표 — files = 프로그램이 잔고 표를 못 찾을 때 AI로 넘길 사진
+  const processPhotos = (photos, unknown0, files) => {
+    const n = Math.max(1, photos.length);
     const cands = syncCandidates(itemsRef.current);
     const today = getTodayKST();
     const holds = [];
     const others = [];
-    let unknown = 0;
+    let unknown = unknown0 || 0;
     let cash = null;
     let cashInHold = null;
-    for (let i = 0; i < n; i++) {
-      if (!live()) return;
-      setRun({ phase: 'ocr', stage: 'read', n, i: i + 1, f: 0 });
-      let lines = [];
-      try { lines = await ocrFile(add[i], f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'read' ? { ...r, f } : r)); }); }
-      catch { unknown++; continue; }
+    for (const p of photos) {
+      const lines = p.lines;
       // 예수금 화면 — 해외(키움 「예수금」: 예수금 행 달러·원화 칸) · 국내(미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액·주문 화면:
       // 예수금 행 원화 칸, 사용자 요청 2026-12-02). 「예수금 상세」 창 뒤에 흐리게 깔린 잔고 표는 보유 종목으로 읽지 않는다(popup).
       // 그 밖(사용자 요청 2026-12-03 — 어떤 사진이든): 분배금 입금·주문·체결내역·과표 화면 — 주문 화면의 매수가능금액은 예수금이다(매매 아님).
@@ -400,12 +485,11 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       if (r.kind === 'holdings') {
         holds.push(...parseOcrHoldings(lines, cands).holds);
         if (r.cash && !cashInHold) cashInHold = r.cash;
-      } else if (r.kind === 'other') others.push(r.other);
+      } else if (r.kind === 'other') others.push({ ...r.other, usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
       else if (r.kind === 'cash') { if (!cash) cash = r.cash; }
       else unknown++;
     }
     if (!cash) cash = cashInHold;
-    if (!live()) return;
     const anyOther = others.length > 0;
     // 해외 계좌 = 외화(USD) 화면만 — 원화 화면의 매입금액은 원화라 달러 원가로 쓸 수 없다(키움: 잔고 화면 「원화」 버튼을 눌러 「외화」로 바꿔 찍기)
     let krwShots = 0;
@@ -427,14 +511,14 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       setRun({ phase: 'done', n, plan: null, cashPlan, model: '프로그램 글자 인식(AI 없이)', ocr: { bad: [], unknown, krwShots, ...(extra || {}) } });
       return;
     }
-    if (holds.length === 0 && !needKey) { readAndApply(add, true); return; }
+    if (holds.length === 0 && !needKey && files && files.length) { readAndApply(files, true); return; }
     if (holds.length === 0) { setRun({ phase: 'error', n, code: 'ocr', msg: '사진에서 잔고·예수금·분배금·주문내역 화면을 찾지 못했습니다 — 표 머리줄(종목명·보유수량·매입금액 등)이 보이게 찍어 주세요(또는 아래 AI로 읽기).' }); return; }
     // 겹쳐 찍은 사진의 같은 종목은 한 번만(먼저 읽은 것)
     const seen = new Set();
     const uniq = holds.filter(h => { const k = h.code || h.name; if (seen.has(k)) return false; seen.add(k); return true; });
     applyHoldText(uniq.map(ocrHoldLine).join('\n'), n, '프로그램 글자 인식(AI 없이)', { bad: uniq.filter(ocrHoldBad), unknown, krwShots, cashPlan, ...(extra || {}) });
   };
-  ocrFilesRef.current = ocrFiles;
+  processRef.current = processPhotos;
 
   // ── 잔고·예수금 밖의 사진(src/photoRoute.ts) — 바로 넣고 결과(run.ocr.div · run.ocr.trade)를 돌려준다 ──
   // 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창과 같은 ocrTradePlan · 예수금은 바꾸지 않음 · 같은 묶음의 잔고 사진 = 기준 수량).
@@ -448,9 +532,32 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const ids = new Set(todo.map(x => x.i));
     return plan.map((r, i) => (ids.has(i) ? { ...r, done: true } : r));
   };
+  // 해외 배당 상세(키움) → 분배금 현황 세후 $·세후 원·세금 원(휴대폰 해외 입력 칸과 같은 세 값) · 저장 키 = 지급일의 배당락월(미국 휴장일)
+  const usDivOpts = (today) => ({
+    year: Number(today.slice(0, 4)),
+    today,
+    exYmOf: (code, date) => divExYm(acctNow(), code, date, Number(String(date).slice(0, 4))),
+    cur: (code, exYm) => {
+      const a = acctNow() || {};
+      const u = (a.actualAfterTaxUsd || {})[code] || {}, k = (a.actualAfterTaxKrw || {})[code] || {}, t = (a.dividendTaxAmounts || {})[code] || {};
+      return { usd: exYm in u ? u[exYm] : null, krw: exYm in k ? k[exYm] : null, tax: exYm in t ? t[exYm] : null };
+    },
+  });
+  const putUsDivRows = (plan) => {
+    const todo = usDivTodo(plan);
+    if (!todo.length || !onDividendUsd) return plan;
+    todo.forEach(({ r }) => onDividendUsd(accountId, r.code, r.exYm, r.netUsd, r.netKrw, r.taxKrw != null ? r.taxKrw : (r.before ? r.before.tax : null)));
+    const ids = new Set(todo.map(x => x.i));
+    return plan.map((r, i) => (ids.has(i) ? { ...r, done: true } : r));
+  };
   const applyOthers = (others, holds, today) => {
     const acct = acctNow();
-    const ex = { div: null, trade: null, taxPlan: null, taxSkip: 0, divNoName: others.filter(o => o.divNoName).length, divSkip: 0 };
+    const ex = { div: null, trade: null, taxPlan: null, taxSkip: 0, divNoName: others.filter(o => o.divNoName).length, divSkip: 0, usDiv: null, usDivSkip: 0 };
+    const usRows = others.flatMap(o => o.usDivs || []);
+    if (usRows.length) {
+      if (usd && acct && divExYm && onDividendUsd) ex.usDiv = { plan: putUsDivRows(planUsDivPhoto(usRows, acct, usDivOpts(today))) };
+      else ex.usDivSkip = usRows.length;
+    }
     const per = others.filter(o => o.trades).map(o => o.trades);
     let after = acct;
     if (per.length && acct) {
@@ -517,12 +624,14 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const tu = run.ocr && run.ocr.trade ? run.ocr.trade.undo : null;
     const dv = run.ocr && run.ocr.div ? divDone(run.ocr.div.plan) : [];
     const txu = run.ocr && run.ocr.taxPlan ? run.ocr.taxPlan.stocks.filter(t => t.undo) : [];
-    if ((!u && !cp && !tu && !dv.length && !txu.length) || !applyItems) return;
+    const uv = run.ocr && run.ocr.usDiv ? run.ocr.usDiv.plan.filter(r => r.done) : [];
+    if ((!u && !cp && !tu && !dv.length && !txu.length && !uv.length) || !applyItems) return;
     if (u) applyItems(prev => undoHoldingsPlan(prev, u));
     if (cp) applyItems(prev => undoCashPlan(prev, cp));
     if (tu && patchAccount) patchAccount(p => undoTradePhoto(p, tu));
     if (dv.length && onDividend) [...dv].reverse().forEach(r => onDividend(r.pid, r.code, r.exYm, r.before?.amt ?? null, r.before?.tax ?? null));
     if (txu.length && onTaxEvents && onTaxEx) txu.forEach(t => { if (t.undo.prev) onTaxEvents(accountId, t.code, t.undo.prev); t.undo.ex.forEach(ym => onTaxEx(accountId, t.code, ym, null)); });
+    if (uv.length && onDividendUsd) [...uv].reverse().forEach(r => onDividendUsd(accountId, r.code, r.exYm, r.before ? r.before.usd : null, r.before ? r.before.krw : null, r.before ? r.before.tax : null));
     setRun(r => ({ ...r, phase: 'undone', undo: null }));
   };
 
@@ -544,7 +653,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   // 큰 카메라 칸 안의 짧은 진행 글(설명 없이)
   const reading = busy || run.phase === 'ocr';
   const pct = (f) => `${Math.round((f || 0) * 100)}%`;
-  const boxText = run.phase === 'ocr' ? (run.stage === 'load' ? `준비 중… ${pct(run.f)}` : `읽는 중… ${run.n > 1 ? `${run.i}/${run.n} · ` : ''}${pct(run.f)}`)
+  const boxText = run.phase === 'ocr' ? (run.stage === 'load' ? `준비 중… ${pct(run.f)}` : run.stage === 'switch' ? '계좌 여는 중…' : `읽는 중… ${run.n > 1 ? `${run.i}/${run.n} · ` : ''}${pct(run.f)}`)
     : run.phase === 'resolve' ? `종목 확인 중… ${run.i}/${run.m}`
       : run.phase === 'shrink' || run.phase === 'read' ? 'AI가 읽는 중…' : '';
   const goApp = (a) => {
@@ -635,6 +744,27 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
             <input type="file" accept={PASTE_PHOTO_ACCEPT} multiple disabled={reading} onChange={readByOcr} className="sr-only" />
           </label>
           {pickNote && <p className="text-[11.5px] text-amber-300/90">{pickNote}</p>}
+          {acctNote && run.phase !== 'pick' && <p className="text-[12px] text-sky-200">{acctNote}</p>}
+          {acctQ && acctQ.ask && !reading && (run.phase === 'pick' || run.phase === 'done' || run.phase === 'undone' || run.phase === 'error') && (
+            <div className="rounded-lg border border-amber-500/50 bg-amber-950/20 px-3 py-2 space-y-2">
+              <p className="text-amber-200 font-semibold">{acctAskText(acctQ.ask)}{acctQ.ask.idx.length > 1 ? ` (사진 ${acctQ.ask.idx.length}장)` : ''}</p>
+              {acctQ.ask.why === 'nomatch' && <p className="text-[11.5px] text-gray-400">계좌 이름 끝에 {acctQ.ask.tail}을 넣어 두면 다음부터 바로 그 계좌에 넣습니다.</p>}
+              <div className="flex flex-wrap gap-2">
+                {acctOrder(acctQ.ask.ids).map(a => (
+                  <button key={a.id} onClick={() => chooseAccount(a.id, 'ask')} disabled={!onPickAccount && a.id !== accountId}
+                    className={`h-10 px-3 rounded-xl border text-[14px] font-semibold transition disabled:opacity-40 ${a.id === accountId ? 'border-sky-400 bg-sky-900/40 text-sky-100' : 'border-gray-700 bg-gray-900/40 text-gray-200 hover:bg-gray-800'}`}>{a.name}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {acctQ && !acctQ.ask && acctQ.rest && acctQ.rest.length > 0 && !reading && (run.phase === 'done' || run.phase === 'undone' || run.phase === 'error') && (
+            <div className="flex flex-wrap gap-2">
+              {acctQ.rest.map(g => (
+                <button key={g.id} onClick={() => chooseAccount(g.id, 'rest')} disabled={!onPickAccount}
+                  className="h-10 px-3 flex items-center gap-1 rounded-xl border border-sky-600/60 bg-sky-950/30 text-sky-100 text-[13.5px] font-semibold hover:bg-sky-900/40 disabled:opacity-40">{acctName(g.id)}에 사진 {g.idx.length}장 넣기<ArrowUpRight size={15} /></button>
+              ))}
+            </div>
+          )}
 
           {more && (<>
           <div className="space-y-1">
@@ -686,10 +816,10 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <label className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold text-[13px] transition ${busy || needKey ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-sky-700 hover:bg-sky-600 text-white cursor-pointer'}`}
+            <label className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold text-[13px] transition ${busy || needKey || !accountId ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-sky-700 hover:bg-sky-600 text-white cursor-pointer'}`}
               title={needKey ? '먼저 내 Gemini API 키를 넣어 주세요' : '잔고 사진 고르기 — 고르면 AI가 읽어 바로 맞춥니다'} aria-label="잔고 사진 고르기(AI)">
               <Camera size={18} />{busy ? '읽는 중…' : ''}
-              <input type="file" accept={PASTE_PHOTO_ACCEPT} multiple disabled={busy || needKey} onChange={pickPhotos} className="sr-only" />
+              <input type="file" accept={PASTE_PHOTO_ACCEPT} multiple disabled={busy || needKey || !accountId} onChange={pickPhotos} className="sr-only" />
             </label>
             <span className="text-[11px] text-gray-500">한 번에 {PASTE_PHOTO_MAX}장까지 · 사진은 저장하지 않습니다</span>
           </div>
@@ -790,7 +920,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           )}
           {(run.phase === 'done' || run.phase === 'undone') && run.ocr && (
             <PhotoExtraResult ex={run.ocr} phase={run.phase} usd={usd} onPickDiv={pickDivRow} onYearDiv={yearDivRow}
-              onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0) || (run.ocr.taxPlan && run.ocr.taxPlan.stocks.some(t => t.undo))) ? undoApply : null} />
+              onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0) || (run.ocr.taxPlan && run.ocr.taxPlan.stocks.some(t => t.undo)) || (run.ocr.usDiv && run.ocr.usDiv.plan.some(r => r.done))) ? undoApply : null} />
           )}
           {(run.phase === 'done' || run.phase === 'undone') && !run.plan && run.ocr && run.ocr.unknown > 0 && (
             <p className="text-[11.5px] text-amber-300/90">어떤 화면인지 알아보지 못한 사진 {run.ocr.unknown}장은 건너뛰었습니다.</p>

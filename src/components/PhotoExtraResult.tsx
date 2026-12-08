@@ -1,5 +1,6 @@
 // @ts-nocheck
 // 사진 맞추기 창(HoldingsPhotoSync)의 잔고·예수금 밖 결과 — 분배금 입금 사진(→ 분배금 현황) · 주문·체결내역 사진(→ 지난 날짜 매매 · 과표 계산기 매매) · 과세 화면(→ 과표 계산기).
+// 해외 배당 상세(키움 → 분배금 현황 세후 $·세후 원·세금 원 · ex.usDiv) — 창에 날짜가 없으면 사진을 찍은 달(dateFrom 'shot').
 // 계산·넣기는 창(src/photoRoute.ts)이 하고, 여기는 보여 주기와 고르기 단추뿐(분배금 「넣을 종목」 · 지난 해 줄 「넣기」).
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
@@ -8,6 +9,8 @@ import { TRADE_STATUS_TEXT } from '../tradePhoto';
 
 const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d).slice(5).replace('-', '.') : String(d || '') || '-');
 const won = (n) => `${formatNumber(Math.round(Number(n) || 0))}원`;
+const dol = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const US_STATUS = { same: ['이미 같음', 'text-gray-400'], nomatch: ['이 계좌에 없는 종목', 'text-amber-400'], bad: ['금액을 읽지 못함', 'text-red-400'], dup: ['같은 달 칸에 다른 배당 — 넣지 않음', 'text-amber-400'] };
 
 // 과표 계산기 한 종목의 결과 줄 — 넣은 것(매매 추가·빈칸 채움·배당 과표) · 넣지 않은 까닭(이미 같음·그날 계산기 매매 행 없음·이미 매매가 있는 날·확인 필요)
 const taxLine = (t) => {
@@ -27,12 +30,16 @@ const taxLine = (t) => {
 };
 
 export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onUndo = null }) {
-  if (!ex || !(ex.div || ex.trade || ex.taxPlan || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0)) return null;
+  if (!ex || !(ex.div || ex.trade || ex.taxPlan || ex.usDiv || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0 || ex.usDivSkip > 0)) return null;
   const undone = phase === 'undone';
   const canPick = phase === 'done';
   const money = (n) => (usd ? `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : won(n));
   const div = ex.div, trade = ex.trade;
   const divDoneN = div ? div.plan.filter(r => r.done).length : 0;
+  const usDiv = ex.usDiv;
+  const usDoneN = usDiv ? usDiv.plan.filter(r => r.done).length : 0;
+  const usStat = (r) => r.status === 'set' ? (r.done ? ['넣음', 'text-emerald-400'] : ['넣지 않음', 'text-gray-500'])
+    : r.status === 'year' ? [`${String(r.date).slice(0, 4)}년 — 넣지 않음`, 'text-amber-400'] : (US_STATUS[r.status] || ['', '']);
   const stat = (r) => r.status === 'set' ? (r.done ? ['넣음', 'text-emerald-400'] : ['넣지 않음', 'text-gray-500'])
     : r.status === 'same' ? ['이미 같음', 'text-gray-400']
       : r.status === 'merged' ? ['함께 넣음', 'text-gray-400']
@@ -88,6 +95,28 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
           </div>
         </div>
       )}
+      {usDiv && (
+        <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 space-y-1">
+          <p className={undone ? 'text-gray-400' : usDoneN > 0 ? 'text-emerald-300 font-semibold' : 'text-gray-300'}>
+            {undone ? '배당금을 되돌렸습니다' : usDoneN > 0 ? `배당금 ${usDoneN}건을 넣었습니다` : '배당금 — 넣은 것 없음'}
+          </p>
+          <div className="divide-y divide-gray-800 tabular-nums">
+            {usDiv.plan.map((r, i) => {
+              const [t, c] = usStat(r);
+              return (
+                <div key={i} className="py-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <span className="text-gray-400" title={r.dateFrom === 'shot' ? '창에 날짜가 없어 사진을 찍은 날의 달' : String(r.date).replace(/-/g, '.')}>{Number(String(r.date).slice(5, 7))}월</span>
+                  <span className="text-gray-200 break-keep" title={r.name}>{r.holdName || r.name}</span>
+                  <span className="whitespace-nowrap"><span className="text-gray-500 mr-1">세후</span><span className="text-emerald-400 font-bold">{r.netUsd != null ? dol(r.netUsd) : '-'}</span></span>
+                  {r.netKrw != null && <span className="whitespace-nowrap text-gray-300">{won(r.netKrw)}</span>}
+                  <span className="whitespace-nowrap"><span className="text-gray-500 mr-1">세금</span><span className="text-orange-300/80">{r.taxKrw != null ? won(r.taxKrw) : '-'}</span></span>
+                  {t && <span className={`whitespace-nowrap ${c}`}>{t}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {trade && (
         <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 space-y-1">
           <p className={undone ? 'text-gray-400' : trade.applied > 0 ? 'text-emerald-300 font-semibold' : 'text-gray-300'}>
@@ -126,11 +155,12 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
           {ex.taxPlan.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">이 계좌 종목을 찾지 못한 과세 화면 {ex.taxPlan.unknown}장은 넣지 않았습니다</p>}
         </div>
       )}
-      {(ex.divNoName > 0 || ex.divSkip > 0 || ex.taxSkip > 0) && (
+      {(ex.divNoName > 0 || ex.divSkip > 0 || ex.taxSkip > 0 || ex.usDivSkip > 0) && (
         <div className="text-[11.5px] text-amber-300/90 space-y-0.5">
           {ex.divNoName > 0 && <p>종목명 칸이 안 보이는 분배금 사진 {ex.divNoName}장은 건너뛰었습니다</p>}
           {ex.divSkip > 0 && <p>분배금 {ex.divSkip}줄은 넣지 않았습니다{usd ? ' (해외 계좌)' : ''}</p>}
           {ex.taxSkip > 0 && <p>과세 화면 {ex.taxSkip}장은 넣지 않았습니다{usd ? ' (해외 계좌)' : ''}</p>}
+          {ex.usDivSkip > 0 && <p>해외 배당 {ex.usDivSkip}건은 넣지 않았습니다{usd ? '' : ' (국내 계좌)'}</p>}
         </div>
       )}
     </div>
