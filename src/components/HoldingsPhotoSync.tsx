@@ -110,6 +110,7 @@ function PickCard({ p, targets, extra, onChoose, disabled }) {
 //   onPickAccount(pid)로 App이 그 계좌로 바꾸면 읽어 둔 글자로 이어서 넣는다 · 글자 인식을 다시 하지 않음). 판별하기 어려우면 알리고 고르게(phase 'pick').
 //   accountId '' = 휴대폰 첫 화면 카메라·공유로 받은 캡처(계좌를 먼저 묻지 않는다).
 //   해외 배당 상세(키움 「배당내역 상세」) → onDividendUsd(pid, code, exYm, 세후$, 세후원, 세금원) — 날짜가 없으면 사진을 찍은 달 칸.
+//   해외배당 표(키움 「배당내역 · 해외배당」 — 옆으로 넘겨 찍은 여러 장은 한 줄로 합침) → 같은 onDividendUsd · 입금일의 지급월 칸 · 원화를 찍지 않은 칸은 그대로.
 export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null, onTaxEvents = null, onTaxEx = null, onPickAccount = null, onDividendUsd = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
   const [more, setMore] = useState(false);
@@ -546,7 +547,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   const putUsDivRows = (plan) => {
     const todo = usDivTodo(plan);
     if (!todo.length || !onDividendUsd) return plan;
-    todo.forEach(({ r }) => onDividendUsd(accountId, r.code, r.exYm, r.netUsd, r.netKrw, r.taxKrw != null ? r.taxKrw : (r.before ? r.before.tax : null)));
+    todo.forEach(({ r }) => onDividendUsd(accountId, r.code, r.exYm, r.netUsd, r.netKrw != null ? r.netKrw : (r.before ? r.before.krw : null), r.taxKrw != null ? r.taxKrw : (r.before ? r.before.tax : null)));
     const ids = new Set(todo.map(x => x.i));
     return plan.map((r, i) => (ids.has(i) ? { ...r, done: true } : r));
   };

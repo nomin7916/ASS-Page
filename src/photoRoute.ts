@@ -6,7 +6,7 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, taxExFills } from './taxCalcPaste.ts';
@@ -30,10 +30,13 @@ export function photoRouteOf(lines: any[], cands: { code: string; name: string }
 // divs = 분배금 입금 줄 · divNoName = 분배금 줄은 있는데 종목명 칸이 안 보이는 화면(옆으로 넘긴 둘째 화면) ·
 // trades = 주문·체결내역 줄(머리줄을 찾은 표만 — 주문 화면의 「매수가능금액」 같은 숫자는 매매가 아니다) · tax = 과세(과표) 화면 ·
 // lines = 그 사진의 글자 인식 결과(과표 계산기가 종목마다 다시 읽는다 — 메모리에만, 사진은 아님).
-// usDivs = 해외 배당 상세(키움 「배당내역 상세」 창 — parseOcrUsDividends) · shot = 그 사진을 찍은 날(창에 날짜가 없을 때의 칸).
+// usDivs = 해외 배당 상세(키움 「배당내역 상세」 창 — parseOcrUsDividends) · 해외배당 표 조각(키움 「배당내역 · 해외배당」 — parseOcrUsDivTable, 옆으로 넘겨 찍은
+//   여러 장은 planUsDivPhoto가 합친다) · shot = 그 사진을 찍은 날(창에 날짜가 없을 때의 칸).
 export interface PhotoOther { divs: any[]; divNoName: boolean; trades: any[] | null; tax: boolean; lines: any[]; usDivs: any[] }
 export function otherPhotoOf(lines: any[], cands: { code: string; name: string }[], today: string): PhotoOther | null {
   const ls = Array.isArray(lines) ? lines : [];
+  const ut = parseOcrUsDivTable(ls).rows;
+  if (ut.length) return { divs: [], divNoName: false, trades: null, tax: false, lines: ls, usDivs: ut };
   const us = parseOcrUsDividends(ls).rows;
   if (us.length) return { divs: [], divNoName: false, trades: null, tax: false, lines: ls, usDivs: us };
   const d = parseOcrDividends(ls);
@@ -260,6 +263,7 @@ export function planPhotoAccounts(per: PhotoAcct[], cur: string): PhotoAcctPlan 
 // ── 해외 배당 상세 → 분배금 현황(이 계좌 해외 종목 · 사용자 확정 2026-12-08) ──
 // 넣는 칸 = 휴대폰 분배금 입금 창의 해외 칸과 같다: 세후 $(actualAfterTaxUsd) · 세후 원(actualAfterTaxKrw) · 과세 원(dividendTaxAmounts).
 // 날짜: 창에 날짜가 없으면 사진을 찍은 날(shot — 「캡처한 날을 기준으로 · 분배금은 월 단위라 12월로」) → 그 지급월 칸(exYmOf).
+// 해외배당 표(입금일이 있는 표 — 사용자 요청 2026-12-08)는 그 입금일의 지급월 칸 · 같은 묶음의 표 조각은 먼저 한 줄로 합친다(mergeUsDivParts).
 export function usDivCandsOf(acct: any): { code: string; name: string }[] {
   const seen = new Set<string>();
   const out: { code: string; name: string }[] = [];
@@ -284,7 +288,7 @@ export interface UsDivPlanOpts { year: number; today: string; exYmOf: (code: str
 export function planUsDivPhoto(rows: any[], acct: any, opts: UsDivPlanOpts): UsDivPlanRow[] {
   const cands = usDivCandsOf(acct);
   const out: UsDivPlanRow[] = [];
-  for (const r of rows || []) {
+  for (const r of mergeUsDivParts(rows || [])) {
     const date = r.date || r.shot || opts.today;
     const rate = r.grossKrw != null && r.grossUsd ? r.grossKrw / r.grossUsd : 0;
     const netKrw = r.netKrw != null ? r.netKrw : (rate && r.netUsd != null ? Math.round(r.netUsd * rate) : null);

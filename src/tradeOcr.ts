@@ -1043,3 +1043,122 @@ export function parseOcrUsDividends(lines: OcrLineIn[]): { rows: OcrUsDiv[] } {
   const conf = Math.min(...Object.values(v).map(x => x.conf));
   return { rows: [{ date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '', name, grossUsd, netUsd, taxUsd, feeUsd, grossKrw, netKrw, taxKrw, conf, ok }] };
 }
+
+// ── 해외 배당 표(키움 「배당내역」 → 아래 「해외배당」 탭, 사용자 요청 2026-12-08) ──
+// 표가 화면보다 넓어 옆으로 넘겨 여러 장으로 찍는다 — 사진마다 칸이 다르다: ① 입금일·종목명·배당금(세전)·배당금(세후)
+//   ② 입금일·원화배당금(세전)·원화배당금(세후) ③ 입금일·납부세액·수수료·원천징수세액. 숫자는 머리줄 칸의 가로 자리로 붙인다
+//   (화면 끝에 잘려 읽힌 머리 「납부게」는 모르는 칸 — 그 아래의 잘린 숫자 「18」은 버린다).
+// 종목 = 종목명 칸 → 없으면 위 「종목별」에 고른 종목(티커). 그 종목의 표가 한 줄이면 위 합계(세전·세후 USD)로 달러 칸을 채운다.
+// 한 장은 조각(part) — 같은 묶음의 사진은 mergeUsDivParts가 종목·입금일·그날 몇째 줄로 한 줄로 합친다(planUsDivPhoto가 부른다).
+export interface OcrUsDivPart { part: true; date: string; name: string; k: number; grossUsd: number | null; netUsd: number | null; taxUsd: number | null; feeUsd: number | null; grossKrw: number | null; netKrw: number | null; conf: number; shot?: string }
+const US_TBL_HEAD: [RegExp, string][] = [
+  [/^종목(명|코드)?$/, 'name'],
+  [/^원화배당금\(?세전\)?$/, 'grossKrw'],
+  [/^원화배당금\(?세후\)?$/, 'netKrw'],
+  [/^배당금\(?세전\)?$/, 'grossUsd'],
+  [/^배당금\(?세후\)?$/, 'netUsd'],
+  [/^(납부세액|외국납부세액|현지세금)$/, 'taxUsd'],
+  [/^수수료$/, 'feeUsd'],
+  [/^(입금|지급|배당)(일|일자)$/, 'date'],
+];
+const US_TBL_DATE = /^\d{4}[./-]\d{1,2}[./-]\d{1,2}$/;
+const US_TICKER = /^[A-Z][A-Z0-9.\-]{0,9}$/;
+export function parseOcrUsDivTable(lines: OcrLineIn[]): { rows: OcrUsDivPart[]; header: boolean } {
+  const ls = (lines || []).filter(l => l && typeof l.text === 'string' && l.text.trim());
+  if (!ls.some(l => /USD|원화배당금/i.test(l.text))) return { rows: [], header: false };
+  let head: { key: string | null; xc: number }[] | null = null;
+  let headY = 0;
+  for (const row of ocrRows(ls)) {
+    const cols = row.map(l => {
+      const s = l.text.replace(/\s/g, '');
+      const h = US_TBL_HEAD.find(([re]) => re.test(s));
+      return { key: h ? h[1] : null, xc: (l.x0 + l.x1) / 2, y1: l.y1 };
+    });
+    if (cols.some(c => c.key === 'date') && cols.some(c => c.key && c.key !== 'date' && c.key !== 'name')) {
+      head = cols;
+      headY = Math.max(...cols.map(c => c.y1));
+      break;
+    }
+  }
+  if (!head) return { rows: [], header: false };
+  const sel = ls.find(l => l.text.replace(/\s/g, '') === '종목별');
+  const ticker = sel ? (ls.filter(l => l.x0 > sel.x1 && l.y0 < sel.y1 && l.y1 > sel.y0).sort((a, b) => a.x0 - b.x0).map(l => l.text.trim()).find(t => US_TICKER.test(t)) || '') : '';
+  const tot: Record<string, number> = {};
+  for (const row of ocrRows(ls.filter(l => l.y1 <= headY))) {
+    const ts = row.map(l => l.text.replace(/\s/g, ''));
+    const key = ts.includes('세전') ? 'grossUsd' : ts.includes('세후') ? 'netUsd' : '';
+    if (!key || tot[key] != null) continue;
+    const m = ts.map(t => t.match(/^\$?([\d,]+(?:\.\d+)?)USD$/i)).find(Boolean);
+    if (m && NUM_RE.test(m[1])) tot[key] = num(m[1]);
+  }
+  const dates = ls.filter(l => l.y0 >= headY - 0.005 && US_TBL_DATE.test(l.text.replace(/\s/g, ''))).sort((a, b) => a.y0 - b.y0);
+  const seen: Record<string, number> = {};
+  const rows: OcrUsDivPart[] = [];
+  for (const dl of dates) {
+    const date = normTradeDate(dl.text.replace(/\s/g, ''), '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const r: OcrUsDivPart = { part: true, date, name: '', k: seen[date] || 0, grossUsd: null, netUsd: null, taxUsd: null, feeUsd: null, grossKrw: null, netKrw: null, conf: dl.conf };
+    seen[date] = r.k + 1;
+    for (const l of ls) {
+      const yc = (l.y0 + l.y1) / 2;
+      if (l === dl || yc < dl.y0 || yc > dl.y1) continue;
+      for (const tk of toksOf(l)) {
+        let best: { key: string | null; xc: number } | null = null;
+        for (const c of head) if (!best || Math.abs(c.xc - tk.xc) < Math.abs(best.xc - tk.xc)) best = c;
+        if (!best || !best.key || best.key === 'date' || Math.abs(best.xc - tk.xc) > 0.3) continue;
+        if (best.key === 'name') {
+          if (!r.name) { r.name = tk.t.replace(/[>›〉»]+$/g, '').trim(); r.conf = Math.min(r.conf, tk.conf); }
+          continue;
+        }
+        const s = tk.t.replace(/[$원\s]/g, '').replace(/USD$/i, '');
+        if ((r as any)[best.key] != null || !NUM_RE.test(s)) continue;
+        (r as any)[best.key] = num(s);
+        r.conf = Math.min(r.conf, tk.conf);
+      }
+    }
+    if (!r.name && ticker) r.name = ticker;
+    rows.push(r);
+  }
+  // 고른 종목 하나 · 표 한 줄 = 위 합계가 그 줄(달러 칸이 없는 사진도 달러 세전·세후를 안다)
+  if (ticker && rows.length === 1) {
+    if (rows[0].grossUsd == null && tot.grossUsd != null) rows[0].grossUsd = tot.grossUsd;
+    if (rows[0].netUsd == null && tot.netUsd != null) rows[0].netUsd = tot.netUsd;
+  }
+  return { rows, header: true };
+}
+// 같은 묶음의 조각을 한 줄로 — 이름 없는 조각은 같은 입금일·같은 차례의 이름 있는 조각의 종목. 조각이 아닌 줄(배당내역 상세 창)은 그대로.
+// 세금(원) = 원화 세전 − 원화 세후 · ok = 세전 − 납부세액 − 수수료 ≈ 세후(1센트 안 — 납부세액을 찍지 않았으면 세후 ≤ 세전)
+//   · 원화가 있으면 원화 세후 ≈ 달러 세후 × (원화 세전 ÷ 달러 세전)(센트 끝수만큼 + 2원 안 — 원화 숫자 하나를 잘못 읽으면 어긋난다).
+export function mergeUsDivParts(rows: any[]): any[] {
+  const list = (rows || []).filter(Boolean);
+  const parts = list.filter(r => r.part).map(r => ({ ...r }));
+  if (!parts.length) return list;
+  const named = parts.filter(p => p.name);
+  for (const p of parts) if (!p.name) { const m = named.find(q => q.date === p.date && q.k === p.k); if (m) p.name = m.name; }
+  const FIELDS = ['grossUsd', 'netUsd', 'taxUsd', 'feeUsd', 'grossKrw', 'netKrw'];
+  const groups = new Map<string, any>();
+  for (const p of parts) {
+    const key = `${String(p.name).toUpperCase().replace(/\s/g, '')}|${p.date}|${p.k}`;
+    const g = groups.get(key);
+    if (!g) { groups.set(key, { ...p }); continue; }
+    for (const f of FIELDS) if (g[f] == null && p[f] != null) g[f] = p[f];
+    g.conf = Math.min(g.conf, p.conf);
+    if (!g.shot && p.shot) g.shot = p.shot;
+  }
+  const merged = [...groups.values()].map(g => {
+    const feeUsd = g.feeUsd != null ? g.feeUsd : 0;
+    let taxKrw: number | null = null;
+    if (g.grossKrw != null && g.netKrw != null && g.grossKrw >= g.netKrw) taxKrw = Math.round(g.grossKrw - g.netKrw);
+    else if (g.taxUsd != null && g.grossKrw != null && g.grossUsd) taxKrw = Math.round(g.taxUsd * g.grossKrw / g.grossUsd);
+    let ok = !!g.name && g.grossUsd != null && g.netUsd != null;
+    if (ok) ok = g.taxUsd != null ? Math.abs(g.grossUsd - g.taxUsd - feeUsd - g.netUsd) <= 0.011 : g.netUsd > 0 && g.netUsd <= g.grossUsd;
+    if (ok && g.grossKrw != null && g.netKrw != null && g.grossUsd > 0) {
+      const rate = g.grossKrw / g.grossUsd;
+      ok = Math.abs(g.netKrw - g.netUsd * rate) <= rate * 0.011 + 2;
+    }
+    const out: any = { date: g.date, name: g.name, grossUsd: g.grossUsd, netUsd: g.netUsd, taxUsd: g.taxUsd, feeUsd, grossKrw: g.grossKrw, netKrw: g.netKrw, taxKrw, conf: g.conf, ok, table: true };
+    if (g.shot) out.shot = g.shot;
+    return out;
+  });
+  return [...list.filter(r => !r.part), ...merged];
+}
