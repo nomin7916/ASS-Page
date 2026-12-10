@@ -17,7 +17,7 @@ import { generateId } from '../utils';
 import { MASK, fmtWon, fmtUsd, fmtQty } from '../mobileView';
 import {
   DIV_TABS, DIV_TONE_LABEL, TAX_KIND_LABEL, divColors, divAccountChips, taxAccountChips, divShowMonths, barHeights, pctOf,
-  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, parseAmountInput, amountText,
+  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountMonth, divActualAccounts, parseAmountInput, amountText,
   taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxFormOf, taxFormOk, taxEventOf,
   taxEventsWith, taxEventsWithout, taxMonthYms, parseExInput, mdOf,
 } from '../mobileDividend';
@@ -118,6 +118,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const [delArm, setDelArm] = useState(false);
   const [calcCode, setCalcCode] = useState('');
   const [calcOpen, setCalcOpen] = useState({});
+  const [openAcc, setOpenAcc] = useState({});
 
   useEffect(() => { setMi(isPastYear ? 11 : curMi); setOpenMonths(null); }, [viewYear]);
   useEffect(() => {
@@ -141,10 +142,11 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const expectedRows = useMemo(() => buildExpectedDivRows(pfs, { holidays, usdkrw, viewYear, isPastYear, todayKST }), [pfs, holidays, usdkrw, viewYear, isPastYear, todayKST]);
   const actualRows = useMemo(() => buildActualDivRows(pfs, { holidays, usdkrw, viewYear, isPastYear, todayKST, compact: true }), [pfs, holidays, usdkrw, viewYear, isPastYear, todayKST]);
   const extraRows = useMemo(() => buildExtraActualDivRows(pfs, { viewYear }), [pfs, viewYear]);
+  const rateOf = (id) => ((pfsAll.find(p => p.id === id) || {}).dividendTaxRate ?? 15.4);
+  const isSep = (id) => !!(pfsAll.find(p => p.id === id) || {}).dividendSeparateTax;
   // 합계 — 전체 = PC 통합 분배금(분리과세 계좌 제외) · 계좌 = PC 계좌 분배금 머리·합계 줄
   const sums = useMemo(() => {
     if (acctId === 'all') {
-      const isSep = (id) => !!(pfsAll.find(p => p.id === id) || {}).dividendSeparateTax;
       const e = compactDivSums(buildCompactExpectedDivRows(pfsAll, { dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST }), isSep);
       const a = compactDivSums(buildCompactActualDivRows(pfsAll, { holidays, usdkrw, viewYear, isPastYear }), isSep);
       return {
@@ -152,7 +154,6 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
         actMonthly: a.monthly, actMonthlyTax: a.monthlyTax, actAnnual: a.annual, actTax: a.monthlyTax.reduce((s, v) => s + v, 0),
       };
     }
-    const rateOf = (id) => ((pfsAll.find(p => p.id === id) || {}).dividendTaxRate ?? 15.4);
     const t = divTabTotals({ expectedRows, actualRows, extraActualRows: extraRows, getTaxRate: rateOf, dividendTaxHistory });
     return {
       expMonthly: t.monthlyTotals, expMonthlyTax: t.monthlyTaxTotals, expAnnual: t.annualTotal, expTax: t.annualTaxTotal,
@@ -163,6 +164,20 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const tones = useMemo(() => Array.from({ length: 12 }, (_, i) => divMonthTone(expectedRows, actualRows, i, extraRows)), [expectedRows, actualRows, extraRows]);
   const monthStocks = useMemo(() => divMonthStocks(expectedRows, actualRows, mi), [expectedRows, actualRows, mi]);
   const actGroups = useMemo(() => divActualMonths(actualRows, extraRows, divShowMonths(viewYear, currentYear, curMi)), [actualRows, extraRows, viewYear, currentYear, curMi]);
+  // 「전체」 계좌 줄(사용자 요청 2026-12-10) — 계좌마다 PC 계좌 머리와 같은 divTabTotals(그 계좌의 행만) · 누르면 그 계좌의 종목
+  const byAcct = acctId === 'all' && many;
+  const acctTotals = useMemo(() => {
+    if (!byAcct) return null;
+    const out = {};
+    for (const p of pfsAll) {
+      const mine = (rows) => rows.filter(r => r.portfolioId === p.id);
+      out[p.id] = divTabTotals({ expectedRows: mine(expectedRows), actualRows: mine(actualRows), extraActualRows: mine(extraRows), getTaxRate: rateOf, dividendTaxHistory });
+    }
+    return out;
+  }, [byAcct, pfsAll, expectedRows, actualRows, extraRows, dividendTaxHistory]);
+  const acctMonth = useMemo(() => (byAcct ? divAccountMonth(pfsAll, monthStocks, acctTotals, mi, isSep) : []), [byAcct, pfsAll, monthStocks, acctTotals, mi]);
+  const accOpen = (k) => !!openAcc[k];
+  const accToggle = (k) => setOpenAcc(o => ({ ...o, [k]: !o[k] }));
   const openSet = openMonths || { [divFirstOpen(actGroups)]: true };
 
   // ── 과표(PC 평균 과표 계산기와 같은 함수) ──
@@ -299,6 +314,26 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const bigBtn = (on) => ({ ...RESET, flex: 1, height: 54, borderRadius: 16, background: on ? C.text : C.pill, color: on ? C.bg : C.sub, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 17, fontWeight: 700, textAlign: 'center' });
   const camBtn = { ...RESET, width: 54, height: 54, flex: 'none', borderRadius: 16, border: `1px solid ${C.line2}`, background: C.card, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.text };
 
+  // 예상 줄 — 종목 하나(계좌 안에서는 들여 씀)
+  const stockRow = (s, inAcct) => (
+    <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: inAcct ? '11px 20px 11px 32px' : '12px 20px', borderTop: `1px solid ${C.line}` }}>
+      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ fontSize: 15.5, fontWeight: 600, ...ELLIPSIS }}>{s.name}</span>
+        <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>
+          {s.qty > 0 ? `${Q(s.qty)}주 × ${s.overseas ? fmtUsd(s.perShare) : fmtWon(s.perShare)}` : ''}
+        </span>
+        {(s.exMD || s.payMD) && (
+          <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{s.exMD ? `배당락 ${s.exMD}` : ''}{s.exMD && s.payMD ? ' · ' : ''}{s.payMD ? `지급 ${s.payMD}` : ''}</span>
+        )}
+      </span>
+      <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+        {tag(s.tone, DIV_TONE_LABEL[s.tone])}
+        {s.amount > 0 && <span style={{ fontSize: 15.5, fontWeight: 600 }}>{W(s.amount)}원</span>}
+        {s.net != null && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(s.net)}</span>}
+      </span>
+    </div>
+  );
+
   // ── 화면: 예상 ──
   const renderExpected = () => (
     <div>
@@ -327,29 +362,72 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
         </span>
       ))}
       <div style={{ display: 'flex', flexDirection: 'column' }}>
-        {monthStocks.length === 0 && <div style={{ padding: '24px 20px', textAlign: 'center', color: C.sub, fontSize: 14 }}>분배금 없음</div>}
-        {monthStocks.map(s => (
-          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', borderTop: `1px solid ${C.line}` }}>
-            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 15.5, fontWeight: 600, ...ELLIPSIS }}>{s.name}</span>
-              <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>
-                {acctId === 'all' && many && s.acct ? `${s.acct} · ` : ''}
-                {s.qty > 0 ? `${Q(s.qty)}주 × ${s.overseas ? fmtUsd(s.perShare) : fmtWon(s.perShare)}` : ''}
-              </span>
-              {(s.exMD || s.payMD) && (
-                <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{s.exMD ? `배당락 ${s.exMD}` : ''}{s.exMD && s.payMD ? ' · ' : ''}{s.payMD ? `지급 ${s.payMD}` : ''}</span>
+        {monthStocks.length === 0 && acctMonth.length === 0 && <div style={{ padding: '24px 20px', textAlign: 'center', color: C.sub, fontSize: 14 }}>분배금 없음</div>}
+        {!byAcct && monthStocks.map(s => stockRow(s, false))}
+        {byAcct && acctMonth.map(a => {
+          const k = `e|${mi}|${a.pid}`;
+          const open = accOpen(k);
+          return (
+            <div key={a.pid} style={{ borderTop: `1px solid ${C.line}` }}>
+              <button type="button" aria-expanded={open} onClick={() => accToggle(k)}
+                style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '13px 12px 13px 20px', minHeight: 64, boxSizing: 'border-box', background: open ? C.head : 'transparent', color: C.text, textAlign: 'left' }}>
+                <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 16, fontWeight: 700, ...ELLIPSIS }}>{a.name}</span>
+                  <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{[a.count > 0 ? `종목 ${a.count}` : '', a.sep ? '분리과세' : ''].filter(Boolean).join(' · ')}</span>
+                </span>
+                <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+                  {a.label ? tag(a.tone, a.label) : null}
+                  {a.amount > 0 && <span style={{ fontSize: 15.5, fontWeight: 600 }}>{W(a.amount)}원</span>}
+                  {a.net > 0 && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(a.net)}</span>}
+                </span>
+                <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: open ? 'rotate(180deg)' : 'none' }} />
+              </button>
+              {open && (
+                <div style={{ background: C.head }}>
+                  {a.stocks.length === 0 && <div style={{ padding: '14px 20px 14px 32px', borderTop: `1px solid ${C.line}`, color: C.sub, fontSize: 13.5 }}>종목 없음</div>}
+                  {a.stocks.map(s => stockRow(s, true))}
+                </div>
               )}
-            </span>
-            <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
-              {tag(s.tone, DIV_TONE_LABEL[s.tone])}
-              {s.amount > 0 && <span style={{ fontSize: 15.5, fontWeight: 600 }}>{W(s.amount)}원</span>}
-              {s.net != null && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(s.net)}</span>}
-            </span>
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
+
+  // 입금 줄 — 종목 하나(계좌 안에서는 들여 씀) · 누르면 그 칸 넣기
+  const actRow = (r, gmi, inAcct) => {
+    const edit = canEdit && !r.extra && !!r.cur;
+    const inner = (
+      <>
+        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 15, fontWeight: 600, ...ELLIPSIS }}>{r.name}</span>
+          <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>
+            {[r.overseas ? '해외' : '', r.extra ? '추가 행' : ''].filter(Boolean).join(' · ')}
+          </span>
+        </span>
+        <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+          {r.entered ? (
+            <>
+              <span style={{ fontSize: 15, fontWeight: 600, color: DC.paid }}>{W(r.net)}원</span>
+              <span style={{ fontSize: 12, color: C.sub }}>
+                {r.netUsd != null && r.netUsd > 0 ? `${U(r.netUsd)} · ` : ''}과세 <span style={{ color: DC.tax }}>{r.tax != null ? W(r.tax) : '-'}</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <span style={{ fontSize: 14.5, color: C.sub }}>예상 {W(r.predicted)}원</span>
+              {edit && <span style={{ fontSize: 13, fontWeight: 700, padding: '4px 12px', borderRadius: 999, border: `1px solid ${C.line2}`, color: C.text }}>입력</span>}
+            </>
+          )}
+        </span>
+      </>
+    );
+    const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, padding: inAcct ? '11px 20px 11px 32px' : '11px 20px', minHeight: 60, boxSizing: 'border-box', borderTop: `1px solid ${C.line}`, width: '100%', textAlign: 'left' };
+    return edit
+      ? <button key={r.key} type="button" onClick={() => openActual(r, gmi)} style={{ ...RESET, ...rowStyle, color: C.text }}>{inner}</button>
+      : <div key={r.key} style={rowStyle}>{inner}</div>;
+  };
 
   // ── 화면: 입금 ──
   const expAfter = sums.expAnnual - sums.expTax;
@@ -386,37 +464,27 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
               </button>
               {open && (
                 <div style={{ background: C.head }}>
-                  {g.rows.map(r => {
-                    const edit = canEdit && !r.extra && !!r.cur;
-                    const inner = (
-                      <>
-                        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <span style={{ fontSize: 15, fontWeight: 600, ...ELLIPSIS }}>{r.name}</span>
-                          <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>
-                            {[acctId === 'all' && many ? r.acct : '', r.overseas ? '해외' : '', r.extra ? '추가 행' : ''].filter(Boolean).join(' · ')}
+                  {!byAcct && g.rows.map(r => actRow(r, g.mi, false))}
+                  {byAcct && divActualAccounts(g, pfsAll, acctTotals).map(a => {
+                    const k = `a|${g.mi}|${a.pid}`;
+                    const aOpen = accOpen(k);
+                    return (
+                      <div key={a.pid || '-'} style={{ borderTop: `1px solid ${C.line}` }}>
+                        <button type="button" aria-expanded={aOpen} onClick={() => accToggle(k)}
+                          style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '11px 12px 11px 20px', minHeight: 60, boxSizing: 'border-box', color: C.text, textAlign: 'left' }}>
+                          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <span style={{ fontSize: 15.5, fontWeight: 700, ...ELLIPSIS }}>{a.name || '기타'}</span>
+                            <span style={{ fontSize: 12.5, color: a.entered < a.total ? DC.plan : C.sub, ...ELLIPSIS }}>입력 {a.entered}/{a.total}{isSep(a.pid) ? ' · 분리과세' : ''}</span>
                           </span>
-                        </span>
-                        <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                          {r.entered ? (
-                            <>
-                              <span style={{ fontSize: 15, fontWeight: 600, color: DC.paid }}>{W(r.net)}원</span>
-                              <span style={{ fontSize: 12, color: C.sub }}>
-                                {r.netUsd != null && r.netUsd > 0 ? `${U(r.netUsd)} · ` : ''}과세 <span style={{ color: DC.tax }}>{r.tax != null ? W(r.tax) : '-'}</span>
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <span style={{ fontSize: 14.5, color: C.sub }}>예상 {W(r.predicted)}원</span>
-                              {edit && <span style={{ fontSize: 13, fontWeight: 700, padding: '4px 12px', borderRadius: 999, border: `1px solid ${C.line2}`, color: C.text }}>입력</span>}
-                            </>
-                          )}
-                        </span>
-                      </>
+                          <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3 }}>
+                            {a.net > 0 ? <span style={{ fontSize: 15, fontWeight: 600, color: DC.paid }}>{W(a.net)}원</span> : <span style={{ fontSize: 14, color: C.sub }}>-</span>}
+                            {a.tax > 0 && <span style={{ fontSize: 12, color: DC.tax }}>과세 {W(a.tax)}</span>}
+                          </span>
+                          <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: aOpen ? 'rotate(180deg)' : 'none' }} />
+                        </button>
+                        {aOpen && a.rows.map(r => actRow(r, g.mi, true))}
+                      </div>
                     );
-                    const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, padding: '11px 20px', minHeight: 60, boxSizing: 'border-box', borderTop: `1px solid ${C.line}`, width: '100%', textAlign: 'left' };
-                    return edit
-                      ? <button key={r.key} type="button" onClick={() => openActual(r, g.mi)} style={{ ...RESET, ...rowStyle, color: C.text }}>{inner}</button>
-                      : <div key={r.key} style={rowStyle}>{inner}</div>;
                   })}
                 </div>
               )}
