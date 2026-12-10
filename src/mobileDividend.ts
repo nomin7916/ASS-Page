@@ -114,40 +114,25 @@ export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: numbe
   return out.sort((x, y) => (x.payMD || '99').localeCompare(y.payMD || '99') || num(y.amount) - num(x.amount));
 }
 
-// 「전체」 계좌 줄(사용자 요청 2026-12-10 — 전체에서는 종목이 아니라 계좌마다 그 달 분배금이 얼마 들어왔는지 · 계좌를 누르면 그 계좌의 종목).
-// accounts = 계좌 칩 차례(divPortfolios) · stocks = divMonthStocks 결과 · totals[pid] = 그 계좌의 divTabTotals(계좌 칩을 고른 화면과 같은 값).
-// ⚠️ 여기서 금액을 새로 계산하지 않는다 — 그 달 칸을 고르고 종목을 계좌별로 나누기만 한다.
-export function divAccountMonth(accounts: any[], stocks: any[], totals: Record<string, any>, mi: number, sepOf: (id: string) => boolean = () => false) {
-  const out: any[] = [];
-  for (const a of accounts || []) {
-    const ss = (stocks || []).filter(s => s.pid === a.id);
+// 「전체」 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로 · 계좌마다 그 달 예상과 입금 · 누르면 그 계좌 화면).
+// accounts = 계좌 칩 차례(divPortfolios) · totals[pid] = 그 계좌의 divTabTotals(계좌 화면 머리와 같은 값) ·
+// stocks = divMonthStocks 결과 · actRows = 그 달 입금 줄(divActualMonths 묶음의 rows, 없으면 []).
+// ⚠️ 여기서 금액을 새로 계산하지 않는다 — 그 달 칸을 고르고 계좌별로 나누기만 한다. 그 달이 빈 계좌도 줄은 남긴다(칩과 같은 목록).
+export function divAccountList(accounts: any[], totals: Record<string, any>, mi: number, stocks: any[] = [], actRows: any[] = [], sepOf: (id: string) => boolean = () => false) {
+  return (accounts || []).map(a => {
     const t = (totals || {})[a.id] || {};
-    const amount = num(t.monthlyTotals?.[mi]);
+    const ss = (stocks || []).filter(s => s.pid === a.id);
+    const rs = (actRows || []).filter(r => r.pid === a.id);
+    const exp = num(t.monthlyTotals?.[mi]);
+    const expTax = num(t.monthlyTaxTotals?.[mi]);
     const net = num(t.actualMonthlyAfterKrw?.[mi]);
-    if (!ss.length && !(amount > 0) && !(net > 0)) continue;
-    const paid = ss.filter(s => s.tone === 'paid').length;
-    const tone: DivTone = paid > 0 || net > 0 ? 'paid' : ss.some(s => s.tone === 'sure') ? 'sure' : ss.length ? 'plan' : '';
-    const label = tone === 'paid' && paid > 0 && paid < ss.length ? `입금 ${paid}/${ss.length}` : (DIV_TONE_LABEL[tone] || '');
-    out.push({ pid: a.id, name: a.title || a.name || '계좌', stocks: ss, count: ss.length, paid, amount, net, tone, label, sep: !!sepOf(a.id) });
-  }
-  return out;
-}
-
-// 「입금」 전체 — 그 달 묶음(divActualMonths)의 줄을 계좌별로. 받은 세후·과세 = 그 계좌 divTabTotals의 그 달 칸(계좌 화면 머리와 같은 값).
-export function divActualAccounts(group: any, accounts: any[], totals: Record<string, any>) {
-  const out: any[] = [];
-  const rows = group?.rows || [];
-  const known = new Set((accounts || []).map(a => a.id));
-  const push = (pid: string, name: string, rs: any[]) => {
-    if (!rs.length) return;
-    const t = (totals || {})[pid] || {};
-    const net = num(t.actualMonthlyAfterKrw?.[group.mi]);
-    const gross = num(t.actualMonthlyGrossKrw?.[group.mi]);
-    out.push({ pid, name, rows: rs, entered: rs.filter(r => r.entered).length, total: rs.length, net, tax: gross - net });
-  };
-  for (const a of accounts || []) push(a.id, a.title || a.name || '계좌', rows.filter((r: any) => r.pid === a.id));
-  push('', '', rows.filter((r: any) => !known.has(r.pid)));
-  return out;
+    const gross = num(t.actualMonthlyGrossKrw?.[mi]);
+    return {
+      pid: a.id, name: a.title || a.name || '계좌', count: ss.length,
+      exp, expTax, net, tax: net > 0 ? Math.max(0, gross - net) : 0,
+      entered: rs.filter(r => r.entered).length, total: rs.length, sep: !!sepOf(a.id),
+    };
+  });
 }
 
 // 「입금」 달별 묶음 — 월 입금 내역 칸(세후·과세) · 넣지 않은 칸은 예상 세전과 「입력」. 수동 추가 행은 보기만.

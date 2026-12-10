@@ -41,24 +41,23 @@ if (M) {
   ok('#D9 과표 칩 = 과표 계산기가 있는 계좌(TAX_CALC_TYPES) · 계산기 종목이 있을 때만',
     M.taxAccountChips([{ id: 'a', accountType: 'isa' }, { id: 'b', accountType: 'overseas' }, { id: 'c', accountType: 'pension' }], ['isa', 'pension'], p => (p.id === 'c' ? [] : [1])).map(c => c.id).join() === 'a');
 
-  // 「전체」 계좌 줄(사용자 요청 2026-12-10 — 전체는 계좌마다 얼마 들어왔는지 · 계좌를 누르면 그 계좌의 종목)
+  // 「전체」 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로 · 계좌마다 그 달 예상·입금 · 누르면 그 계좌 화면)
   const accs = [{ id: 'p', title: '연금' }, { id: 'i', title: 'ISA' }, { id: 'g', title: '일반' }, { id: 'z', title: '빈 계좌' }];
   const stocks = [
-    { key: 'p|1', pid: 'p', tone: 'paid', amount: 866856, net: 866856 },
-    { key: 'i|1', pid: 'i', tone: 'plan', amount: 80585, net: null },
-    { key: 'g|1', pid: 'g', tone: 'paid', amount: 567112, net: 567112 },
-    { key: 'g|2', pid: 'g', tone: 'sure', amount: 1000, net: null },
+    { key: 'p|1', pid: 'p', tone: 'paid' }, { key: 'i|1', pid: 'i', tone: 'plan' },
+    { key: 'g|1', pid: 'g', tone: 'paid' }, { key: 'g|2', pid: 'g', tone: 'sure' },
   ];
-  const tot = (exp, net) => ({ monthlyTotals: Array.from({ length: 12 }, (_, i) => (i === 11 ? exp : 0)), actualMonthlyAfterKrw: Array.from({ length: 12 }, (_, i) => (i === 11 ? net : 0)), actualMonthlyGrossKrw: Array.from({ length: 12 }, (_, i) => (i === 11 ? net + 100 : 0)) });
-  const totals = { p: tot(866856, 866856), i: tot(80585, 0), g: tot(568112, 567112), z: tot(0, 0) };
-  const am = M.divAccountMonth(accs, stocks, totals, 11, id => id === 'p');
-  ok('#D10 전체 계좌 줄 = 칩 차례 · 그 달이 빈 계좌는 뺌 · 금액·세후 = 그 계좌 divTabTotals 그 달 칸(새로 계산 안 함)',
-    am.map(a => a.pid).join() === 'p,i,g' && am[0].amount === 866856 && am[0].net === 866856 && am[2].amount === 568112 && am[2].net === 567112 && am[1].net === 0);
-  ok('#D11 계좌 줄의 종목 = 그 계좌 종목만(차례 그대로) · 표시 = 입금 > 확정 > 예상 · 일부만 입금이면 「입금 1/2」 · 분리과세 표시',
-    am[2].stocks.map(s => s.key).join() === 'g|1,g|2' && am[0].label === '입금' && am[1].tone === 'plan' && am[1].label === '예상' && am[2].label === '입금 1/2' && am[0].sep && !am[2].sep);
-  const ag = M.divActualAccounts({ mi: 11, rows: [{ pid: 'g', entered: true }, { pid: 'p', entered: true }, { pid: 'g', entered: false }, { pid: 'q', entered: false }] }, accs, totals);
-  ok('#D12 입금 달 묶음 → 계좌별(칩 차례) · 입력 k/n · 받은 세후·과세 = 그 계좌 그 달 칸 · 모르는 계좌 줄은 끝에',
-    ag.map(a => a.pid).join() === 'p,g,' && ag[1].entered === 1 && ag[1].total === 2 && ag[1].net === 567112 && ag[1].tax === 100 && ag[2].rows.length === 1);
+  const m12 = (v) => Array.from({ length: 12 }, (_, i) => (i === 11 ? v : 0));
+  const tot = (exp, expTax, net, gross) => ({ monthlyTotals: m12(exp), monthlyTaxTotals: m12(expTax), actualMonthlyAfterKrw: m12(net), actualMonthlyGrossKrw: m12(gross) });
+  const totals = { p: tot(866856, 0, 866856, 866856), i: tot(80585, 0, 0, 0), g: tot(568112, 87000, 567112, 567212), z: tot(0, 0, 0, 0) };
+  const actRows = [{ pid: 'g', entered: true }, { pid: 'p', entered: true }, { pid: 'g', entered: false }, { pid: 'i', entered: false }];
+  const al = M.divAccountList(accs, totals, 11, stocks, actRows, id => id === 'p');
+  ok('#D10 전체 계좌 목록 = 칩 차례 그대로(그 달이 빈 계좌도 줄은 남김)', al.map(a => a.pid).join() === 'p,i,g,z' && al[3].exp === 0 && al[3].net === 0 && al[3].count === 0);
+  ok('#D11 예상·입금 = 그 계좌 divTabTotals 그 달 칸(새로 계산 안 함) · 과세 = 입금 세전 − 세후',
+    al[0].exp === 866856 && al[0].net === 866856 && al[2].exp === 568112 && al[2].expTax === 87000 && al[2].net === 567112 && al[2].tax === 100 && al[1].net === 0 && al[1].tax === 0);
+  ok('#D12 종목 수 · 입력 k/n = 그 계좌 줄만 · 분리과세 표시',
+    al[2].count === 2 && al[2].entered === 1 && al[2].total === 2 && al[0].entered === 1 && al[0].total === 1 && al[1].total === 1 && al[0].sep && !al[2].sep);
+  ok('#D12b 그 달 입금 줄이 없으면(앞으로 올 달) 입력 0/0', M.divAccountList(accs, totals, 11, stocks).every(a => a.total === 0));
 }
 
 console.log('\n── 파트② 과표 계산기 행 ──');
@@ -108,9 +107,9 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   ok('#W3 대시보드 「분배금」 단추는 div가 있을 때만 · 화면도 div·대시보드에서만',
     /\{div && \(\s*<button type="button" aria-haspopup="dialog" onClick=\{openDividend\}/.test(mv) && />분배금<\/span>/.test(mv)
     && /\{div && divOpen && showDashboard && \(/.test(mv) && /<ErrorBoundary label="분배금">/.test(mv));
-  ok('#W4 휴대폰 뒤로 가기 = 창 → 계산기 → 분배금 → 대시보드',
+  ok('#W4 휴대폰 뒤로 가기 = 창 → 계산기 → 계좌 화면 → 분배금(전체) → 대시보드',
     /if \(divBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState/.test(mv) && /divPushedRef\.current = false; setDivOpen\(false\); return;/.test(mv)
-    && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} return false; \};/.test(md));
+    && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \} return false; \};/.test(md));
   ok('#W5 import = MobileDividend·ErrorBoundary 선언이 MobileView에 있다',
     /^import MobileDividend from '\.\/MobileDividend';$/m.test(mv) && /^import ErrorBoundary from '\.\/ErrorBoundary';$/m.test(mv));
   ok('#W6 숫자 = PC 함수 그대로(분배금 현황 7 · 과표 계산기 4)',
@@ -129,12 +128,17 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   ok('#W11 사진 단추 = 카메라 기호 · 사진 맞추기 창(startPhoto)', /<Camera size=/.test(md) && !/ImagePlus/.test(md) && /onPhoto=\{\(pid\) => startPhoto\(pid\)\}/.test(mv));
   ok('#W12 금액 숨김 = 금액·수량 가림', /const W = \(n\) => \(hideAmounts \? MASK : fmtWon\(n\)\);/.test(md) && /const Q = \(n\) => \(hideAmounts \? '••••' : fmtQty\(n\)\);/.test(md));
   ok('#W13 mobileDividend.ts import 0', !/^import /m.test(lib));
-  ok('#W14 「전체」(계좌 여럿) = 계좌 줄 · 계좌마다 PC 계좌 머리와 같은 divTabTotals(그 계좌 행만) · 누르면 그 계좌의 종목',
-    /const byAcct = acctId === 'all' && many;/.test(md)
+  ok('#W14 「전체」(계좌 여럿) = 계좌 목록(칩 줄 없음) · 계좌마다 PC 계좌 머리와 같은 divTabTotals(그 계좌 행만) · 누르면 그 계좌 화면(예상·입금·과표)',
+    /const overview = acctId === 'all' && many;/.test(md) && /const inAcct = acctId !== 'all' && many;/.test(md)
     && /out\[p\.id\] = divTabTotals\(\{ expectedRows: mine\(expectedRows\), actualRows: mine\(actualRows\), extraActualRows: mine\(extraRows\), getTaxRate: rateOf, dividendTaxHistory \}\);/.test(md)
-    && /divAccountMonth\(pfsAll, monthStocks, acctTotals, mi, isSep\)/.test(md) && /divActualAccounts\(g, pfsAll, acctTotals\)/.test(md)
-    && /\{!byAcct && monthStocks\.map\(s => stockRow\(s, false\)\)\}/.test(md) && /a\.stocks\.map\(s => stockRow\(s, true\)\)/.test(md)
-    && /\{!byAcct && g\.rows\.map\(r => actRow\(r, g\.mi, false\)\)\}/.test(md) && /aOpen && a\.rows\.map\(r => actRow\(r, g\.mi, true\)\)/.test(md));
+    && /divAccountList\(pfsAll, acctTotals, mi, monthStocks, g \? g\.rows : \[\], isSep\)/.test(md)
+    && /onClick=\{\(\) => goAcct\(a\.pid\)\}/.test(md) && /const goAcct = \(pid\) => \{ setAcct\(pid\);/.test(md)
+    && /\{overview && renderOverview\(\)\}/.test(md) && !/divAccountChips\(pfsAll\)/.test(md));
+  ok('#W15 계좌 화면 과표 = 그 계좌(과표 계산기가 있을 때만 탭) · 제목 = 계좌 이름 · 뒤로 = 계좌 목록',
+    /const taxId = inAcct \? \(taxChips\.some\(c => c\.id === acctId\) \? acctId : ''\)/.test(md)
+    && /const tabs = DIV_TABS\.filter\(\(\[k\]\) => k !== 'tax' \|\| !!taxId\);/.test(md)
+    && /\{inAcct \? acctName\(acctId\) : '분배금'\}/.test(md) && /onClick=\{inAcct \? \(\) => setAcct\('all'\) : onClose\}/.test(md)
+    && /if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \}/.test(md));
 }
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-dividend — ${pass} 통과 / ${fail} 실패`);
