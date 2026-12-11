@@ -106,9 +106,9 @@ function PickCard({ p, targets, extra, onChoose, disabled }) {
 // 어떤 사진이든(사용자 요청 2026-12-03 — src/photoRoute.ts): 잔고·예수금 밖의 사진도 알아보고 그 카드에 넣는다 —
 //   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 지난 날짜 매매) ·
 //   과세(과표) 화면(onTaxEvents·onTaxEx — 과표 계산기, 분배금 현황과 같은 계정만).
-// 사진 속 계좌번호(사용자 확정 2026-12-08 — src/photoRoute.ts planPhotoAccounts): 계좌 이름 끝 네 자리와 맞는 계좌에 넣는다(창을 연 계좌와 달라도 —
-//   onPickAccount(pid)로 App이 그 계좌로 바꾸면 읽어 둔 글자로 이어서 넣는다 · 글자 인식을 다시 하지 않음). 판별하기 어려우면 알리고 고르게(phase 'pick').
-//   accountId '' = 휴대폰 첫 화면 카메라·공유로 받은 캡처(계좌를 먼저 묻지 않는다).
+// 사진 속 계좌번호(사용자 확정 2026-12-08 — src/photoRoute.ts planPhotoAccounts): ⚠️ 계좌에서 연 창(accountId 있음)은 모든 사진을 그 계좌에만
+//   (사용자 확정 2026-12-11). accountId '' = 휴대폰 첫 화면 카메라·공유로 받은 캡처 — 계좌번호 끝자리·번호 뒤 글자(「AI」)와 맞는 계좌에 넣는다
+//   (onPickAccount(pid)로 App이 그 계좌로 바꾸면 읽어 둔 글자로 이어서 넣는다 · 글자 인식을 다시 하지 않음). 판별하기 어려우면 알리고 고르게(phase 'pick').
 //   해외 배당 상세(키움 「배당내역 상세」) → onDividendUsd(pid, code, exYm, 세후$, 세후원, 세금원) — 날짜가 없으면 사진을 찍은 달 칸.
 //   해외배당 표(키움 「배당내역 · 해외배당」 — 옆으로 넘겨 찍은 여러 장은 한 줄로 합침) → 같은 onDividendUsd · 입금일의 지급월 칸 · 원화를 찍지 않은 칸은 그대로.
 export default function HoldingsPhotoSync({ open, onClose, accountName = '', items = [], applyItems, isAdmin = false, viewingAs = false, keyApi = null, onOpenCalendarGuide = null, usd = false, portfolios = [], onCodeSet = null, initialFiles = null, onInitialFilesTaken = null, accountId = '', patchAccount = null, stockHistoryMap = null, divExYm = null, onDividend = null, onTaxEvents = null, onTaxEx = null, onPickAccount = null, onDividendUsd = null }) {
@@ -412,7 +412,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       catch { unknown++; }
     }
     if (!live()) return;
-    // 사진 속 계좌번호 → 넣을 계좌(src/photoRoute.ts) — 창을 연 계좌와 다르면 그 계좌로 바꿔 이어서 · 판별하기 어려우면 고르게
+    // 넣을 계좌(src/photoRoute.ts) — 계좌에서 연 창은 그 계좌에만 · 첫 화면 카메라는 사진 속 계좌번호로(다르면 그 계좌로 바꿔 이어서) · 판별하기 어려우면 고르게
     const accts = photoAcctsOf(portfoliosRef.current);
     const per = photos.map(p => acctOfPhoto(p.lines, accts));
     const cands0 = syncCandidates(itemsRef.current);

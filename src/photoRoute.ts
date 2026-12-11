@@ -197,8 +197,11 @@ export function taxNextEvents(t: any, acctAfter: any, newId: () => string): any[
 // ── 사진 속 계좌번호 → 계좌(사용자 확정 2026-12-08 「계좌 이름 끝 네 자리를 기준으로 — 사진에 계좌번호가 있으면 그 번호로 계좌를 찾아
 //   종목·분배금을 넣고, 판별하기 어렵다면 알려서 어느 계좌에 넣을지 고르게」) ──
 // 계좌번호 꼴 = 숫자 묶음을 줄표로 이은 것(「6225-1234」·「010-1234-5678-9」 — 가린 자리 * 포함). 날짜(2026-12-08 · 2026-12)는 아니다.
-export interface PhotoAcctNo { raw: string; digits: string; segs: string[] }
+// nick = 같은 줄의 번호 뒤 글자(미래에셋 「010-…-6 [종합_주식]AI」의 「AI」 — [ ] 안의 계좌 종류는 뺌 · 영문 2자 이상·한글 2자 이상 낱말)
+export interface PhotoAcctNo { raw: string; digits: string; segs: string[]; nick?: string[] }
+const nickOf = (after: string): string[] => (String(after || '').replace(/\[[^\]]*\]?/g, ' ').match(/[A-Za-z]{2,}|[가-힣]{2,}/g) || []).slice(0, 2);
 const ACCT_NO_RE = /[\d*]{2,6}(?:[-‐–][\d*]{1,8}){1,3}/g;
+const ACCT_NO_SPLIT = /[\d*]{2,6}(?:[-‐–][\d*]{1,8}){1,3}/;
 export function photoAcctNos(lines: any[]): PhotoAcctNo[] {
   const out: PhotoAcctNo[] = [];
   const seen = new Set<string>();
@@ -214,7 +217,7 @@ export function photoAcctNos(lines: any[]): PhotoAcctNo[] {
       const digits = segs.join('').replace(/\*/g, '');
       if (digits.length < 4 || seen.has(raw)) continue;
       seen.add(raw);
-      out.push({ raw, digits: segs.join(''), segs });
+      out.push({ raw, digits: segs.join(''), segs, nick: nickOf(t.slice(at + m.length).split(ACCT_NO_SPLIT)[0]) });
     }
   }
   return out;
@@ -224,42 +227,55 @@ export function photoAcctsOf(portfolios: any[]): { id: string; name: string; typ
   return (portfolios || []).filter(p => p && p.id && !p.deletedAt && !['gold', 'simple', 'matong'].includes(p.accountType))
     .map(p => ({ id: String(p.id), name: String(p.name || ''), type: String(p.accountType || 'portfolio') }));
 }
-// 계좌 이름 속 숫자(세 자리 이상)가 사진 계좌번호의 끝(또는 한 묶음의 끝)과 같으면 그 계좌. 끝의 한 자리 검증 숫자(미래에셋 「…-5678-9」)는 떼고도 본다.
-const noEnds = (no: PhotoAcctNo, tail: string) => {
-  const ends = (s: string) => s.length >= tail.length && !s.slice(-tail.length).includes('*') && s.endsWith(tail);
-  if (ends(no.digits) || no.segs.some(ends)) return true;
-  const last = no.segs[no.segs.length - 1];
-  return no.segs.length > 2 && last.length === 1 && ends(no.segs.slice(0, -1).join(''));
-};
+// 계좌 이름 속 숫자(세 자리 이상)가 사진 계좌번호의 맨 끝(마지막 묶음까지 — 미래에셋 「…-1417-6」이면 「…14176」의 끝)과 같으면 그 계좌.
+// ⚠️ 가운데 묶음·끝 한 자리를 뗀 번호로 맞추지 말 것(사용자 확정 2026-12-11 — 미래에셋 계좌가 모두 「010-8797-1417-…」이라 이름 「CMA 1417」이
+//   AI 계좌(…-1417-6)의 사진을 가져갔다 · 「계좌번호 끝에 숫자나 글자를 인식해 그와 같은 것」).
+const noEnds = (no: PhotoAcctNo, tail: string) => no.digits.length >= tail.length && !no.digits.slice(-tail.length).includes('*') && no.digits.endsWith(tail);
 export function acctNameTails(name: string): string[] {
   return (String(name || '').match(/\d{3,}/g) || []).map(d => d.slice(-4));
 }
+// 번호 뒤 글자(별명)가 계좌 이름에 있는가 — 영문은 앞뒤가 영문이 아닐 때만(「AI」 ≠ 「MAIN」) · 대소문자 무시
+const nickIn = (name: string, nick: string) => {
+  const n = String(name || '').toLowerCase(), k = nick.toLowerCase();
+  if (/^[a-z]+$/.test(k)) return new RegExp(`(^|[^a-z])${k}($|[^a-z])`).test(n);
+  return n.replace(/\s/g, '').includes(k);
+};
 // 결과: match(그 계좌 하나) · many(여러 계좌에 맞음 — 고르게) · nomatch(번호는 있는데 이름이 맞는 계좌가 없음 — 고르게) · none(번호가 안 보임)
+//   번호 끝으로 맞은 계좌와 번호 뒤 글자로 맞은 계좌가 둘 다 있으면 겹치는 계좌(겹치지 않으면 둘 다 — 고르게)
 export interface PhotoAcct { status: 'match' | 'many' | 'nomatch' | 'none'; id: string; ids: string[]; tail: string }
 export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }[]): PhotoAcct {
   const nos = photoAcctNos(lines);
   if (!nos.length) return { status: 'none', id: '', ids: [], tail: '' };
   const vis = nos[0].digits.replace(/\*/g, '');
   const tail = vis.slice(-4);
-  const ids = (accounts || []).filter(a => acctNameTails(a.name).some(t => nos.some(no => noEnds(no, t)))).map(a => a.id);
-  const uniq = [...new Set(ids)];
-  if (uniq.length === 1) return { status: 'match', id: uniq[0], ids: uniq, tail };
+  const accs = accounts || [];
+  const byNo = accs.filter(a => acctNameTails(a.name).some(t => nos.some(no => noEnds(no, t)))).map(a => a.id);
+  const nickHit = (a: { name: string }) => nos.flatMap(no => no.nick || []).find(k => nickIn(a.name, k));
+  const byNick = accs.filter(a => nickHit(a)).map(a => a.id);
+  const both = byNo.filter(id => byNick.includes(id));
+  const uniq = [...new Set(byNo.length && byNick.length ? (both.length ? both : [...byNo, ...byNick]) : [...byNo, ...byNick])];
+  if (uniq.length === 1) {
+    const k = nickHit(accs.find(a => a.id === uniq[0]) as { name: string });
+    return { status: 'match', id: uniq[0], ids: uniq, tail: k ? `${tail} ${k}` : tail };
+  }
   return { status: uniq.length > 1 ? 'many' : 'nomatch', id: '', ids: uniq, tail };
 }
 // 사진 묶음 → 넣을 계좌. cur = 창을 연 계좌('' = 휴대폰 첫 화면 카메라 · 공유로 받은 캡처 — 아직 계좌 없음).
-//   번호가 맞은 계좌가 있으면 그 계좌(지금 계좌가 그 가운데 있으면 지금 계좌) — 번호가 안 보이는 사진은 같이 · 다른 계좌의 사진은 rest(다음 차례).
-//   번호가 맞는 계좌가 없으면: 지금 계좌가 있고 모든 사진에 번호가 안 보이면 지금 계좌(종전 그대로) · 그 밖은 ask(알리고 고르게).
+//   ⚠️ 계좌에서 연 카메라(cur 있음)는 모든 사진을 그 계좌에만(사용자 확정 2026-12-11 「그 계좌에서 사진을 열어서 업로드 하는 경우에는 그 계좌에만 반영」 —
+//   사진 속 번호로 다른 계좌를 고르지 않는다 · 다른 계좌로 보내는 길로 되돌리지 말 것).
+//   cur가 없을 때: 번호가 맞은 계좌가 있으면 그 계좌 — 번호가 안 보이는 사진은 같이 · 다른 계좌의 사진은 rest(다음 차례) · 그 밖은 ask(알리고 고르게).
 //   cashKey(선택) = 사진마다 예수금 화면이면 그 금액 글(photoCashKey) · 아니면 null — 번호가 보이는 예수금 사진이 있는 계좌에 번호가 안 보이는
 //   예수금 사진(금액이 다른 것)은 붙이지 않고 고르게 한다(사용자 사진 2026-12-11: 퇴직연금 창(계좌번호 보임) + 다른 계좌의 「계좌 예수금 상세」
 //   (계좌 줄이 창에 가려 번호 없음)을 한 번에 올리면 두 사진이 퇴직연금 계좌로 가서 다른 계좌의 예수금이 들어갔을 것 — 한 계좌에 예수금 화면은 둘일 까닭이 없다).
 export interface PhotoAcctPlan { id: string; idx: number[]; rest: { id: string; idx: number[] }[]; ask: null | { why: 'none' | 'nomatch' | 'many'; tail: string; ids: string[]; idx: number[] } }
 export function planPhotoAccounts(per: PhotoAcct[], cur: string, cashKey?: (string | null)[]): PhotoAcctPlan {
+  if (cur) return { id: cur, idx: per.map((_, i) => i), rest: [], ask: null };
   const byId = new Map<string, number[]>();
   per.forEach((r, i) => { if (r.status === 'match') byId.set(r.id, [...(byId.get(r.id) || []), i]); });
   const loose = per.map((r, i) => ({ r, i })).filter(x => x.r.status === 'none').map(x => x.i);
   const odd = per.map((r, i) => ({ r, i })).filter(x => x.r.status === 'nomatch' || x.r.status === 'many');
   if (byId.size) {
-    const id = cur && byId.has(cur) ? cur : [...byId.keys()][0];
+    const id = [...byId.keys()][0];
     const rest = [...byId.entries()].filter(([k]) => k !== id).map(([k, idx]) => ({ id: k, idx }));
     const ck = (i: number) => (cashKey && cashKey[i] != null ? cashKey[i] : null);
     const own = (byId.get(id) || []).map(ck).filter(k => k != null);
@@ -269,7 +285,6 @@ export function planPhotoAccounts(per: PhotoAcct[], cur: string, cashKey?: (stri
     if (stray.length) ask = ask ? { ...ask, idx: [...ask.idx, ...stray].sort((a, b) => a - b) } : { why: 'none', tail: '', ids: [], idx: stray };
     return { id, idx: [...(byId.get(id) || []), ...keep].sort((a, b) => a - b), rest, ask };
   }
-  if (cur && !odd.length) return { id: cur, idx: per.map((_, i) => i), rest: [], ask: null };
   const first = odd[0];
   return { id: '', idx: [], rest: [], ask: { why: first ? first.r.status as 'nomatch' | 'many' : 'none', tail: first ? first.r.tail : '', ids: first ? [...new Set(odd.flatMap(x => x.r.ids))] : [], idx: per.map((_, i) => i) } };
 }

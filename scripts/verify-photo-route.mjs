@@ -208,29 +208,45 @@ if (R && O && P && HP && U && B0) {
     [['6225-1234'], [['6225-0000', '62250000'], ['010-**00-1234-5', '010**0012345']]]);
   const ACC = [{ id: 'a', name: '해외계좌1234' }, { id: 'b', name: 'ISA 5678' }, { id: 'c', name: '일반' }, { id: 'e', name: '연금 2345' }];
   const ofA = (lines, accs = ACC) => { const r = R.acctOfPhoto(lines, accs); return [r.status, r.id, r.ids, r.tail]; };
-  eq('#R41 계좌 이름 끝 숫자 = 사진 계좌번호 끝 → 그 계좌 · 이름에 없는 번호 = nomatch(끝 네 자리 알림) · 번호 없음 = none · 두 계좌 = many · 검증 자리 하나는 떼고도 봄',
+  eq('#R41 계좌 이름 끝 숫자 = 사진 계좌번호 맨 끝 → 그 계좌 · 이름에 없는 번호 = nomatch(끝 네 자리 알림) · 번호 없음 = none · 두 계좌 = many · 끝 한 자리를 떼고는 보지 않음(사용자 확정 2026-12-11)',
     [ofA(L('kw_div_us')), ofA(L('kw_cash2')), ofA(T(['예수금', '원화예수금 10원'])), ofA(L('kw_div_us'), [...ACC, { id: 'd', name: '키움 1234' }]), ofA(T(['010-1112-345-6']))],
-    [['match', 'a', ['a'], '1234'], ['nomatch', '', [], '0000'], ['none', '', [], ''], ['many', '', ['a', 'd'], '1234'], ['match', 'e', ['e'], '3456']]);
+    [['match', 'a', ['a'], '1234'], ['nomatch', '', [], '0000'], ['none', '', [], ''], ['many', '', ['a', 'd'], '1234'], ['nomatch', '', [], '3456']]);
+  // 미래에셋 계좌가 모두 「010-8797-1417-…」(사용자 사진 2026-12-11 — 이름 「CMA 1417」이 AI 계좌(…-1417-6)의 사진을 가져갔다) → 가운데 묶음으로 맞추지 않음 ·
+  //   번호 뒤 글자(「[종합_주식]AI」의 AI · coverd · CMA_핀…의 CMA)로 맞춤 · 영문은 낱말 경계(AI ≠ MAIN) · 번호와 글자가 다른 계좌를 가리키면 고르게
+  const MA = [{ id: 'cma', name: 'CMA 1234' }, { id: 'ai', name: 'AI일반 증권' }, { id: 'cv', name: 'COVERD 4' }, { id: 'ps', name: '연금저축 600' }, { id: 'mn', name: 'MAIN 계좌' }];
+  eq('#R41b 번호 끝 · 번호 뒤 글자 — AI 사진 → AI 계좌(CMA 1234 아님) · CMA 사진 → CMA · coverd → COVERD · 연금저축 끝 600 · 어느 것도 안 맞으면 nomatch · 번호(끝 600)와 글자(AI)가 다르면 many',
+    [ofA(T(['010-0000-1234-6 [종합_주식]AI']), MA), ofA(T(['010-0000-1234-1 [종합_CMA] CMA_핀11450']), MA), ofA(T(['010-0000-1234-4 [종합_주식] coverd']), MA),
+      ofA(T(['720-0000-4560-0 [연금저축계좌(신)] 홍길동']), MA), ofA(T(['010-0000-1234-0 [해외주식] 해외주식']), MA), ofA(T(['720-0000-4560-0 AI']), MA), ofA(T(['010-0000-1234-7 [종합_주식] MA']), MA)],
+    [['match', 'ai', ['ai'], '2346 AI'], ['match', 'cma', ['cma'], '2341 CMA'], ['match', 'cv', ['cv'], '2344 coverd'], ['match', 'ps', ['ps'], '5600'], ['nomatch', '', [], '2340'],
+      ['many', '', ['ps', 'ai'], '5600'], ['nomatch', '', [], '2347']]);
   const M = (id) => ({ status: 'match', id, ids: [id], tail: id }), NONE = { status: 'none', id: '', ids: [], tail: '' };
   const NOM = { status: 'nomatch', id: '', ids: [], tail: '0000' }, MANY = { status: 'many', id: '', ids: ['a', 'd'], tail: '1234' };
   const pl = (per, cur) => { const r = R.planPhotoAccounts(per, cur); return [r.id, r.idx, r.rest, r.ask && [r.ask.why, r.ask.tail, r.ask.ids, r.ask.idx]]; };
-  eq('#R42 사진 묶음 → 계좌 — 번호가 맞은 계좌(번호 없는 사진은 같이 · 다른 계좌 사진은 다음 차례 · 이름이 안 맞는 사진은 고르게) · 지금 계좌가 맞은 가운데 있으면 지금 계좌 · 번호가 하나도 없으면 지금 계좌(종전 그대로) · 첫 화면 카메라(계좌 없음)는 고르게',
-    [pl([M('a'), NONE, M('b'), NOM], ''), pl([M('a'), NONE, M('b')], 'b'), pl([NONE, NONE], 'x'), pl([NONE], ''), pl([MANY, NONE], 'x'), pl([NOM], 'x')],
-    [['a', [0, 1], [{ id: 'b', idx: [2] }], ['nomatch', '0000', [], [3]]], ['b', [1, 2], [{ id: 'a', idx: [0] }], null], ['x', [0, 1], [], null],
-      ['', [], [], ['none', '', [], [0]]], ['', [], [], ['many', '1234', ['a', 'd'], [0, 1]]], ['', [], [], ['nomatch', '0000', [], [0]]]]);
+  eq('#R42 사진 묶음 → 계좌 — 첫 화면 카메라(계좌 없음): 번호가 맞은 계좌(번호 없는 사진은 같이 · 다른 계좌 사진은 다음 차례 · 이름이 안 맞는 사진은 고르게) · 번호가 없으면 고르게 · ⚠️ 계좌에서 연 창: 사진 속 번호와 상관없이 모두 그 계좌(사용자 확정 2026-12-11)',
+    [pl([M('a'), NONE, M('b'), NOM], ''), pl([M('a'), NONE, M('b')], 'b'), pl([NONE, NONE], 'x'), pl([NONE], ''), pl([MANY, NONE], 'x'), pl([NOM], 'x'), pl([M('cma'), NONE], 'ai'), pl([MANY, NONE], '')],
+    [['a', [0, 1], [{ id: 'b', idx: [2] }], ['nomatch', '0000', [], [3]]], ['b', [0, 1, 2], [], null], ['x', [0, 1], [], null],
+      ['', [], [], ['none', '', [], [0]]], ['x', [0, 1], [], null], ['x', [0], [], null], ['ai', [0, 1], [], null], ['', [], [], ['many', '1234', ['a', 'd'], [0, 1]]]]);
   // 예수금 사진이 둘(사용자 사진 2026-12-11 — 퇴직연금 창(번호 보임) + 다른 계좌의 「계좌 예수금 상세」(계좌 줄이 창에 가려 번호 없음))
   const plc = (per, cur, ck) => { const r = R.planPhotoAccounts(per, cur, ck); return [r.id, r.idx, r.rest, r.ask && [r.ask.why, r.ask.tail, r.ask.ids, r.ask.idx]]; };
   eq('#R42b 번호가 보이는 예수금 사진이 있는 계좌에 번호 없는 예수금 사진(금액이 다름)은 붙이지 않고 고르게 · 같은 금액(같은 화면 두 장)·잔고 사진은 같이 · 번호 있는 계좌에 예수금 사진이 없으면 종전대로 같이 · 다른 고를 사진과는 한 번에 고르기',
-    [plc([NONE, M('a')], '', ['1037987|', '37527|']), plc([NONE, M('a'), NONE], 'x', ['1037987|', '37527|', null]), plc([NONE, M('a')], '', ['37527|', '37527|']),
+    [plc([NONE, M('a')], '', ['1037987|', '37527|']), plc([NONE, M('a'), NONE], '', ['1037987|', '37527|', null]), plc([NONE, M('a')], '', ['37527|', '37527|']),
       plc([NONE, M('a')], '', ['1037987|', null]), plc([NONE, M('a'), NOM], '', ['5|', '6|', null])],
     [['a', [1], [], ['none', '', [], [0]]], ['a', [1, 2], [], ['none', '', [], [0]]], ['a', [0, 1], [], null], ['a', [0, 1], [], null], ['a', [1], [], ['nomatch', '0000', [], [0, 2]]]]);
   const C2 = ['mirae_cash_detail2', 'mirae_cash_dc2'];
-  const AC2 = [{ id: 'dc', name: '퇴직연금 5678' }, { id: 'ps', name: '연금저축 1111' }];
+  const AC2 = [{ id: 'dc', name: '퇴직연금 6789' }, { id: 'ps', name: '연금저축 1111' }];
   const per2 = C2.map(k => R.acctOfPhoto(L(k), AC2)), ck2 = C2.map(k => R.photoCashKey(L(k), CANDS, TODAY));
   const p2 = R.planPhotoAccounts(per2, '', ck2);
-  eq('#R42c 실제 사진 두 장(FX13) — 둘 다 예수금 화면 · 상세 창 = D+2 1,037,987(띄어 읽힌 이름표) · 퇴직연금 창 = 매수가능금액 37,527 · 번호 끝 5678 → 퇴직연금 계좌엔 그 사진만 · 상세 창은 고르기',
+  eq('#R42c 실제 사진 두 장(FX13) — 둘 다 예수금 화면 · 상세 창 = D+2 1,037,987(띄어 읽힌 이름표) · 퇴직연금 창 = 매수가능금액 37,527 · 번호 끝 6789(가린 번호 …-5678-9의 맨 끝) → 퇴직연금 계좌엔 그 사진만 · 상세 창은 고르기',
     [C2.map(k => R.photoRouteOf(L(k), CANDS, TODAY).kind), ck2, per2.map(r => r.status), p2.id, p2.idx, p2.ask && [p2.ask.why, p2.ask.idx]],
     [['cash', 'cash'], ['1037987|', '37527|'], ['none', 'match'], 'dc', [1], ['none', [0]]]);
+  // 실제 사진 두 장(FX14 — 미래에셋 AI 계좌 잔고(계좌 줄 「…-6 [종합_주식]AI」) + 「계좌 예수금 상세」(번호 없음 · D+2 5,018)) — 사용자 사진 2026-12-11
+  const C3 = ['mirae_ai_hold', 'mirae_ai_cash'];
+  const AC3 = [{ id: 'cma', name: 'CMA 1234' }, { id: 'ai', name: 'AI일반 증권' }, { id: 'dc', name: '퇴직연금 820' }];
+  const per3 = C3.map(k => R.acctOfPhoto(L(k), AC3));
+  const p3 = (cur) => { const r = R.planPhotoAccounts(per3, cur, C3.map(k => R.photoCashKey(L(k), CANDS, TODAY))); return [r.id, r.idx, r.rest, r.ask]; };
+  eq('#R42d 실제 사진(FX14) — 잔고·예수금 · 계좌 줄 → AI 계좌(이름 「CMA 1234」 아님) · 예수금 D+2 5,018 · 첫 화면 카메라 = AI 계좌에 두 장 · CMA 계좌에서 연 창 = CMA 계좌에만(번호로 다른 계좌로 보내지 않음)',
+    [C3.map(k => R.photoRouteOf(L(k), CANDS, TODAY).kind), R.photoRouteOf(L('mirae_ai_cash'), CANDS, TODAY).cash.krw, per3.map(r => [r.status, r.id, r.tail]), p3(''), p3('cma')],
+    [['holdings', 'cash'], 5018, [['match', 'ai', '2346 AI'], ['none', '', '']], ['ai', [0, 1], [], null], ['cma', [0, 1], [], null]]);
   eq('#R43 사진을 찍은 날(한국 시각) — 12/8 15:30 UTC = 12/9 · 없음·앞날·400일 넘게 전 = 오늘',
     [R.shotDateOf(Date.parse('2026-12-08T15:30:00Z'), '2026-12-09'), R.shotDateOf(0, '2026-12-09'), R.shotDateOf(Date.parse('2026-12-20T00:00:00Z'), '2026-12-09'), R.shotDateOf(Date.parse('2025-01-01T00:00:00Z'), '2026-12-09')],
     ['2026-12-09', '2026-12-09', '2026-12-09', '2026-12-09']);
