@@ -763,12 +763,17 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
       continue;
     }
     // 미래에셋 — 이름표 오른쪽 숫자(같은 줄). 차례가 앞선 이름표가 이긴다.
+    // 이름표가 띄어 읽혀 낱말 둘·셋으로 나뉜 것(「D+2 추정현금성자산」·「매수가능 금액」 — 사용자 사진 2026-12-11: 같은 창이 붙어 읽히던 사진과 달리
+    // 띄어 읽혀 D+2 를 못 알아보고 D+1 값 2,004,945를 잡았다)도 이어 붙여 본다 — 숫자 낱말은 잇지 않는다.
     for (let i = 0; i < toks.length; i++) {
-      const lab = cashLabel(toks[i].t);
-      const r = CASH_RANK.findIndex(([re]) => re.test(lab));
-      if (r < 0 || (best && best.r <= r)) continue;
-      const n = toks.slice(i + 1).find(k => isN(k.t));
-      if (n) best = { r, v: num(n.t.replace(/[원$]/g, '')), conf: n.conf, label: CASH_RANK[r][1] };
+      let lab = '';
+      for (let j = i; j < Math.min(toks.length, i + 3) && !isN(toks[j].t); j++) {
+        lab += cashLabel(toks[j].t);
+        const r = CASH_RANK.findIndex(([re]) => re.test(lab));
+        if (r < 0 || (best && best.r <= r)) continue;
+        const n = toks.slice(j + 1).find(k => isN(k.t));
+        if (n) best = { r, v: num(n.t.replace(/[원$]/g, '')), conf: n.conf, label: CASH_RANK[r][1] };
+      }
     }
     if (!hasN && !hB) {
       // 「외화 주문가능금액」 — 한 글줄(빈칸으로 두 낱말)이거나 글줄이 붙어 「외화」·「주문가능금액」 낱말로 나뉜 것

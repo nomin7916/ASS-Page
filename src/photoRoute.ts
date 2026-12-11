@@ -26,6 +26,12 @@ export function photoRouteOf(lines: any[], cands: { code: string; name: string }
   return { kind: 'unknown', cash: null, other: null };
 }
 
+// 예수금 화면 사진의 금액 글(planPhotoAccounts cashKey) — 예수금 화면이 아니면 null
+export function photoCashKey(lines: any[], cands: { code: string; name: string }[], today: string): string | null {
+  const r = photoRouteOf(lines, cands, today);
+  return r.kind === 'cash' && r.cash ? `${r.cash.krw == null ? '' : r.cash.krw}|${r.cash.usd == null ? '' : r.cash.usd}` : null;
+}
+
 // ── 화면 종류(잔고·예수금이 아닌 것) ──
 // divs = 분배금 입금 줄 · divNoName = 분배금 줄은 있는데 종목명 칸이 안 보이는 화면(옆으로 넘긴 둘째 화면) ·
 // trades = 주문·체결내역 줄(머리줄을 찾은 표만 — 주문 화면의 「매수가능금액」 같은 숫자는 매매가 아니다) · tax = 과세(과표) 화면 ·
@@ -243,8 +249,11 @@ export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }
 // 사진 묶음 → 넣을 계좌. cur = 창을 연 계좌('' = 휴대폰 첫 화면 카메라 · 공유로 받은 캡처 — 아직 계좌 없음).
 //   번호가 맞은 계좌가 있으면 그 계좌(지금 계좌가 그 가운데 있으면 지금 계좌) — 번호가 안 보이는 사진은 같이 · 다른 계좌의 사진은 rest(다음 차례).
 //   번호가 맞는 계좌가 없으면: 지금 계좌가 있고 모든 사진에 번호가 안 보이면 지금 계좌(종전 그대로) · 그 밖은 ask(알리고 고르게).
+//   cashKey(선택) = 사진마다 예수금 화면이면 그 금액 글(photoCashKey) · 아니면 null — 번호가 보이는 예수금 사진이 있는 계좌에 번호가 안 보이는
+//   예수금 사진(금액이 다른 것)은 붙이지 않고 고르게 한다(사용자 사진 2026-12-11: 퇴직연금 창(계좌번호 보임) + 다른 계좌의 「계좌 예수금 상세」
+//   (계좌 줄이 창에 가려 번호 없음)을 한 번에 올리면 두 사진이 퇴직연금 계좌로 가서 다른 계좌의 예수금이 들어갔을 것 — 한 계좌에 예수금 화면은 둘일 까닭이 없다).
 export interface PhotoAcctPlan { id: string; idx: number[]; rest: { id: string; idx: number[] }[]; ask: null | { why: 'none' | 'nomatch' | 'many'; tail: string; ids: string[]; idx: number[] } }
-export function planPhotoAccounts(per: PhotoAcct[], cur: string): PhotoAcctPlan {
+export function planPhotoAccounts(per: PhotoAcct[], cur: string, cashKey?: (string | null)[]): PhotoAcctPlan {
   const byId = new Map<string, number[]>();
   per.forEach((r, i) => { if (r.status === 'match') byId.set(r.id, [...(byId.get(r.id) || []), i]); });
   const loose = per.map((r, i) => ({ r, i })).filter(x => x.r.status === 'none').map(x => x.i);
@@ -252,8 +261,13 @@ export function planPhotoAccounts(per: PhotoAcct[], cur: string): PhotoAcctPlan 
   if (byId.size) {
     const id = cur && byId.has(cur) ? cur : [...byId.keys()][0];
     const rest = [...byId.entries()].filter(([k]) => k !== id).map(([k, idx]) => ({ id: k, idx }));
-    const ask = odd.length ? { why: odd[0].r.status as 'nomatch' | 'many', tail: odd[0].r.tail, ids: [...new Set(odd.flatMap(x => x.r.ids))], idx: odd.map(x => x.i) } : null;
-    return { id, idx: [...(byId.get(id) || []), ...loose].sort((a, b) => a - b), rest, ask };
+    const ck = (i: number) => (cashKey && cashKey[i] != null ? cashKey[i] : null);
+    const own = (byId.get(id) || []).map(ck).filter(k => k != null);
+    const stray = own.length ? loose.filter(i => ck(i) != null && !own.includes(ck(i))) : [];
+    const keep = loose.filter(i => !stray.includes(i));
+    let ask: PhotoAcctPlan['ask'] = odd.length ? { why: odd[0].r.status as 'nomatch' | 'many', tail: odd[0].r.tail, ids: [...new Set(odd.flatMap(x => x.r.ids))], idx: odd.map(x => x.i) } : null;
+    if (stray.length) ask = ask ? { ...ask, idx: [...ask.idx, ...stray].sort((a, b) => a - b) } : { why: 'none', tail: '', ids: [], idx: stray };
+    return { id, idx: [...(byId.get(id) || []), ...keep].sort((a, b) => a - b), rest, ask };
   }
   if (cur && !odd.length) return { id: cur, idx: per.map((_, i) => i), rest: [], ask: null };
   const first = odd[0];

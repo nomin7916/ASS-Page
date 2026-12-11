@@ -218,6 +218,19 @@ if (R && O && P && HP && U && B0) {
     [pl([M('a'), NONE, M('b'), NOM], ''), pl([M('a'), NONE, M('b')], 'b'), pl([NONE, NONE], 'x'), pl([NONE], ''), pl([MANY, NONE], 'x'), pl([NOM], 'x')],
     [['a', [0, 1], [{ id: 'b', idx: [2] }], ['nomatch', '0000', [], [3]]], ['b', [1, 2], [{ id: 'a', idx: [0] }], null], ['x', [0, 1], [], null],
       ['', [], [], ['none', '', [], [0]]], ['', [], [], ['many', '1234', ['a', 'd'], [0, 1]]], ['', [], [], ['nomatch', '0000', [], [0]]]]);
+  // 예수금 사진이 둘(사용자 사진 2026-12-11 — 퇴직연금 창(번호 보임) + 다른 계좌의 「계좌 예수금 상세」(계좌 줄이 창에 가려 번호 없음))
+  const plc = (per, cur, ck) => { const r = R.planPhotoAccounts(per, cur, ck); return [r.id, r.idx, r.rest, r.ask && [r.ask.why, r.ask.tail, r.ask.ids, r.ask.idx]]; };
+  eq('#R42b 번호가 보이는 예수금 사진이 있는 계좌에 번호 없는 예수금 사진(금액이 다름)은 붙이지 않고 고르게 · 같은 금액(같은 화면 두 장)·잔고 사진은 같이 · 번호 있는 계좌에 예수금 사진이 없으면 종전대로 같이 · 다른 고를 사진과는 한 번에 고르기',
+    [plc([NONE, M('a')], '', ['1037987|', '37527|']), plc([NONE, M('a'), NONE], 'x', ['1037987|', '37527|', null]), plc([NONE, M('a')], '', ['37527|', '37527|']),
+      plc([NONE, M('a')], '', ['1037987|', null]), plc([NONE, M('a'), NOM], '', ['5|', '6|', null])],
+    [['a', [1], [], ['none', '', [], [0]]], ['a', [1, 2], [], ['none', '', [], [0]]], ['a', [0, 1], [], null], ['a', [0, 1], [], null], ['a', [1], [], ['nomatch', '0000', [], [0, 2]]]]);
+  const C2 = ['mirae_cash_detail2', 'mirae_cash_dc2'];
+  const AC2 = [{ id: 'dc', name: '퇴직연금 5678' }, { id: 'ps', name: '연금저축 1111' }];
+  const per2 = C2.map(k => R.acctOfPhoto(L(k), AC2)), ck2 = C2.map(k => R.photoCashKey(L(k), CANDS, TODAY));
+  const p2 = R.planPhotoAccounts(per2, '', ck2);
+  eq('#R42c 실제 사진 두 장(FX13) — 둘 다 예수금 화면 · 상세 창 = D+2 1,037,987(띄어 읽힌 이름표) · 퇴직연금 창 = 매수가능금액 37,527 · 번호 끝 5678 → 퇴직연금 계좌엔 그 사진만 · 상세 창은 고르기',
+    [C2.map(k => R.photoRouteOf(L(k), CANDS, TODAY).kind), ck2, per2.map(r => r.status), p2.id, p2.idx, p2.ask && [p2.ask.why, p2.ask.idx]],
+    [['cash', 'cash'], ['1037987|', '37527|'], ['none', 'match'], 'dc', [1], ['none', [0]]]);
   eq('#R43 사진을 찍은 날(한국 시각) — 12/8 15:30 UTC = 12/9 · 없음·앞날·400일 넘게 전 = 오늘',
     [R.shotDateOf(Date.parse('2026-12-08T15:30:00Z'), '2026-12-09'), R.shotDateOf(0, '2026-12-09'), R.shotDateOf(Date.parse('2026-12-20T00:00:00Z'), '2026-12-09'), R.shotDateOf(Date.parse('2025-01-01T00:00:00Z'), '2026-12-09')],
     ['2026-12-09', '2026-12-09', '2026-12-09', '2026-12-09']);
@@ -271,7 +284,7 @@ ok('#W1 photoRoute는 tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.
 const ocrFn = (hp.match(/const ocrFiles = async \(list\) => \{[\s\S]*?\n  \};/) || [''])[0];
 const procFn = (hp.match(/const processPhotos = \(photos, unknown0, files\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 밖 사진(others)은 잔고보다 먼저 넣는다 · AI(2순위)는 아무것도 못 알아봤을 때만',
-  /import \{ photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
+  /import \{ photoRouteOf, photoCashKey, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
   && /const r = photoRouteOf\(lines, cands, today\);/.test(procFn) && /else if \(r\.kind === 'other'\) others\.push\(\{ \.\.\.r\.other, usDivs: \(r\.other\.usDivs \|\| \[\]\)\.map\(d => \(\{ \.\.\.d, shot: p\.shot \}\)\) \}\);/.test(procFn)
   && procFn.indexOf('const extra = anyOther ? applyOthers(others, holds, today) : null;') > 0
   && procFn.indexOf('const extra = anyOther') < procFn.indexOf('applyHoldText(')
@@ -281,7 +294,7 @@ ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 
 const goFn = (hp.match(/const goAccount = \(pid, idx, q, tail\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2b 계좌 정하기 — 사진마다 acctOfPhoto(photoAcctsOf) → planPhotoAccounts · 정하지 못하면 고르기(phase pick) · 다른 계좌면 onPickAccount 뒤 accountId가 바뀌면 processRef로 이어서(다시 읽지 않음)',
   /const accts = photoAcctsOf\(portfoliosRef\.current\);/.test(ocrFn) && /const per = photos\.map\(p => acctOfPhoto\(p\.lines, accts\)\);/.test(ocrFn)
-  && /const plan = planPhotoAccounts\(per, accountId\);/.test(ocrFn) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(ocrFn)
+  && /const cands0 = syncCandidates\(itemsRef\.current\);\s*const plan = planPhotoAccounts\(per, accountId, photos\.map\(p => photoCashKey\(p\.lines, cands0, today\)\)\);/.test(ocrFn) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(ocrFn)
   && /shot: shotDateOf\(add\[i\] && add\[i\]\.lastModified, today\)/.test(ocrFn) && !/photoRouteOf\(/.test(ocrFn)
   && /if \(pid === accountId\) \{ processPhotos\(photos, q\.unknown, files\); return; \}/.test(goFn)
   && goFn.indexOf('pendingRef.current = { pid, photos, files, unknown: q.unknown, run: runId.current };') > 0 && goFn.indexOf('pendingRef.current =') < goFn.indexOf('onPickAccount(pid);')

@@ -17,7 +17,7 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
+import { photoRouteOf, photoCashKey, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
@@ -415,7 +415,8 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     // 사진 속 계좌번호 → 넣을 계좌(src/photoRoute.ts) — 창을 연 계좌와 다르면 그 계좌로 바꿔 이어서 · 판별하기 어려우면 고르게
     const accts = photoAcctsOf(portfoliosRef.current);
     const per = photos.map(p => acctOfPhoto(p.lines, accts));
-    const plan = planPhotoAccounts(per, accountId);
+    const cands0 = syncCandidates(itemsRef.current);
+    const plan = planPhotoAccounts(per, accountId, photos.map(p => photoCashKey(p.lines, cands0, today)));
     const q = { photos, rest: plan.rest, ask: plan.ask, unknown, files: add };
     setAcctQ(q);
     if (!photos.length) {

@@ -419,7 +419,7 @@ ok('#SH16 App — 부팅 정착 뒤 · 관리자 접속 아닐 때 한 번 꺼�
 ok('#SH17 휴대폰 화면 — 계좌가 하나면 바로 · 여럿이면 계좌를 묻지 않고 사진 맞추기 창(\'*\')이 사진 속 계좌번호로 정함(판별하기 어려우면 창이 알리고 고르게 — 사용자 확정 2026-12-08)',
   /if \(photoAccounts\.length === 1\) \{ const id = photoAccounts\[0\]\.id; onOpenAccount\(id\); onPhotoFiles\(id, files\); return; \}\s*setSheet\(''\);\s*onPhotoFiles\('\*', files\);/.test(mv)
   && !/'shareAcct'|'photoAcct'|pickShareAccount/.test(mv)
-  && /const plan = planPhotoAccounts\(per, accountId\);/.test(hps) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(hps));
+  && /const plan = planPhotoAccounts\(per, accountId, photos\.map\(p => photoCashKey\(p\.lines, cands0, today\)\)\);/.test(hps) && /if \(!plan\.id\) \{ setRun\(\{ phase: 'pick', n \}\); return; \}/.test(hps));
 
 // ── 파트⑧ 대시보드 「투자수익」(사용자 확정 2026-12-03 — 미래에셋 MY자산 「투자수익」 · 시안 승인 뒤 「자산·비교지수·차트 고르기 ·
 //    나의 수익률만 또는 비교만 · 평가자산·투자원금 켜고 끄기 · 앱을 다시 열어도 마지막 상태」) ──
