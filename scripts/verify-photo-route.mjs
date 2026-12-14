@@ -146,7 +146,7 @@ if (R && O && P && HP && U && B0) {
       ['0190G0', [['2026-11-17', 'buy', 20, 6045, 0], ['2026-11-20', 'buy', 100, 5930, 0], ['2026-11-23', 'buy', 273, 5875, 0], ['2026-11-24', 'sell', 400, 6160, 0]]]]);
   const tradeDay = tAcct({ taxBaseHistory: { '0177R0': { events: [{ id: 'e2', date: '2026-11-17', prevQty: 10825, change: 30, purchasePrice: 7090, taxBasePrice: 0 }] } } });
   const kept = R.planTaxPhotos(tradeDay, [L('tax')], [L('mock')], TODAY).stocks[0];
-  eq('#R22 이미 매매가 있는 날(11/17)은 새 행 없이 그날 행의 빈 과표만(계산기 규칙 그대로)', [kept.plan.filter(r => r.date === '2026-11-17').map(r => [r.status, r.note || r.patch?.taxBasePrice]), kept.kept], [[['same', '그날 매매가 이미 있어 넣지 않음'], ['fill', 10266.18]], 1]);
+  eq('#R22 이미 매매가 있는 날(11/17)은 새 행 없이 그날 행의 빈 과표만 · 수량이 다른 매수는 묻는다(ask — 2026-12-14)', [kept.plan.filter(r => r.date === '2026-11-17').map(r => [r.status, r.note || r.patch?.taxBasePrice || null]), kept.kept, kept.asks === undefined], [[['ask', null], ['fill', 10266.18]], 1, true]);
   const exSame = R.planTaxPhotos(tAcct({ taxBaseHistory: { '0177R0': { events: [], exTaxBase: { '2026-11': 9999 } } } }), [L('tax')], [], TODAY).stocks[0];
   eq('#R23 배당 과표가 이미 있으면 덮지 않음(다르면 differ)', exSame.exFill.map(x => [x.ym, x.status, x.cur]), [['2026-11', 'differ', 9999]]);
   const after = P.runTradePhoto(acct(10885, 10527), [{ date: '2026-11-17', code: '0177R0', name: 'TIGER 반도체TOP10커버드콜액티브', side: 'buy', qty: 60, price: 7128.33, fills: 3 }], { accountType: 'portfolio', today: TODAY }).next;
@@ -171,8 +171,8 @@ if (R && O && P && HP && U && B0) {
     [om.stocks.map(s => [s.code, s.counts.add, s.checks]), R.planTaxPhotos({ id: 'q', accountType: 'portfolio', portfolio: [{ id: 'a', type: 'stock', code: '005930', name: '삼성전자' }] }, [], [L('mock')], TODAY).stocks.length],
     [[['0177R0', 3, 0], ['0190G0', 4, 0]], 0]);
   const k2 = R.planTaxPhotos(tAcct({ taxBaseHistory: { '0190G0': { events: [{ id: 'k1', date: '2026-11-20', prevQty: 10427, change: 100, purchasePrice: 5930, taxBasePrice: 0 }, { id: 'k2', date: '2026-11-24', prevQty: 10527, change: -300, sellPrice: 6100, taxBasePrice: 0 }] } } }), [], [L('mock2')], TODAY).stocks[0] || { counts: null, kept: null, plan: [] };
-  eq('#R30 계산기에 그날 매매가 이미 있으면 새 행 없음(같은 수량 = 같음 · 다른 수량 = 넣지 않음) — 두 번 넣지 않는다',
-    [k2.counts, k2.kept, k2.plan.map(r => [r.date, r.status])], [{ add: 2, fill: 0 }, 1, [['2026-11-17', 'add'], ['2026-11-20', 'same'], ['2026-11-23', 'add'], ['2026-11-24', 'same']]]);
+  eq('#R30 계산기에 그날 매매가 이미 있으면 새 행 없음(같은 수량 = 같음 · 다른 수량 = 묻기) — 두 번 넣지 않는다',
+    [k2.counts, k2.kept, k2.plan.map(r => [r.date, r.status])], [{ add: 2, fill: 0 }, 1, [['2026-11-17', 'add'], ['2026-11-20', 'same'], ['2026-11-23', 'add'], ['2026-11-24', 'ask']]]);
   // 사용자 사진 그대로(FX7 — 연금저축 RISE 주문내역 창 · 이름은 창 뒤 흐린 제목, 엔진이 「RISE 미국A벨류…Q」로 읽음)
   const rLive = [{ id: 'a', type: 'stock', code: '441640', name: 'KODEX 미국배당커버드콜액티브', quantity: 1338 },
     { id: 'b', type: 'stock', code: '490590', name: 'RISE 미국AI밸류체인데일리고정커버드콜', quantity: 3802 },
@@ -345,6 +345,31 @@ if (R && O && P && HP && U) {
   const odd = [[...per[0].slice(2, 4), { ...per[0][4], qty: 40 }]];
   const o5 = R.ocrTradePlan(midOld, odd, [], noClose, { today: T14 });
   eq('#R58 예전 기록과 줄이 안 맞는데 더 많으면(26주 기록 · 이번 10·5·40 = 55주) 넣지 않음(oldmix)', [o5.out.results[0].status, o5.out.applied, P.TRADE_STATUS_TEXT.oldmix], ['oldmix', 0, '이미 넣은 매매와 안 맞음']);
+  // 사용자 요청(2026-12-14) — 예전보다 사진이 많아 안 맞으면 「빠진 N주 넣기」를 고르게(oldmix + gap) · 고르면 그 수량만
+  const g5 = o5.out.results[0].gap;
+  const gg = P.tradeGapGroup(o5.out.results[0]);
+  const gOut = P.runTradePhoto(midOld, [gg], { today: T14, accountType: 'pension' });
+  const q1202 = (acc) => U.resolveHoldings(acc, '2026-12-02').items.find(i => i.code === '441640').quantity;
+  eq('#R59 oldmix에 빠진 수량 — 넣은 26주 · 사진 55주 → 빠진 29주(평균 = (사진 금액 − 넣은 금액) ÷ 29) · 고르면 29주만 넣음(12.02 90 → 119)',
+    [g5, gg.force, gOut.applied, gOut.results[0].status, q1202(midOld), q1202(gOut.next)],
+    [{ qty: 29, price: Math.round(((10 * 11440 + 5 * 11455 + 40 * 11450) - 26 * 11440) / 29 * 100) / 100, cur: 26 }, true, 1, 'ok', 90, 119]);
+  eq('#R59 넣은 뒤 같은 사진 다시 = 이미 넣은 매매(두 번 넣지 않음) · oldmix 아닌 줄은 넣을 묶음 없음',
+    [R.ocrTradePlan(gOut.next, odd, [], noClose, { today: T14 }).out.results.map(r => r.status), P.tradeGapGroup(o3.out.results[0])], [['dup'], null]);
+  // 과표 계산기 — 사용자 화면(12.02 계산기 26주 · 사진 76주): 바로 넣지 않고 묻는다 → 고른 것만 지금 행 위에
+  const tx = { ...pa, taxBaseHistory: { '441640': { events: [{ id: 'c1', date: '2026-12-02', prevQty: 75, change: 26, purchasePrice: 11440, taxBasePrice: 0 }, { id: 'c2', date: '2026-12-11', prevQty: 101, change: -90, sellPrice: 11115, taxBasePrice: 0 }] } } };
+  const lowLines = shot(LOWER);
+  const tk = R.planTaxPhotos(tx, [], [lowLines], T14).stocks[0];
+  const tAsk = tk.plan.find(r => r.status === 'ask');
+  eq('#R60 과표 계산기 12.02 — 계산기 26주 · 사진 76주(16·10·10·5·35) = 묻기(넣지 않음) · 빠진 50주 = 10·5·35',
+    [tk.kind, tk.kept, tk.more, R.taxNextEvents(tk, tx, () => 'x'), tAsk.cur, tAsk.gap && tAsk.gap.qty, tAsk.gap && tAsk.gap.lines.map(x => x[0])],
+    ['same', 1, { grow: 0, ask: 1 }, null, { qty: 26, price: 11440, n: 1, id: 'c1' }, 50, [10, 5, 35]]);
+  const gEv = R.taxAskEvents(tx, '441640', tAsk, 'gap', () => 'g1');
+  const pEv = R.taxAskEvents(tx, '441640', tAsk, 'photo', () => 'p1');
+  eq('#R60 고르면 그 것만 — 「빠진 50주」 = 새 행(전일 수량 = 자산검증 12.01 보유 14) · 「사진대로」 = 그 행 76주 · 「그대로」 = 바꾸지 않음',
+    [gEv.length, gEv[2].change, gEv[2].prevQty, gEv[2].purchasePrice, pEv.length, pEv[0].change, pEv[0].purchasePrice, R.taxAskEvents(tx, '441640', tAsk, 'keep', () => 'k')],
+    [3, 50, 14, 11448.5, 2, 76, 11445.59, null]);
+  const tx2 = { ...tx, taxBaseHistory: { '441640': { events: gEv } } };
+  eq('#R60 고른 뒤 같은 사진 다시 = 이미 같음(두 번 넣지 않음)', R.planTaxPhotos(tx2, [], [lowLines], T14).stocks[0].plan.map(r => r.status), ['same']);
 }
 
 console.log('\n── 파트② 배선 ──');
@@ -359,7 +384,7 @@ ok('#W1 photoRoute는 tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.
 const ocrFn = (hp.match(/const ocrFiles = async \(list\) => \{[\s\S]*?\n  \};/) || [''])[0];
 const procFn = (hp.match(/const processPhotos = \(photos, unknown0, files, merge\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 밖 사진(others)은 잔고보다 먼저 넣는다 · AI(2순위)는 아무것도 못 알아봤을 때만',
-  /import \{ photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
+  /import \{ photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
   && /const r = photoRouteOf\(lines, cands, today\);/.test(procFn) && /else if \(r\.kind === 'other'\) others\.push\(\{ \.\.\.r\.other, usDivs: \(r\.other\.usDivs \|\| \[\]\)\.map\(d => \(\{ \.\.\.d, shot: p\.shot \}\)\) \}\);/.test(procFn)
   && procFn.indexOf("const extra = anyOther ? applyOthers(others, holds, today, merge || 'once') : null;") > 0
   && procFn.indexOf('const extra = anyOther') < procFn.indexOf('applyHoldText(')
@@ -438,7 +463,7 @@ ok('#W11 App — 과표 계산기 쓰기 = 계산기와 같은 두 함수(update
     && /import \{[^}]*\bTAX_CALC_TYPES\b[^}]*\} from '\.\.\/taxCalcPaste';/.test(dst));
 }
 ok('#W14 과표 계산기 결과 줄 — 이미 같은 행 수(same)를 창이 넘기고 결과 줄이 「이미 같음 N행」으로 보인다(넣을 것 없을 때 까닭)',
-  /same: t\.same, checks: t\.checks, undo \};/.test(othFn) && /same: plan\.filter\(r => r\.status === 'same' && !r\.note\)\.length/.test(pr)
+  /same: t\.same, checks: t\.checks, undo,\s*asks: t\.plan\.filter\(r => r\.status === 'ask'\) \};/.test(othFn) && /same: plan\.filter\(r => r\.status === 'same' && \(!r\.note \|\| r\.note === '이미 넣은 줄'\)\)\.length/.test(pr)
   && /t\.same > 0 \? `이미 같음 \$\{t\.same\}행` : ''/.test(stripComments(read('src/components/PhotoExtraResult.tsx'))));
 const ask = stripComments(read('src/components/TradeMergeAsk.tsx'));
 ok('#W15 겹쳐 찍은 주문내역 — 사진 맞추기 창은 아무것도 넣기 전에 묻는다(tradeMergeAsk → phase tradeask · 답 = 같은 사진으로 processPhotos(merge))',
@@ -456,12 +481,25 @@ ok('#W16 주문내역 사진 창도 같은 확인(tradeMergeAsk → 답 = finish
   && !/fetch\(|saveDriveFile|localStorage/.test(ask) && /맞습니다 · 넣기/.test(ask) && /겹친 줄도 따로 세기/.test(ask) && /따로 세면 \{q\(a\.qty\)\}주/.test(ask));
 ok('#W17 결과 줄 — 날짜마다 줄별 수량(16·10·10·5·35) · 그날 보유 전 → 후 · 이미 넣은 줄 · 겹친 줄 한 번만 표시(사진 맞추기 창·주문내역 창)',
   /r\.parts\.map\(x => qty\(x\[0\]\)\)\.join\('·'\)/.test(ex) && /보유 \{qty\(r\.before\)\} → \{qty\(r\.after\)\}주/.test(ex) && /이미 넣은 줄 \{r\.already\}개 뺌/.test(ex) && /mergeNote\(trade\.merge\)/.test(ex)
-  && /ex\.trade = \{ results: tp\.out\.results, applied: patchAccount \? tp\.out\.applied : 0, undo, merge: tp\.merge \};/.test(othFn)
+  && /ex\.trade = \{ results: tp\.out\.results, applied: patchAccount \? tp\.out\.applied : 0, undo, merge: tp\.merge, opts: tp\.opts \};/.test(othFn)
   && /r\.parts\.map\(x => fmtQty\(x\[0\]\)\)\.join\('·'\)/.test(tw) && /run\.ocr\.merge\.mode === 'all' \? '겹친 줄도 따로 셌습니다'/.test(tw));
 const bdt = stripComments(read('src/backdatedTrade.ts'));
 ok('#W18 그날 기록의 사진 매매에 줄마다 [수량, 체결가](parts) — 나눠 올린 사진의 겹친 줄을 다시 넣지 않는다 · 손으로 넣은 매매(hand)는 parts 없음',
   /parts: args\.src === 'photo' && Array\.isArray\(args\.parts\) && args\.parts\.length \?/.test(bdt) && /if \(Array\.isArray\(plan\.parts\) && plan\.parts\.length\) rec\.parts = plan\.parts;/.test(bdt)
   && /src: 'photo', parts: r\.parts,/.test(stripComments(read('src/tradePhoto.ts'))));
+// 수량이 다른 날 고르기(사용자 요청 2026-12-14) — 계산기(ask)·계좌(oldmix) 둘 다 고른 것만 지금 값 위에 넣고 되돌리기에 함께
+const tkm = stripComments(read('src/components/KrEtfTaxMatrix.tsx'));
+const pickTaxFn = (hp.match(/const pickTaxAsk = \(si, ai, pick\) => \{[\s\S]*?\n  \};/) || [''])[0];
+const pickGapFn = (hp.match(/const pickTradeGap = \(i, pick\) => \{[\s\S]*?\n  \};/) || [''])[0];
+ok('#W19 사진 맞추기 창 — 계산기 묻는 줄은 taxAskEvents(지금 계좌) → onTaxEvents · 되돌리기 = 고르기 전 이벤트(처음 넣은 것이 없을 때) · 계좌 oldmix는 tradeGapGroup → runTradePhoto(지금 계좌) · 되돌리기 함께',
+  /const next = taxAskEvents\(acct, t\.code, row, pick, generateId\);\s*if \(next\) onTaxEvents\(accountId, t\.code, next\);/.test(pickTaxFn) && /undo: next && !s\.undo \? \{ prev, ex: \[\] \} : s\.undo,/.test(pickTaxFn)
+  && /const g = tradeGapGroup\(r\);/.test(pickGapFn) && /if \(!undo\) undo = tradePhotoUndo\(acct\);/.test(pickGapFn) && /patchAccount\(p => runTradePhoto\(p, \[g\], \{ \.\.\.opts, accountType: p\.accountType \}\)\.next\);/.test(pickGapFn)
+  && /onPickTax=\{pickTaxAsk\} onPickTrade=\{pickTradeGap\}/.test(hp)
+  && /<TaxAskRow key=\{j\} a=\{a\} canPick=\{canPick && !!onPickTax\} onPick=\{\(k\) => onPickTax\(i, j, k\)\} \/>/.test(ex) && /<TradeGapPick r=\{r\} canPick=\{canPick && !!onPickTrade\}/.test(ex)
+  && /`빠진 \$\{qty\(a\.gap\.qty\)\}주 더하기`/.test(ex) && /`사진대로 \$\{qty\(a\.qty\)\}주로`/.test(ex) && /빠진 \{qty\(r\.gap\.qty\)\}주 넣기/.test(ex)
+  && /const pickPhotoAsk = \(stock, row, pick\) => \{/.test(tkm) && /planTable\(pr\.plan, \(a, k\) => pickPhotoAsk\(stock, a, k\)\)/.test(tkm) && (tkm.match(/planTable\(pr\.plan, \(a, k\) => pickPhotoAsk/g) || []).length === 2
+  && /ask: \{ label: '수량 다름'/.test(tkm) && /grow: \{ label: '빠진 줄 더함'/.test(tkm)
+  && /<TradeGapPick r=\{r\} canPick=\{!!patchAccount\} onPick=\{\(k\) => pickTradeGap\(i, k\)\}/.test(tw));
 ok('#W9 package.json에 verify:photo-route 등록', JSON.parse(read('package.json')).scripts['verify:photo-route'] === 'node scripts/verify-photo-route.mjs');
 
 console.log(`\n  총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);

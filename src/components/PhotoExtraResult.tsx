@@ -18,22 +18,82 @@ const US_STATUS = { same: ['이미 같음', 'text-gray-400'], nomatch: ['이 계
 
 // 과표 계산기 한 종목의 결과 줄 — 넣은 것(매매 추가·빈칸 채움·배당 과표) · 넣지 않은 까닭(이미 같음·그날 계산기 매매 행 없음·이미 매매가 있는 날·확인 필요)
 const taxLine = (t) => {
+  const picked = (t.asks || []).filter(a => a.pick && a.pick !== 'keep').length;
+  const grow = t.more ? t.more.grow : 0;
   const done = [
     t.counts.add > 0 ? `매매 ${t.counts.add}행 추가` : '',
+    grow > 0 ? `그날 행에 빠진 줄 더함 ${grow}행` : '',
+    picked > 0 ? `고른 것 ${picked}건 넣음` : '',
     t.counts.fill > 0 ? `빈칸 ${t.counts.fill}행 채움` : '',
     t.exNew > 0 ? `배당 과표 ${t.exNew}달` : '',
   ].filter(Boolean);
   const why = [
     t.same > 0 ? `이미 같음 ${t.same}행` : '',
     t.noRow > 0 ? `그날 매매 행 없는 과표 ${t.noRow}일` : '',
-    t.kept > 0 ? `이미 매매가 있는 날 ${t.kept}건` : '',
     t.exDiffer > 0 ? `배당 과표가 이미 다른 값 ${t.exDiffer}달` : '',
     t.checks > 0 ? `확인 필요 ${t.checks}줄` : '',
   ].filter(Boolean);
   return { done: done.join(' · '), why: why.join(' · ') };
 };
+// 계좌 매매 — 예전에 넣은 매매와 줄이 안 맞는 날(oldmix)에 사진이 더 많으면 「빠진 N주 넣기」·「그대로」(사용자 요청 2026-12-14)
+// r.pick = 'gap'(넣음 — r.gapRes 결과) | 'keep' · money = 단가 모양(원·달러)
+export function TradeGapPick({ r, canPick, onPick, money = won }) {
+  if (!r || r.status !== 'oldmix' || !r.gap || !(r.gap.qty > 0)) return null;
+  if (r.pick === 'keep') return <span className="text-gray-400 whitespace-nowrap">그대로 두었습니다</span>;
+  if (r.pick === 'gap') {
+    const g = r.gapRes;
+    return g && g.status === 'ok'
+      ? <span className="text-emerald-400 whitespace-nowrap">빠진 {qty(r.gap.qty)}주 넣음 · 보유 {qty(g.before)} → {qty(g.after)}주</span>
+      : <span className="text-amber-300/90 whitespace-nowrap">{TRADE_STATUS_TEXT[g ? g.status : 'fail'] || '넣지 못함'}</span>;
+  }
+  if (!canPick) return null;
+  return (
+    <span className="inline-flex flex-wrap gap-1.5">
+      <span className="text-gray-400 whitespace-nowrap">넣은 {qty(r.gap.cur)}주 → 사진 {qty(r.gap.cur + r.gap.qty)}주</span>
+      <button onClick={() => onPick('gap')} className="px-2 py-0.5 rounded border border-sky-600/60 text-sky-200 hover:bg-sky-900/40 whitespace-nowrap">
+        빠진 {qty(r.gap.qty)}주 넣기<span className="text-gray-400 ml-1">{money(r.gap.price)}</span>
+      </button>
+      <button onClick={() => onPick('keep')} className="px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-800 whitespace-nowrap">그대로</button>
+    </span>
+  );
+}
+// 수량이 다른 날(ask) 한 줄 — 계산기 그날 수량 · 사진 수량(줄마다) · 고르기 단추(빠진 N주 더하기 · 사진대로 N주로 · 그대로)
+const ASK_DONE = { gap: '빠진 수량을 더했습니다', photo: '사진대로 고쳤습니다', keep: '그대로 두었습니다' };
+const lineQs = (ls) => (Array.isArray(ls) && ls.length > 1 ? ls.map(x => qty(x[0])).join('·') : '');
+// preview = 붙여넣기 미리보기(「넣기」를 누를 때 넣음) — 고른 단추를 밝히고 다시 고를 수 있다
+export function TaxAskRow({ a, canPick, onPick, preview = false }) {
+  const side = a.side === 'sell' ? '매도' : '매수';
+  const choices = [
+    ...(a.gap && a.gap.qty > 0 ? [['gap', `빠진 ${qty(a.gap.qty)}주 더하기`, a.gap.lines ? lineQs(a.gap.lines) || `${qty(a.gap.qty)}주` : `평균 ${won(a.gap.price)}`]] : []),
+    ...(a.cur && a.cur.id ? [['photo', `사진대로 ${qty(a.qty)}주로`, '']] : []),
+    ['keep', '그대로', ''],
+  ];
+  return (
+    <div className="py-1 space-y-1 tabular-nums">
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <span className="text-gray-400">{md(a.date)}</span>
+        <span className={a.side === 'buy' ? 'text-red-300' : 'text-blue-300'}>{side}</span>
+        <span className="text-gray-300 whitespace-nowrap">계산기 {qty(a.cur ? a.cur.qty : 0)}주</span>
+        <span className="text-gray-500">→</span>
+        <span className="text-gray-100 font-semibold whitespace-nowrap">사진 {qty(a.qty)}주</span>
+        {lineQs(a.parts) && <span className="text-gray-500 whitespace-nowrap">{lineQs(a.parts)}</span>}
+        {a.pick && !preview && <span className="ml-auto text-emerald-400 whitespace-nowrap">{ASK_DONE[a.pick]}</span>}
+      </div>
+      {(!a.pick || preview) && canPick && (
+        <div className="flex flex-wrap gap-1.5">
+          {choices.map(([k, label, sub]) => (
+            <button key={k} onClick={() => onPick(k)}
+              className={`px-2 py-0.5 rounded border whitespace-nowrap ${preview && a.pick === k ? 'border-emerald-500 text-emerald-200 bg-emerald-900/40' : k === 'keep' ? 'border-gray-600 text-gray-300 hover:bg-gray-800' : 'border-sky-600/60 text-sky-200 hover:bg-sky-900/40'}`}>
+              {label}{sub && <span className="text-gray-400 ml-1">{sub}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
-export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onUndo = null }) {
+export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onPickTax = null, onPickTrade = null, onUndo = null }) {
   if (!ex || !(ex.div || ex.trade || ex.taxPlan || ex.usDiv || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0 || ex.usDivSkip > 0)) return null;
   const undone = phase === 'undone';
   const canPick = phase === 'done';
@@ -137,6 +197,9 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
                 {r.status === 'ok' && <span className="text-gray-300 whitespace-nowrap">보유 {qty(r.before)} → {qty(r.after)}주</span>}
                 {r.already > 0 && <span className="text-gray-500 whitespace-nowrap">이미 넣은 줄 {r.already}개 뺌</span>}
                 <span className={`ml-auto whitespace-nowrap ${r.status === 'ok' ? 'text-emerald-400' : 'text-amber-300/90'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</span>
+                {r.status === 'oldmix' && r.gap && !undone && (
+                  <span className="basis-full flex justify-end"><TradeGapPick r={r} canPick={canPick && !!onPickTrade} onPick={(k) => onPickTrade(i, k)} money={money} /></span>
+                )}
               </div>
             ))}
           </div>
@@ -151,11 +214,22 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
           <div className="divide-y divide-gray-800">
             {ex.taxPlan.stocks.map((t, i) => {
               const { done, why } = taxLine(t);
+              const asks = t.asks || [];
               return (
-                <div key={i} className="py-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                  <span className="text-gray-200 break-keep">{t.name || t.code}</span>
-                  <span className={done ? 'text-emerald-400' : 'text-gray-500'}>{done || '넣을 것 없음'}</span>
-                  {why && <span className="text-gray-500 basis-full">{why}</span>}
+                <div key={i} className="py-1 space-y-0.5">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <span className="text-gray-200 break-keep">{t.name || t.code}</span>
+                    <span className={done ? 'text-emerald-400' : 'text-gray-500'}>{done || (asks.some(a => !a.pick) ? '' : '넣을 것 없음')}</span>
+                    {why && <span className="text-gray-500 basis-full">{why}</span>}
+                  </div>
+                  {asks.length > 0 && !undone && (
+                    <div className="rounded-md border border-amber-600/40 bg-amber-950/20 px-2 py-1">
+                      <p className="text-amber-300/90">계산기와 수량이 다른 날</p>
+                      <div className="divide-y divide-gray-800">
+                        {asks.map((a, j) => <TaxAskRow key={j} a={a} canPick={canPick && !!onPickTax} onPick={(k) => onPickTax(i, j, k)} />)}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

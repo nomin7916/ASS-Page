@@ -9,7 +9,7 @@
 import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
-import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, taxExFills } from './taxCalcPaste.ts';
+import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, pasteMore, pastePick, taxExFills } from './taxCalcPaste.ts';
 import { resolveHoldings } from './utils.ts';
 
 // ── 사진 한 장의 갈 곳 ──
@@ -171,9 +171,9 @@ export function taxPlanFor(acct: any, stock: { code: string; name: string }, per
   const plan = planTaxCalcPaste(parsed, before);
   const kind = photoOutcome(parsed, plan);
   const exFill = taxExFills(acct, stock.code, ocr.exs);
-  return { code: stock.code, name: stock.name, before, plan, kind, counts: pasteCounts(plan), exFill,
-    checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length,
-    same: plan.filter(r => r.status === 'same' && !r.note).length };
+  return { code: stock.code, name: stock.name, before, plan, kind, counts: pasteCounts(plan), more: pasteMore(plan), exFill,
+    checks: ocr.checks.length, noRow: plan.filter(r => r.note === '그날 매매 행 없음').length, kept: plan.filter(r => r.status === 'ask').length,
+    same: plan.filter(r => r.status === 'same' && (!r.note || r.note === '이미 넣은 줄')).length };
 }
 // 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown).
 // 주문·체결내역만 있는 종목도 그 종목 계산기 매매로(사용자 요청 2026-12-03 「과표 계산기에 매수 수량과 평균 단가를 기입하기 위한 사진도」) —
@@ -211,6 +211,15 @@ export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][],
 export function taxNextEvents(t: any, acctAfter: any, newId: () => string): any[] | null {
   if (!t || t.kind !== 'apply') return null;
   return applyTaxCalcPaste(t.before, t.plan, { newId, prevQtyOf: (d: string) => taxPrevQty(acctAfter, d, t.code) });
+}
+// 수량이 다른 날(ask) — 사용자가 고른 것 하나만 지금 계산기 행 위에 넣는다(2026-12-14 · 「빠진 N주 더하기」·「사진대로 N주로」·「그대로」).
+// 지금 계좌(acct)의 그 종목 이벤트 → 넣을 이벤트(바꿀 것이 없으면 null)
+export function taxAskEvents(acct: any, code: string, row: any, pick: 'gap' | 'photo' | 'keep', newId: () => string): any[] | null {
+  if (!row || row.status !== 'ask' || pick === 'keep') return null;
+  const plan = pastePick([{ ...row, pick: undefined }], 0, pick);
+  if (!plan[0].pick) return null;
+  const now = ((((acct && acct.taxBaseHistory) || {})[code] || {}).events) || [];
+  return applyTaxCalcPaste(now, plan, { newId, prevQtyOf: (d: string) => taxPrevQty(acct, d, code) });
 }
 
 // ── 사진 속 계좌번호 → 계좌(사용자 확정 2026-12-08 「계좌 이름 끝 네 자리를 기준으로 — 사진에 계좌번호가 있으면 그 번호로 계좌를 찾아

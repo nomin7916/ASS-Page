@@ -10,7 +10,8 @@ import { formatNumber, formatShortDate } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep } from '../taxCalcPaste';
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
-import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
+import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
+import { TradeGapPick } from './PhotoExtraResult';
 import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
 import { ocrTradePlan, tradeMergeAsk, closeOfMap } from '../photoRoute';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
@@ -296,7 +297,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       undo = tradePhotoUndo(acct);
       patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
     }
-    setRun({ phase: 'done', n, parsed: { rows: [], skipped: [] }, out: tp.out, undo, model: '프로그램 글자 인식(AI 없이)',
+    setRun({ phase: 'done', n, parsed: { rows: [], skipped: [] }, out: tp.out, undo, opts: tp.opts, model: '프로그램 글자 인식(AI 없이)',
       ocr: { anchors: tp.anchors, checks, unknown, holds: holds.length, orderPhotos: perTrades.length, merge: tp.merge } });
     if (checks.length) { setPasteText(checks.map(t => `매매 | ${t.date || t.rawDate || '-'} | ${t.code || '-'} | ${t.name || '-'} | ${t.side === 'buy' ? '매수' : '매도'} | ${t.qty} | ${t.price > 0 ? t.price : '-'}`).join('\n')); setShowAi(true); setShowSub(true); }
   };
@@ -313,7 +314,27 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       undo = tradePhotoUndo(acct);
       patchAccount(p => runTradePhoto(p, groups, { accountType: p.accountType, cashOn: cash, today }).next);
     }
-    setRun({ phase: 'done', n, parsed, out, undo, model });
+    setRun({ phase: 'done', n, parsed, out, undo, opts: { cashOn: cash, today }, model });
+  };
+  // 예전 매매와 줄이 안 맞는 날(oldmix)에서 「빠진 N주 넣기」를 고르면 그 수량만 지금 계좌 위에(사진 맞추기 창과 같은 tradeGapGroup · 2026-12-14)
+  const pickTradeGap = (i, pick) => {
+    const r = run.phase === 'done' && run.out ? run.out.results[i] : null;
+    if (!r || r.status !== 'oldmix' || r.pick) return;
+    let res = null, undo = run.undo, add = 0;
+    if (pick === 'gap') {
+      const g = tradeGapGroup(r);
+      const acct = accountRef.current;
+      if (!g || !acct || !patchAccount) return;
+      const opts = { ...(run.opts || {}), anchored: false, today: getTodayKST() };
+      const o = runTradePhoto(acct, [g], { ...opts, accountType: acct.accountType });
+      res = o.results[0] || null;
+      if (o.applied > 0) {
+        if (!undo) undo = tradePhotoUndo(acct);
+        patchAccount(p => runTradePhoto(p, [g], { ...opts, accountType: p.accountType }).next);
+        add = o.applied;
+      }
+    }
+    setRun(x => (x.out ? { ...x, undo, out: { ...x.out, applied: x.out.applied + add, results: x.out.results.map((y, k) => (k === i ? { ...y, pick, gapRes: res } : y)) } } : x));
   };
 
   const sendToPc = async (e) => {
@@ -657,7 +678,8 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                             {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 넣은 줄 {r.already}개 뺌</span>}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.price > 0 ? money(r.price) : '-'}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.status === 'ok' ? `${fmtQty(r.before)} → ${fmtQty(r.after)}` : '-'}</td>
-                          <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${r.status === 'ok' ? 'text-emerald-300' : r.status === 'dup' || r.status === 'dayedit' || r.status === 'intable' ? 'text-gray-500' : 'text-amber-300'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</td>
+                          <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${r.status === 'ok' ? 'text-emerald-300' : r.status === 'dup' || r.status === 'dayedit' || r.status === 'intable' ? 'text-gray-500' : 'text-amber-300'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}
+                            {r.status === 'oldmix' && r.gap && run.phase === 'done' && <span className="block text-[11px] font-normal pt-0.5"><TradeGapPick r={r} canPick={!!patchAccount} onPick={(k) => pickTradeGap(i, k)} money={money} /></span>}</td>
                         </tr>
                       ))}
                     </tbody>

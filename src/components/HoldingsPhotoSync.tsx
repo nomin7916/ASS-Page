@@ -17,8 +17,8 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
-import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
+import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
+import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup } from '../tradePhoto';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
 import TradeMergeAsk from './TradeMergeAsk';
@@ -581,7 +581,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
         patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
         after = tp.out.next;
       }
-      ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo, merge: tp.merge };
+      ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo, merge: tp.merge, opts: tp.opts };
     }
     const rows = others.flatMap(o => o.divs);
     if (rows.length) {
@@ -605,12 +605,60 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           if (next) onTaxEvents(acct.id, t.code, next);
           exNew.forEach(x => onTaxEx(acct.id, t.code, x.ym, x.value));
           const undo = next || exNew.length ? { prev: next ? t.before : null, ex: exNew.map(x => x.ym) } : null;
-          return { code: t.code, name: t.name, counts: t.counts, exNew: exNew.length, exDiffer: t.exFill.filter(x => x.status === 'differ').length, noRow: t.noRow, kept: t.kept, same: t.same, checks: t.checks, undo };
+          return { code: t.code, name: t.name, counts: t.counts, more: t.more, exNew: exNew.length, exDiffer: t.exFill.filter(x => x.status === 'differ').length, noRow: t.noRow, kept: t.kept, same: t.same, checks: t.checks, undo,
+            asks: t.plan.filter(r => r.status === 'ask') };
         });
         ex.taxPlan = { stocks, unknown: tx.unknown };
       } else ex.taxSkip = taxLines.length;
     }
     return ex;
+  };
+  // 계좌 매매 — 예전 매매와 줄이 안 맞는 날(oldmix)에서 「빠진 N주 넣기」를 고르면 그 수량만 지금 계좌 위에 넣는다(2026-12-14)
+  const pickTradeGap = (i, pick) => {
+    const tr = run.ocr && run.ocr.trade;
+    const r = tr && tr.results[i];
+    if (!r || r.status !== 'oldmix' || r.pick || run.phase !== 'done') return;
+    let res = null, undo = tr.undo, add = 0;
+    if (pick === 'gap') {
+      const g = tradeGapGroup(r);
+      const acct = acctNow();
+      if (!g || !acct || !patchAccount) return;
+      const opts = { ...(tr.opts || {}), anchored: false, today: getTodayKST() };
+      const out = runTradePhoto(acct, [g], { ...opts, accountType: acct.accountType });
+      res = out.results[0] || null;
+      if (out.applied > 0) {
+        if (!undo) undo = tradePhotoUndo(acct);
+        patchAccount(p => runTradePhoto(p, [g], { ...opts, accountType: p.accountType }).next);
+        add = out.applied;
+      }
+    }
+    setRun(x => {
+      const t = x.ocr && x.ocr.trade;
+      if (!t) return x;
+      const results = t.results.map((y, k) => (k === i ? { ...y, pick, gapRes: res } : y));
+      return { ...x, ocr: { ...x.ocr, trade: { ...t, results, undo, applied: t.applied + add } } };
+    });
+  };
+  // 과표 계산기 — 그날 수량이 사진과 다른 줄(ask)에서 고른 것만 지금 계산기 위에 넣는다 · 되돌리기는 처음 넣기 전 이벤트로(사용자 요청 2026-12-14)
+  const pickTaxAsk = (si, ai, pick) => {
+    const tp = run.ocr && run.ocr.taxPlan;
+    const t = tp && tp.stocks[si];
+    const row = t && t.asks && t.asks[ai];
+    if (!row || row.pick || run.phase !== 'done' || !onTaxEvents) return;
+    const acct = acctNow();
+    const prev = ((((acct && acct.taxBaseHistory) || {})[t.code] || {}).events) || [];
+    const next = taxAskEvents(acct, t.code, row, pick, generateId);
+    if (next) onTaxEvents(accountId, t.code, next);
+    setRun(r => {
+      const x = r.ocr && r.ocr.taxPlan;
+      if (!x) return r;
+      const stocks = x.stocks.map((s, k) => (k !== si ? s : {
+        ...s,
+        asks: s.asks.map((a, j) => (j === ai ? { ...a, pick } : a)),
+        undo: next && !s.undo ? { prev, ex: [] } : s.undo,
+      }));
+      return { ...r, ocr: { ...r.ocr, taxPlan: { ...x, stocks } } };
+    });
   };
   const setDivPlan = (fn) => setRun(r => (r.ocr && r.ocr.div ? { ...r, ocr: { ...r.ocr, div: { ...r.ocr.div, plan: fn(r.ocr.div.plan) } } } : r));
   // 「넣을 종목」 고르기 — 그 종목 칸에 넣고, 같은 사진 이름은 다음부터 바로 맞춘다(분배금 현황과 같은 learnPhotoName)
@@ -936,7 +984,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
             </div>
           )}
           {(run.phase === 'done' || run.phase === 'undone') && run.ocr && (
-            <PhotoExtraResult ex={run.ocr} phase={run.phase} usd={usd} onPickDiv={pickDivRow} onYearDiv={yearDivRow}
+            <PhotoExtraResult ex={run.ocr} phase={run.phase} usd={usd} onPickDiv={pickDivRow} onYearDiv={yearDivRow} onPickTax={pickTaxAsk} onPickTrade={pickTradeGap}
               onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0) || (run.ocr.taxPlan && run.ocr.taxPlan.stocks.some(t => t.undo)) || (run.ocr.usDiv && run.ocr.usDiv.plan.some(r => r.done))) ? undoApply : null} />
           )}
           {(run.phase === 'done' || run.phase === 'undone') && !run.plan && run.ocr && run.ocr.unknown > 0 && (

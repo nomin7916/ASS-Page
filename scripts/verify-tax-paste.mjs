@@ -85,29 +85,69 @@ if (T) {
     ['2026-11-09', 'same', null, '그날 매매 행 없음'],
   ]);
 
-  // #P6 겹치는 행의 빈 단가 채움 · 이미 매매가 있는 날은 수량이 달라도 넣지 않는다(없는 날만 — 사용자 확정 2026-11-25)
+  // #P6 겹치는 행의 빈 단가 채움 · 이미 매매가 있는 날은 수량이 다르면 바로 넣지 않고 묻는다(ask — 2026-11-25 규칙 → 2026-12-14 사용자 요청으로 고르기)
   const plan3 = planTaxCalcPaste(parseTaxCalcPaste('2026-11-10 매도 5주 7,000원 과표 10\n2026-11-10 매수 7주 6,000원', TODAY),
     [{ id: 'x', date: '2026-11-10', change: '-5', sellPrice: '', taxBasePrice: '' }, { id: 'y', date: '2026-11-10', change: '3', purchasePrice: '6000' }]);
-  eq('#P6 빈 매도단가·과표 채움 + 그날 매매가 있으면 수량 다른 매수는 넣지 않음', plan3.map(r => [r.side, r.status, r.patch || null, r.note]), [
-    ['buy', 'same', null, '그날 매매가 이미 있어 넣지 않음'],
-    ['sell', 'fill', { sellPrice: 7000, taxBasePrice: 10 }, ''],
+  eq('#P6 빈 매도단가·과표 채움 + 그날 매매가 있으면 수량 다른 매수는 묻는다(계산기 3주 · 사진 7주 → 빠진 4주 @6,000)', plan3.map(r => [r.side, r.status, r.patch || null, r.cur || null, r.gap || null]), [
+    ['buy', 'ask', null, { qty: 3, price: 6000, n: 1, id: 'y' }, { qty: 4, price: 6000, lines: null }],
+    ['sell', 'fill', { sellPrice: 7000, taxBasePrice: 10 }, null, null],
   ]);
   const plan3b = planTaxCalcPaste(parseTaxCalcPaste('2026-11-17 매도 7주 7,300원\n2026-11-17 매수 30주 7,090원\n2026-11-18 매수 4주 7,000원', TODAY), existing);
-  eq('#P6 11-17처럼 매수가 있는 날은 사진의 매도·다른 수량 매수도 넣지 않고, 없는 날(11-18)만 추가',
-    plan3b.map(r => [r.date, r.side, r.status]), [['2026-11-17', 'buy', 'same'], ['2026-11-17', 'sell', 'same'], ['2026-11-18', 'buy', 'add']]);
+  eq('#P6 11-17처럼 매수가 있는 날은 사진의 매도·다른 수량 매수를 묻고(바로 넣지 않음), 없는 날(11-18)만 추가',
+    plan3b.map(r => [r.date, r.side, r.status, T.pasteAskChoices(r)]), [['2026-11-17', 'buy', 'ask', ['photo', 'keep']], ['2026-11-17', 'sell', 'ask', ['gap', 'keep']], ['2026-11-18', 'buy', 'add', []]]);
   eq('#P6 그 경우 넣기 버튼 숫자', pasteCounts(plan3b), { add: 1, fill: 0 });
 
   // #P7 적용 — '행 추가'와 같은 모양(매도는 음수·sellPrice), 전일 수량은 주입 함수, 기존 행 id 유지
   let n = 0;
   const next = applyTaxCalcPaste(existing, plan1, { newId: () => `n${++n}`, prevQtyOf: d => (d === '2026-11-23' ? 10880 : 10885) });
-  eq('#P7 새 행 2개', next.slice(3), [
-    { id: 'n1', date: '2026-11-23', prevQty: 10880, change: 5, purchasePrice: 6960, taxBasePrice: 0 },
-    { id: 'n2', date: '2026-11-24', prevQty: 10885, change: -50, sellPrice: 7490, taxBasePrice: 0 },
+  eq('#P7 새 행 2개(줄마다 기록 parts 함께 — 나눠 올린 사진 대비)', next.slice(3), [
+    { id: 'n1', date: '2026-11-23', prevQty: 10880, change: 5, purchasePrice: 6960, taxBasePrice: 0, parts: [[5, 6960]] },
+    { id: 'n2', date: '2026-11-24', prevQty: 10885, change: -50, sellPrice: 7490, taxBasePrice: 0, parts: [[50, 7490]] },
   ]);
   ok('#P7 기존 행은 그대로(같은 객체)', next[0] === existing[0] && next[1] === existing[1] && next[2] === existing[2]);
   eq('#P7 같은 글을 다시 넣으면 추가 0행(두 번 눌러도 중복 없음)', pasteCounts(planTaxCalcPaste(p1, next)), { add: 0, fill: 0 });
   const filled = applyTaxCalcPaste(existing, plan2, { newId: () => 'z', prevQtyOf: () => 0 });
   eq('#P7 빈칸 채움은 그 행만 바꾼다', filled.map(e => e.taxBasePrice), [0, 3900.12, '4000']);
+
+  // #P11 사용자 사례(2026-12-14) — 12.02 매수: 계산기 26주(16·10, 줄 기록 없음) · 주문내역 사진 76주(16·10·10·5·35)
+  //   전엔 「그날 매매가 이미 있어 넣지 않음」으로 끝(다시 올려도 26주) → 이제 묻는다 · 고르면 그 것만 넣는다
+  const { pastePick, pasteAskChoices, pasteMore, photoOutcome } = T;
+  const full = parseTaxCalcPaste(['12.02 매수 11,440 16 11,440', '12.02 매수 11,440 10 11,440', '12.02 매수 11,440 10 11,440', '12.02 매수 11,455 5 11,455', '12.02 매수 11,450 35 11,450'].join('\n'), '2026-12-14');
+  eq('#P11 사진 줄마다 기록(parts) — 같은 사진 안의 똑같은 두 줄(10·10)도 따로', [full.trades[0].qty, full.trades[0].price, full.trades[0].parts.map(x => x[0])], [76, 11445.59, [16, 10, 10, 5, 35]]);
+  const cal = [{ id: 'a', date: '2026-12-02', prevQty: 75, change: 26, purchasePrice: 11440, taxBasePrice: 0 }, { id: 'b', date: '2026-12-11', prevQty: 101, change: -90, sellPrice: 11115, taxBasePrice: 0 }];
+  const ask = planTaxCalcPaste(full, cal);
+  eq('#P11 묻기 — 계산기 26주 · 사진 76주 · 빠진 50주 = 10·5·35(평균 11,448.5) · 고를 것 = 빠진 수량 더하기·사진대로·그대로',
+    [ask[0].status, ask[0].cur, ask[0].gap, pasteAskChoices(ask[0]), photoOutcome(full, ask), pasteMore(ask)],
+    ['ask', { qty: 26, price: 11440, n: 1, id: 'a' }, { qty: 50, price: 11448.5, lines: [[10, 11440], [5, 11455], [35, 11450]] }, ['gap', 'photo', 'keep'], 'same', { grow: 0, ask: 1 }]);
+  let m = 0;
+  const nid = () => `m${++m}`;
+  const gapNext = applyTaxCalcPaste(cal, pastePick(ask, 0, 'gap'), { newId: nid, prevQtyOf: () => 75 });
+  eq('#P11 「빠진 50주 더하기」 — 26주 행은 그대로 · 50주 새 행(10·5·35 기록) · 그날 합 76주',
+    [gapNext[0] === cal[0], gapNext.slice(2), gapNext.filter(e => e.date === '2026-12-02').reduce((a, e) => a + e.change, 0)],
+    [true, [{ id: 'm1', date: '2026-12-02', prevQty: 75, change: 50, purchasePrice: 11448.5, taxBasePrice: 0, parts: [[10, 11440], [5, 11455], [35, 11450]] }], 76]);
+  const photoNext = applyTaxCalcPaste(cal, pastePick(ask, 0, 'photo'), { newId: nid, prevQtyOf: () => 75 });
+  eq('#P11 「사진대로 76주로」 — 그 행을 76주 · 11,445.59 · 줄 기록 5줄 · 행 수 그대로',
+    [photoNext.length, photoNext[0].change, photoNext[0].purchasePrice, photoNext[0].parts.length, photoNext[0].prevQty, photoNext[1] === cal[1]], [2, 76, 11445.59, 5, 75, true]);
+  eq('#P11 「그대로」·고르지 않음 — 아무것도 안 바뀜', [applyTaxCalcPaste(cal, pastePick(ask, 0, 'keep'), { newId: nid, prevQtyOf: () => 0 }), applyTaxCalcPaste(cal, ask, { newId: nid, prevQtyOf: () => 0 })], [cal, cal]);
+  eq('#P11 고른 뒤 같은 사진을 다시 올리면 이미 있음(두 번 넣지 않음)', [planTaxCalcPaste(full, gapNext).map(r => r.status), planTaxCalcPaste(full, photoNext).map(r => r.status)], [['same'], ['same']]);
+  ok('#P11 고를 수 없는 것은 그대로(빠진 수량 없는 줄에 gap · 이미 고른 줄)', pastePick(planTaxCalcPaste(parseTaxCalcPaste('12.02 매수 11,440 16 11,440', '2026-12-14'), cal), 0, 'gap')[0].pick === undefined
+    && pastePick(pastePick(ask, 0, 'keep'), 0, 'gap')[0].pick === 'keep');
+
+  // #P12 줄 기록(parts)이 있는 행 — 나눠 찍은 사진(위 16·10 → 아래 16·10·10·5·35)은 묻지 않고 빠진 줄만 그 행에 더한다
+  const top = parseTaxCalcPaste(['12.02 매수 11,440 16 11,440', '12.02 매수 11,440 10 11,440'].join('\n'), '2026-12-14');
+  const t1 = applyTaxCalcPaste([], planTaxCalcPaste(top, []), { newId: nid, prevQtyOf: () => 14 });
+  const grow = planTaxCalcPaste(full, t1);
+  eq('#P12 아래 사진 — 이미 넣은 줄 2개(16·10) 빼고 10·5·35만 그 행에(grow) · 넣기', [grow[0].status, grow[0].qty, grow[0].already, grow[0].patch.change, grow[0].patch.purchasePrice, photoOutcome(full, grow), pasteMore(grow)],
+    ['grow', 50, 2, 76, 11445.59, 'apply', { grow: 1, ask: 0 }]);
+  const t2 = applyTaxCalcPaste(t1, grow, { newId: nid, prevQtyOf: () => 14 });
+  eq('#P12 넣은 뒤 한 행 76주(줄 기록 5줄) · 위 사진·아래 사진 다시 올려도 이미 있음', [t2.length, t2[0].change, t2[0].parts.length, planTaxCalcPaste(top, t2)[0].status, planTaxCalcPaste(full, t2)[0].status], [1, 76, 5, 'same', 'same']);
+  const stale = [{ ...t1[0], change: 30 }];
+  eq('#P12 표에서 수량을 고친 행(줄 기록 합 ≠ 수량)은 기록을 믿지 않고 묻는다', planTaxCalcPaste(full, stale)[0].status, 'ask');
+  eq('#P12 그날 같은 쪽 행이 둘(26 + 50)이고 합이 사진과 같으면 이미 있음', planTaxCalcPaste(full, gapNext.filter(e => e.date === '2026-12-02')).map(r => r.status), ['same']);
+  const more = parseTaxCalcPaste(['12.02 매수 11,440 16 11,440', '12.02 매수 11,440 10 11,440', '12.02 매수 11,440 10 11,440', '12.02 매수 11,455 5 11,455', '12.02 매수 11,450 35 11,450', '12.02 매수 11,400 20 11,400'].join('\n'), '2026-12-14');
+  const ask2 = planTaxCalcPaste(more, gapNext);
+  eq('#P12 기록 없는 26주 행 + 기록 있는 50주 행 · 사진 96주 → 묻기 · 빠진 줄 20주만', [ask2[0].status, ask2[0].cur.qty, ask2[0].cur.id, ask2[0].gap, pasteAskChoices(ask2[0])],
+    ['ask', 76, '', { qty: 20, price: 11400, lines: [[20, 11400]] }, ['gap', 'keep']]);
 
   // #P8 AI 부탁 문장(각자 쓰는 AI에 사진과 함께) — 예시 줄은 이 해석기가 그대로 읽는 형식이어야 한다
   const { buildPastePrompt } = T;

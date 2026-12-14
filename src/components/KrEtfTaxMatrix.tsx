@@ -24,7 +24,8 @@ import {
 } from '../krEtfTaxHelpers';
 import { taxRowMonth, groupTaxRowsByMonth, taxMonthOpen, showTaxMonthHeads, taxMonthLabel, taxMonthSummary } from '../taxCalcMonths';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, pasteCounts, buildPastePrompt, mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoFitSize, PHOTO_TRIES, photoReadInit, photoReadStep, photoErrorText, photoOutcome } from '../taxCalcPaste';
-import { taxExFills } from '../taxCalcPaste';
+import { taxExFills, pasteMore, pastePick } from '../taxCalcPaste';
+import { TaxAskRow } from './PhotoExtraResult';
 import TaxPhotoJobs from './TaxPhotoJobs';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { ocrTaxRead } from '../tradeOcr';
@@ -105,6 +106,8 @@ const PASTE_STATUS = {
   add: { label: '추가', cls: 'text-emerald-400' },
   fill: { label: '빈칸 채움', cls: 'text-sky-300' },
   same: { label: '이미 있음', cls: 'text-gray-500' },
+  grow: { label: '빠진 줄 더함', cls: 'text-emerald-400' },
+  ask: { label: '수량 다름', cls: 'text-amber-300' },
 };
 const fmtPastePrice = (v) => (safeNum(v) > 0 ? safeNum(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '-');
 
@@ -482,6 +485,8 @@ export default function KrEtfTaxMatrix({
   // 계산기 '사진으로 넣기'(주문내역 사진 → AI가 읽어 바로 넣음 · 다른 방법 = AI 답 직접 붙여넣기) — 열린 종목 코드와 붙여넣은 글. 세션 로컬.
   const [pasteFor, setPasteFor] = useState(null);
   const [pasteText, setPasteText] = useState('');
+  // 붙여넣기 미리보기에서 수량이 다른 날(ask)에 고른 것 — 날짜|구분 → 'gap'|'photo'|'keep' (2026-12-14)
+  const [pastePicks, setPastePicks] = useState({});
   // 'AI 부탁 문장 복사' 결과 — 'copied'(버튼 글씨로 확인) | 'manual'(클립보드 거부 → 문장을 보여 주고 직접 복사).
   const [promptCopy, setPromptCopy] = useState('');
   // 올린 주문내역 사진 [{file,url}](url=미리보기용 object URL). 세션 로컬·메모리만 — 줄여서 /api/tax-photo로 읽힐 뿐 저장하지 않는다.
@@ -627,6 +632,7 @@ export default function KrEtfTaxMatrix({
     pastePhotos.forEach(p => URL.revokeObjectURL(p.url));
     setPastePhotos([]);
     setPasteText('');
+    setPastePicks({});
     setPromptCopy('');
     setPhotoNote('');
     setClipNote('');
@@ -783,6 +789,23 @@ export default function KrEtfTaxMatrix({
     });
   };
 
+  // 사진으로 넣은 뒤 — 계산기와 수량이 다른 날(ask)에서 고른 것 하나만 지금 행 위에 넣는다(되돌리기는 처음 넣기 전 이벤트로 · 2026-12-14)
+  const pickPhotoAsk = (stock, row, pick) => {
+    const pr = photoRun;
+    const i = (pr.plan || []).indexOf(row);
+    if (i < 0 || row.status !== 'ask' || row.pick) return;
+    const now = getCodeTaxBase(portfolioRef.current, stock.code).events || [];
+    const one = pick === 'keep' ? null : pastePick([{ ...row, pick: undefined }], 0, pick);
+    if (one && one[0].pick) commitPastePlan(stock, now, one);
+    const plan = pr.plan.map((r, k) => (k === i ? { ...r, pick } : r));
+    const put = !!(one && one[0].pick);
+    setPhotoRun(r => ({
+      ...r, plan, counts: pasteCounts(plan),
+      phase: put && r.phase === 'same' ? 'apply' : r.phase,
+      undo: put && !r.undo ? { code: stock.code, prev: now, ex: [] } : r.undo,
+    }));
+  };
+
   // 과세 화면 사진의 배당 과표(빈 달만) — 사진 맞추기 창과 같은 함수(taxCalcPaste.taxExFills)
   const exFillsOf = (stock, exs) => taxExFills(portfolioRef.current, stock.code, exs);
 
@@ -810,9 +833,9 @@ export default function KrEtfTaxMatrix({
       const parsed = parseTaxCalcPaste(sec.text, today);
       const plan = planTaxCalcPaste(parsed, before);
       const kind = photoOutcome(parsed, plan);
-      const kept = plan.filter(r => r.note === '그날 매매가 이미 있어 넣지 않음').length;
+      const kept = plan.filter(r => r.status === 'ask').length;
       const tail = [
-        kept > 0 ? `이미 매매가 있는 날 ${kept}건은 넣지 않음` : '',
+        kept > 0 ? `계산기와 수량이 다른 날 ${kept}건은 넣지 않음(붙여넣기 칸에서 고르기)` : '',
         parsed.skipped.length > 0 ? `읽지 못한 줄 ${parsed.skipped.length}개` : '',
       ].filter(Boolean).join(' · ');
       if (kind === 'apply') {
@@ -1172,8 +1195,9 @@ export default function KrEtfTaxMatrix({
                         </div>
                         {pasteFor === stock.code && (() => {
                           const parsed = parseTaxCalcPaste(pasteText, getTodayKST());
-                          const plan = planTaxCalcPaste(parsed, events);
+                          const plan = planTaxCalcPaste(parsed, events).map(r => (r.status === 'ask' && pastePicks[`${r.date}|${r.side}`] ? { ...r, pick: pastePicks[`${r.date}|${r.side}`] } : r));
                           const counts = pasteCounts(plan);
+                          const more = pasteMore(plan);
                           const prompt = buildPastePrompt({ name: stock.name || '', code: stock.code, year: Number(getTodayKST().slice(0, 4)) });
                           const pr = photoRun;
                           const busy = pr.phase === 'ocr' || pr.phase === 'shrink' || pr.phase === 'read';
@@ -1206,9 +1230,10 @@ export default function KrEtfTaxMatrix({
                             </div>
                           );
                           // 과세 화면 사진은 날짜가 많다 — 그날 매매 행이 없는 날(넣을 곳 없음)은 표에서 빼고 한 줄로만.
-                          const planTable = (all) => {
+                          const planTable = (all, onPick = null, preview = false) => {
                             const rows = (all || []).filter(r => !(r.side === null && r.note === '그날 매매 행 없음'));
                             const idle = (all || []).length - rows.length;
+                            const asks = rows.filter(r => r.status === 'ask');
                             return (<>
                             {rows.length > 0 && <table className="text-[10px] border-collapse">
                               <thead className="text-gray-500 border-b border-gray-700/50">
@@ -1233,13 +1258,23 @@ export default function KrEtfTaxMatrix({
                                     <td className="py-0.5 pr-3 text-right tabular-nums text-orange-300">{fmtPastePrice(r.price)}</td>
                                     <td className="py-0.5 pr-3 text-right tabular-nums text-sky-300">{fmtPastePrice(r.taxBase)}</td>
                                     <td className="py-0.5 pr-3">
-                                      <span className={PASTE_STATUS[r.status].cls}>{PASTE_STATUS[r.status].label}</span>
+                                      <span className={(PASTE_STATUS[r.status] || PASTE_STATUS.same).cls}>{(PASTE_STATUS[r.status] || PASTE_STATUS.same).label}</span>
+                                      {r.status === 'ask' && r.cur && <span className="text-gray-400 ml-1.5">계산기 {r.cur.qty.toLocaleString()}주</span>}
+                                      {r.status === 'grow' && r.already > 0 && <span className="text-gray-500 ml-1.5">이미 넣은 줄 {r.already}개 뺌</span>}
                                       {r.note && <span className="text-amber-400/80 ml-1.5">{r.note}</span>}
                                     </td>
                                   </tr>
                                 ))}
                               </tbody>
                             </table>}
+                            {asks.length > 0 && (
+                              <div className="max-w-[720px] rounded border border-amber-600/40 bg-amber-950/20 px-2 py-1 text-[11px]">
+                                <div className="text-amber-300/90">계산기와 수량이 다른 날</div>
+                                <div className="divide-y divide-gray-800">
+                                  {asks.map((a, j) => <TaxAskRow key={j} a={a} canPick={!!onPick} preview={preview} onPick={(k) => onPick(a, k)} />)}
+                                </div>
+                              </div>
+                            )}
                             {idle > 0 && <div className="text-[10px] text-gray-500">과표기준가를 읽은 날 중 매매 행이 없는 {idle}일은 넣을 곳이 없어 건너뛰었습니다</div>}
                             </>);
                           };
@@ -1313,7 +1348,7 @@ export default function KrEtfTaxMatrix({
                               {pr.phase === 'apply' && (
                                 <div className="space-y-1.5">
                                   <div className="text-[11px] text-emerald-400 flex items-center gap-2 flex-wrap">
-                                    <span>✓ 넣었습니다 — 추가 {pr.counts.add}행{pr.counts.fill > 0 ? ` · 빈칸 채움 ${pr.counts.fill}행` : ''}{pr.exFill && pr.exFill.some(x => x.status === 'fill') ? ` · 배당 과표 ${pr.exFill.filter(x => x.status === 'fill').length}개월` : ''}</span>
+                                    <span>✓ 넣었습니다 — 추가 {pr.counts.add}행{pasteMore(pr.plan || []).grow > 0 ? ` · 그날 행 고침 ${pasteMore(pr.plan || []).grow}행` : ''}{pr.counts.fill > 0 ? ` · 빈칸 채움 ${pr.counts.fill}행` : ''}{pr.exFill && pr.exFill.some(x => x.status === 'fill') ? ` · 배당 과표 ${pr.exFill.filter(x => x.status === 'fill').length}개월` : ''}</span>
                                     {pr.undo && (
                                       <button
                                         onClick={undoPhotoApply}
@@ -1324,7 +1359,7 @@ export default function KrEtfTaxMatrix({
                                       </button>
                                     )}
                                   </div>
-                                  {planTable(pr.plan)}
+                                  {planTable(pr.plan, (a, k) => pickPhotoAsk(stock, a, k))}
                                   {exLines(pr)}
                                   {ocrNotes(pr)}
                                   {skippedLine(pr.skipped)}
@@ -1333,8 +1368,8 @@ export default function KrEtfTaxMatrix({
                               )}
                               {pr.phase === 'same' && (
                                 <div className="space-y-1.5">
-                                  <div className="text-[11px] text-gray-300">사진의 체결은 모두 이미 들어 있습니다 — 바꾼 것이 없습니다.</div>
-                                  {planTable(pr.plan)}
+                                  <div className="text-[11px] text-gray-300">{pasteMore(pr.plan || []).ask > 0 ? `계산기와 수량이 다른 날 ${pasteMore(pr.plan || []).ask}건` : '사진의 체결은 모두 이미 들어 있습니다 — 바꾼 것이 없습니다.'}</div>
+                                  {planTable(pr.plan, (a, k) => pickPhotoAsk(stock, a, k))}
                                   {exLines(pr)}
                                   {ocrNotes(pr)}
                                   {skippedLine(pr.skipped)}
@@ -1441,15 +1476,15 @@ export default function KrEtfTaxMatrix({
                                     placeholder={PASTE_PLACEHOLDER}
                                     className="w-full max-w-[720px] bg-gray-950 border border-gray-700 rounded px-2 py-1 text-[11px] text-gray-200 font-mono placeholder:text-gray-600 focus:outline-none focus:border-violet-500"
                                   />
-                                  {plan.length > 0 && planTable(plan)}
+                                  {plan.length > 0 && planTable(plan, (a, k) => setPastePicks(m => ({ ...m, [`${a.date}|${a.side}`]: k })), true)}
                                   {skippedLine(parsed.skipped)}
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <button
-                                      disabled={counts.add + counts.fill === 0}
+                                      disabled={counts.add + counts.fill + more.grow === 0}
                                       onClick={() => applyPaste(stock, events, plan)}
                                       className="text-[10px] px-2.5 py-0.5 rounded border border-violet-500 text-violet-100 bg-violet-800/40 hover:bg-violet-700/50 disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
-                                      넣기 · 추가 {counts.add}행{counts.fill > 0 ? ` · 빈칸 채움 ${counts.fill}행` : ''}
+                                      넣기 · 추가 {counts.add}행{more.grow > 0 ? ` · 그날 행 고침 ${more.grow}행` : ''}{counts.fill > 0 ? ` · 빈칸 채움 ${counts.fill}행` : ''}
                                     </button>
                                   </div>
                                 </div>
@@ -1461,7 +1496,7 @@ export default function KrEtfTaxMatrix({
                                 >
                                   닫기
                                 </button>
-                                <span className="text-[10px] text-gray-600">이미 매수·매도가 있는 날은 넣지 않고 없는 날만 넣습니다 · 같은 날·같은 수량 행은 빈 단가·과표기준가만 채웁니다 · 이미 입력된 값은 덮지 않습니다 · 사진은 저장하지 않습니다</span>
+                                <span className="text-[10px] text-gray-600">이미 매수·매도가 있는 날은 수량이 다르면 고른 것만 넣습니다 · 같은 날·같은 수량 행은 빈 단가·과표기준가만 채웁니다 · 이미 입력된 값은 덮지 않습니다 · 사진은 저장하지 않습니다</span>
                               </div>
                             </div>
                           );

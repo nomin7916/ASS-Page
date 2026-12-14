@@ -20,7 +20,8 @@ export interface TradeRow { date: string; rawDate: string; code: string; name: s
 export interface TradeSkip { line: string; reason: string }
 export interface TradeParsed { rows: TradeRow[]; skipped: TradeSkip[]; none: boolean }
 // parts = 사진의 줄마다 [체결수량, 체결가] — 그날 기록에 남겨 사진을 나눠 올려도 이미 넣은 줄은 다시 넣지 않는다(사용자 요청 2026-12-14)
-export interface TradeGroup { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; fills: number; parts?: [number, number][] }
+// force = 사용자가 「빠진 N주 넣기」를 고른 묶음(oldmix의 gap) — 이미 넣은 매매 검사를 건너뛴다(2026-12-14)
+export interface TradeGroup { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; fills: number; parts?: [number, number][]; force?: boolean }
 export type TradeStatus = 'ok' | 'nodate' | 'future' | 'noitem' | 'notyet' | 'dup' | 'dayedit' | 'noprice' | 'short' | 'fail' | 'intable' | 'anchorfail' | 'check' | 'oldmix';
 
 const num = (v: unknown): number => {
@@ -160,6 +161,7 @@ const signed = (g: TradeGroup): number => (g.side === 'buy' ? g.qty : -g.qty);
 export interface TradeResult extends TradeGroup {
   status: TradeStatus; k: string; itemName: string; before: number; after: number;
   costBefore: number; costAfter: number; mode: '' | 'add' | 'move'; reason: string; already?: number;
+  gap?: { qty: number; price: number; cur: number } | null;
 }
 
 // 이미 넣은 줄 빼기 — 수량이 같고 체결가가 같으면(어느 한쪽 체결가가 없으면 수량만) 같은 줄.
@@ -220,6 +222,10 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     if (idx < 0) { r.status = matchTradeIndex(g, p0?.portfolio || []) >= 0 ? 'notyet' : 'noitem'; return r; }
     r.k = tradeKeyOf(base[idx]);
     r.itemName = base[idx].name || g.name;
+    if (g.force) {
+      if (g.side === 'buy' && !(g.price > 0)) r.status = 'noprice';
+      return r;
+    }
     const day = snaps0.find((s: any) => s.date === g.date);
     const recs = (day && Array.isArray(day.trades) ? day.trades : []).filter((t: any) => t && t.k === r.k && t.side === g.side);
     if (recs.some((t: any) => r15(num(t.qty)) === r15(g.qty))) { r.status = 'dup'; return r; }
@@ -238,12 +244,22 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
       }
     }
     // 줄마다 기록이 없는 예전 사진 매매(2026-12-14 전에 넣음) — 그 수량·단가가 되는 줄 묶음을 이번 사진에서 찾아 빼고 남은 줄만.
-    // 못 찾으면: 이번 사진이 예전보다 적으면 이미 들어간 것(dup) · 많으면 넣지 않고 「이미 넣은 매매와 안 맞음」(oldmix).
+    // 못 찾으면: 이번 사진이 예전보다 적거나 같으면 이미 들어간 것(dup) · 많으면 넣지 않고 「이미 넣은 매매와 안 맞음」(oldmix) —
+    // 그때 빠진 수량·단가(gap = 사진 합 − 예전 합)를 붙여 화면이 「빠진 N주 넣기」를 고르게 한다(사용자 요청 2026-12-14).
     const olds = recs.filter((t: any) => t.src === 'photo' && !Array.isArray(t.parts));
     if (olds.length && Array.isArray(r.parts) && r.parts.length && !opts.anchored) {
       const left = leftOfOld(r.parts, olds);
       if (left && left.length === 0) { r.status = 'dup'; return r; }
-      if (!left) { r.status = r15(r.qty) < r15(olds.reduce((a: number, t: any) => a + num(t.qty), 0)) ? 'dup' : 'oldmix'; return r; }
+      if (!left) {
+        const oq = r15(olds.reduce((a: number, t: any) => a + num(t.qty), 0));
+        if (r15(r.qty) <= oq) { r.status = 'dup'; return r; }
+        const oa = olds.reduce((a: number, t: any) => a + num(t.qty) * num(t.price), 0);
+        const gq = r15(r.qty - oq);
+        const gp = oa > 0 ? Math.round(((r.qty * r.price - oa) / gq) * 100) / 100 : r.price;
+        r.status = 'oldmix';
+        r.gap = { qty: gq, price: gp > 0 ? gp : r.price, cur: oq };
+        return r;
+      }
       const pq = left.filter(([, pr]) => pr > 0).reduce((a, [q]) => a + q, 0);
       r.already = (r.already || 0) + r.parts.length - left.length;
       r.parts = left; r.fills = left.length;
@@ -340,6 +356,12 @@ export function undoTradePhoto(p: any, u: any): any {
     return o;
   });
   return next;
+}
+
+// oldmix 줄에서 「빠진 N주 넣기」를 고르면 넣을 묶음 — 줄 기록 없이(다음 사진 때 예전 기록과 합쳐 비교) · 이미 넣은 매매 검사는 건너뜀
+export function tradeGapGroup(r: TradeResult): TradeGroup | null {
+  if (!r || r.status !== 'oldmix' || !r.gap || !(r.gap.qty > 0)) return null;
+  return { date: r.date, rawDate: r.rawDate, code: r.code, name: r.name, side: r.side, qty: r.gap.qty, price: r.gap.price, fills: 1, force: true };
 }
 
 export const TRADE_STATUS_TEXT: Record<TradeStatus, string> = {

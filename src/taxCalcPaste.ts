@@ -10,11 +10,20 @@
 //  - `과표 10,385.80`이 붙으면 그 행의 과표기준가. 매수·매도 없이 `2026-11-24 과표 10,385.80`만 있으면
 //    그날 행들의 빈 과표기준가를 채운다.
 
+//  - 그날 같은 쪽 행의 수량이 사진과 다르면(사용자 요청 2026-12-14 — 12.02 계산기 26주 · 사진 76주):
+//    · 행에 줄마다 기록(parts)이 있으면 이미 넣은 줄은 빼고 남은 줄만 그 행에 더한다(grow — 묻지 않음).
+//    · 기록이 없으면 넣지 않고 묻는다(ask) — 「빠진 N주 더하기」(gap) · 「사진대로 N주로」(photo) · 「그대로」(keep).
+//      그날 다른 쪽 매매만 있는 날도 같다(전엔 넣지 않고 끝 — 2026-11-25 규칙은 묻기로 바뀜).
+
 export type PasteSide = 'buy' | 'sell';
-export interface PasteTrade { date: string; side: PasteSide; qty: number; price: number; fills: number; taxBase: number }
+export type PasteLine = [number, number];
+export interface PasteTrade { date: string; side: PasteSide; qty: number; price: number; fills: number; taxBase: number; parts?: PasteLine[] }
 export interface PasteSkip { line: string; reason: string }
 export interface PasteParsed { trades: PasteTrade[]; taxBaseByDate: Record<string, number>; skipped: PasteSkip[] }
-export type PasteStatus = 'add' | 'fill' | 'same';
+export type PasteStatus = 'add' | 'fill' | 'same' | 'grow' | 'ask';
+export type AskPick = 'gap' | 'photo' | 'keep';
+export interface PasteAskCur { qty: number; price: number; n: number; id: string }
+export interface PasteAskGap { qty: number; price: number; lines: PasteLine[] | null }
 export interface PastePlanRow {
   date: string;
   side: PasteSide | null;
@@ -24,8 +33,13 @@ export interface PastePlanRow {
   taxBase: number;
   status: PasteStatus;
   targetId?: string;
-  patch?: Record<string, number>;
+  patch?: Record<string, any>;
   note: string;
+  parts?: PasteLine[];
+  cur?: PasteAskCur;
+  gap?: PasteAskGap | null;
+  pick?: AskPick;
+  already?: number;
 }
 
 // krEtfTaxHelpers.safeNum과 같은 해석(쉼표 허용).
@@ -71,7 +85,7 @@ function readDate(line: string, today: string): { date: string; rest: string } |
 }
 
 export function parseTaxCalcPaste(text: string, today: string): PasteParsed {
-  const groups = new Map<string, { date: string; side: PasteSide; qty: number; amount: number; fills: number; taxBase: number }>();
+  const groups = new Map<string, { date: string; side: PasteSide; qty: number; amount: number; fills: number; taxBase: number; parts: PasteLine[] }>();
   const taxBaseByDate: Record<string, number> = {};
   const skipped: PasteSkip[] = [];
   // 부탁 문장을 통째로 붙이면 그 안의 '예)' 줄이 진짜 매매로 읽힌다 → 아무것도 넣지 않는다.
@@ -119,10 +133,11 @@ export function parseTaxCalcPaste(text: string, today: string): PasteParsed {
     if (!(price > 0)) { skipped.push({ line, reason: '단가 없음' }); continue; }
     const side: PasteSide = isBuy ? 'buy' : 'sell';
     const key = `${dated.date}|${side}`;
-    const g = groups.get(key) || { date: dated.date, side, qty: 0, amount: 0, fills: 0, taxBase: 0 };
+    const g = groups.get(key) || { date: dated.date, side, qty: 0, amount: 0, fills: 0, taxBase: 0, parts: [] };
     g.qty += qty;
     g.amount += qty * price;
     g.fills += 1;
+    g.parts.push([qty, price]);
     if (taxBase > 0) g.taxBase = taxBase;
     groups.set(key, g);
   }
@@ -134,6 +149,7 @@ export function parseTaxCalcPaste(text: string, today: string): PasteParsed {
       price: round2(g.amount / g.qty),
       fills: g.fills,
       taxBase: g.taxBase > 0 ? g.taxBase : (taxBaseByDate[g.date] || 0),
+      parts: g.parts,
     }))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.side === 'buy' ? -1 : 1) - (b.side === 'buy' ? -1 : 1));
   return { trades, taxBaseByDate, skipped };
@@ -142,24 +158,104 @@ export function parseTaxCalcPaste(text: string, today: string): PasteParsed {
 const priceFieldOf = (side: PasteSide): string => (side === 'sell' ? 'sellPrice' : 'purchasePrice');
 const fmt = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
+const r6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+const linesQty = (ls: PasteLine[]): number => r6(ls.reduce((a, [q]) => a + q, 0));
+const linesAvg = (ls: PasteLine[]): number => {
+  const q = ls.filter(([, p]) => p > 0).reduce((a, [x]) => a + x, 0);
+  return q > 0 ? round2(ls.reduce((a, [x, p]) => a + (p > 0 ? x * p : 0), 0) / q) : 0;
+};
+// 행에 남긴 줄 기록 — 줄 수량 합이 행 수량과 같을 때만 믿는다(표에서 수량을 고친 행은 기록이 낡았다).
+const partsOf = (e: any): PasteLine[] | null => {
+  if (!e || !Array.isArray(e.parts) || e.parts.length === 0) return null;
+  const ls: PasteLine[] = e.parts.map((x: any) => [num(x && x[0]), num(x && x[1])]);
+  return ls.every(([q]) => q > 0) && linesQty(ls) === r6(Math.abs(num(e.change))) ? ls : null;
+};
+// 이미 넣은 줄 빼기 — 수량이 같고 단가가 같으면(어느 한쪽 단가가 없으면 수량만) 같은 줄(tradePhoto.leftParts와 같은 뜻).
+export function pasteLeftLines(lines: PasteLine[], done: PasteLine[]): PasteLine[] {
+  const pool = (done || []).slice();
+  return (lines || []).filter(([q, p]) => {
+    const i = pool.findIndex(([dq, dp]) => r6(dq) === r6(q) && (!(dp > 0) || !(p > 0) || Math.abs(dp - p) < 0.005));
+    if (i < 0) return true;
+    pool.splice(i, 1);
+    return false;
+  });
+}
+// 줄 기록 없는 행(수량 합·평균 단가뿐)마다 그 수량·단가가 되는 줄 묶음을 찾아 뺀다 · 하나라도 못 찾으면 null(tradePhoto.leftOfOld와 같은 뜻).
+export function pasteLeftOfRows(lines: PasteLine[], rows: { qty: number; price: number }[]): PasteLine[] | null {
+  let rest = (lines || []).slice();
+  for (const o of rows || []) {
+    if (rest.length > 20) return null;
+    let found: number[] | null = null;
+    const walk = (i: number, sel: number[], q: number) => {
+      if (found) return;
+      if (r6(q) === r6(o.qty)) {
+        const avg = linesAvg(sel.map(j => rest[j]));
+        if (!(o.price > 0) || !(avg > 0) || Math.abs(avg - o.price) < 0.01) found = sel.slice();
+        return;
+      }
+      if (q > o.qty || i >= rest.length) return;
+      sel.push(i); walk(i + 1, sel, q + rest[i][0]); sel.pop();
+      walk(i + 1, sel, q);
+    };
+    walk(0, [], 0);
+    if (!found) return null;
+    const pick = new Set(found as number[]);
+    rest = rest.filter((_, i) => !pick.has(i));
+  }
+  return rest;
+}
+
 export function planTaxCalcPaste(parsed: PasteParsed, events: any[]): PastePlanRow[] {
   const list = Array.isArray(events) ? events : [];
   const used = new Set<string>();
   const rows: PastePlanRow[] = [];
-  // 계산기에 이미 매수·매도가 있는 날은 사진·글의 매매를 새 행으로 넣지 않는다(사용자 확정 2026-11-25 — 없는 날만 넣는다).
-  // 같은 날·같은 쪽·같은 수량 행이면 전처럼 그 행의 빈 단가·과표만 채운다.
+  // 계산기에 이미 매수·매도가 있는 날은 사진·글의 매매를 바로 새 행으로 넣지 않는다(사용자 확정 2026-11-25) —
+  // 같은 날·같은 쪽·같은 수량 행이면 전처럼 그 행의 빈 단가·과표만 채운다 · 수량이 다르면 줄 기록으로 더하거나 묻는다(2026-12-14).
   const tradedDays = new Set(list.filter(e => num(e?.change) !== 0).map(e => String(e?.date || '')));
   for (const t of parsed.trades) {
     const sign = t.side === 'sell' ? -1 : 1;
+    const field = priceFieldOf(t.side);
     const sameSide = list.filter(e => String(e?.date || '') === t.date && Math.sign(num(e?.change)) === sign);
     const match = sameSide.find(e => Math.abs(num(e.change)) === t.qty && !used.has(e.id));
     if (!match) {
-      if (tradedDays.has(t.date)) rows.push({ ...t, status: 'same', note: '그날 매매가 이미 있어 넣지 않음' });
-      else rows.push({ ...t, status: 'add', note: '' });
+      const open = sameSide.filter(e => !used.has(e.id));
+      if (!open.length && !tradedDays.has(t.date)) { rows.push({ ...t, status: 'add', note: '' }); continue; }
+      const lines = Array.isArray(t.parts) && t.parts.length ? t.parts : null;
+      const recs = open.map(e => partsOf(e));
+      // ① 그날 행이 모두 줄 기록을 가졌으면 — 이미 넣은 줄은 빼고 남은 줄만 첫 행에 더한다(묻지 않음).
+      if (open.length && lines && recs.every(Boolean)) {
+        const done = recs.flatMap(x => x as PasteLine[]);
+        const left = pasteLeftLines(lines, done);
+        open.forEach(e => used.add(e.id));
+        if (!left.length) { rows.push({ ...t, status: 'same', targetId: open[0].id, note: '이미 넣은 줄', already: lines.length }); continue; }
+        const tgt = open[0];
+        const all = [...(recs[0] as PasteLine[]), ...left];
+        const patch: Record<string, any> = { change: sign * linesQty(all), [field]: linesAvg(all), parts: all };
+        if (t.taxBase > 0 && !(num(tgt.taxBasePrice) > 0)) patch.taxBasePrice = t.taxBase;
+        rows.push({ ...t, qty: linesQty(left), price: linesAvg(left), parts: left, fills: left.length, status: 'grow', targetId: tgt.id, patch, note: '', already: lines.length - left.length });
+        continue;
+      }
+      // ② 기록이 없으면 묻는다 — 계산기 그날 같은 쪽 합(cur) · 사진이 더 많으면 빠진 수량·단가(gap — 맞는 줄 묶음을 찾으면 그 줄들).
+      const curQty = r6(open.reduce((a, e) => a + Math.abs(num(e.change)), 0));
+      const curAmt = open.reduce((a, e) => a + Math.abs(num(e.change)) * num(e[field]), 0);
+      if (open.length > 1 && curQty === r6(t.qty)) { open.forEach(e => used.add(e.id)); rows.push({ ...t, status: 'same', note: '' }); continue; }
+      const cur: PasteAskCur = { qty: curQty, price: curQty > 0 ? round2(curAmt / curQty) : 0, n: open.length, id: open.length === 1 ? String(open[0].id) : '' };
+      let gap: PasteAskGap | null = null;
+      if (r6(t.qty) > curQty) {
+        const gq = r6(t.qty - curQty);
+        let rest: PasteLine[] | null = null;
+        if (lines) {
+          const known = pasteLeftLines(lines, recs.filter(Boolean).flatMap(x => x as PasteLine[]));
+          rest = pasteLeftOfRows(known, open.filter((_, i) => !recs[i]).map(e => ({ qty: Math.abs(num(e.change)), price: num(e[field]) })));
+          if (rest && linesQty(rest) !== gq) rest = null;
+        }
+        const diff = round2((t.qty * t.price - curAmt) / gq);
+        gap = { qty: gq, price: rest ? linesAvg(rest) : diff > 0 && curAmt > 0 ? diff : t.price, lines: rest };
+      }
+      rows.push({ ...t, status: 'ask', cur, gap, note: '' });
       continue;
     }
     used.add(match.id);
-    const field = priceFieldOf(t.side);
     const patch: Record<string, number> = {};
     const notes: string[] = [];
     const curPrice = num(match[field]);
@@ -198,23 +294,60 @@ export function applyTaxCalcPaste(
   plan: PastePlanRow[],
   opts: { newId: () => string; prevQtyOf: (date: string) => number },
 ): any[] {
-  const patches = new Map<string, Record<string, number>>();
+  const list = Array.isArray(events) ? events : [];
+  const patches = new Map<string, Record<string, any>>();
+  const put = (id: string, p: Record<string, any>) => patches.set(id, { ...(patches.get(id) || {}), ...p });
   for (const r of plan) {
-    if (r.status === 'fill' && r.targetId && r.patch) patches.set(r.targetId, { ...(patches.get(r.targetId) || {}), ...r.patch });
+    if ((r.status === 'fill' || r.status === 'grow') && r.targetId && r.patch) put(r.targetId, r.patch);
+    // 「사진대로 N주로」 — 그날 행(하나일 때만) 수량·단가를 사진대로 · 빈 과표만 채움 · 줄 기록도 사진 줄로
+    if (r.status === 'ask' && r.pick === 'photo' && r.side && r.cur && r.cur.id) {
+      const tgt = list.find(e => String(e?.id) === r.cur!.id);
+      if (!tgt) continue;
+      const p: Record<string, any> = { change: r.side === 'sell' ? -r.qty : r.qty, [priceFieldOf(r.side)]: r.price, parts: Array.isArray(r.parts) && r.parts.length ? r.parts : null };
+      if (r.taxBase > 0 && !(num(tgt.taxBasePrice) > 0)) p.taxBasePrice = r.taxBase;
+      put(r.cur.id, p);
+    }
   }
-  const next = (Array.isArray(events) ? events : []).map(e => (patches.has(e.id) ? { ...e, ...patches.get(e.id) } : e));
-  for (const r of plan) {
-    if (r.status !== 'add' || !r.side) continue;
-    next.push({
+  const next = list.map(e => {
+    if (!patches.has(e.id)) return e;
+    const o = { ...e, ...patches.get(e.id) };
+    if (o.parts === null) delete o.parts;
+    return o;
+  });
+  const push = (r: PastePlanRow, qty: number, price: number, parts: PasteLine[] | null | undefined) => {
+    const row: Record<string, any> = {
       id: opts.newId(),
       date: r.date,
       prevQty: opts.prevQtyOf(r.date),
-      change: r.side === 'sell' ? -r.qty : r.qty,
-      [priceFieldOf(r.side)]: r.price,
+      change: r.side === 'sell' ? -qty : qty,
+      [priceFieldOf(r.side as PasteSide)]: price,
       taxBasePrice: r.taxBase > 0 ? r.taxBase : 0,
-    });
+    };
+    // 줄마다 기록 — 나눠 찍은 사진을 다시 올리면 이미 넣은 줄은 빼고 남은 줄만 더한다(2026-12-14)
+    if (Array.isArray(parts) && parts.length && linesQty(parts) === r6(qty)) row.parts = parts;
+    next.push(row);
+  };
+  for (const r of plan) {
+    if (!r.side) continue;
+    if (r.status === 'add') push(r, r.qty, r.price, r.parts);
+    // 「빠진 N주 더하기」 — 그날 행은 그대로 두고 빠진 수량을 새 행으로
+    else if (r.status === 'ask' && r.pick === 'gap' && r.gap && r.gap.qty > 0) push(r, r.gap.qty, r.gap.price, r.gap.lines);
   }
   return next;
+}
+
+// 묻는 줄(ask)에 고른 것을 붙인다 — 화면이 고르면 그 줄 하나만 applyTaxCalcPaste로 넣는다.
+export function pastePick(plan: PastePlanRow[], i: number, pick: AskPick): PastePlanRow[] {
+  const r = plan && plan[i];
+  if (!r || r.status !== 'ask' || r.pick) return plan;
+  if (pick === 'gap' && !(r.gap && r.gap.qty > 0)) return plan;
+  if (pick === 'photo' && !(r.cur && r.cur.id)) return plan;
+  return plan.map((x, k) => (k === i ? { ...x, pick } : x));
+}
+// 묻는 줄의 단추 — 고를 수 있는 것만(빠진 수량이 있을 때 gap · 그날 같은 쪽 행이 하나일 때 photo · 늘 keep)
+export function pasteAskChoices(r: PastePlanRow): AskPick[] {
+  if (!r || r.status !== 'ask') return [];
+  return [...(r.gap && r.gap.qty > 0 ? ['gap' as AskPick] : []), ...(r.cur && r.cur.id ? ['photo' as AskPick] : []), 'keep'];
 }
 
 // '다른 방법'(사진 읽기가 안 될 때) — 사용자가 쓰는 AI(Claude·Gemini·ChatGPT 등)에 사진과 함께 줄 부탁 문장.
@@ -244,8 +377,15 @@ export function buildPastePrompt({ name, code, year }: { name: string; code: str
 
 export function pasteCounts(plan: PastePlanRow[]): { add: number; fill: number } {
   return {
-    add: plan.filter(r => r.status === 'add').length,
+    add: plan.filter(r => r.status === 'add' || (r.status === 'ask' && r.pick === 'gap')).length,
     fill: plan.filter(r => r.status === 'fill').length,
+  };
+}
+// 그날 행 수량을 바꾼 것(grow · 「사진대로」) · 아직 고르지 않은 묻는 줄(ask)
+export function pasteMore(plan: PastePlanRow[]): { grow: number; ask: number } {
+  return {
+    grow: plan.filter(r => r.status === 'grow' || (r.status === 'ask' && r.pick === 'photo')).length,
+    ask: plan.filter(r => r.status === 'ask' && !r.pick).length,
   };
 }
 
@@ -385,5 +525,5 @@ export function taxExFills(acct: any, code: string, exs: { date: string; value: 
 export function photoOutcome(parsed: PasteParsed, plan: PastePlanRow[]): 'apply' | 'same' | 'none' {
   if (parsed.trades.length === 0 && Object.keys(parsed.taxBaseByDate).length === 0) return 'none';
   const c = pasteCounts(plan);
-  return c.add + c.fill > 0 ? 'apply' : 'same';
+  return c.add + c.fill + pasteMore(plan).grow > 0 ? 'apply' : 'same';
 }
