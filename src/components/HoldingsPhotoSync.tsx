@@ -427,15 +427,15 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     }
     if (!plan.id) { setRun({ phase: 'pick', n }); return; }
     const hit = per.find(r => r.status === 'match' && r.id === plan.id);
-    goAccount(plan.id, plan.idx, q, hit ? hit.tail : '');
+    goAccount(plan.id, plan.idx, q, hit ? (hit.shown || hit.tail) : '');
   };
   ocrFilesRef.current = ocrFiles;
 
   // 고른(또는 번호로 찾은) 계좌에 그 사진들을 넣는다 — 지금 계좌가 아니면 App이 계좌를 바꾼 뒤(accountId가 바뀌면 위 효과가) 이어서.
   const acctName = (pid) => ((portfoliosRef.current || []).find(p => p && p.id === pid) || {}).name || '';
   const acctAskText = (ask) => (ask.why === 'none' ? '사진에서 계좌번호를 찾지 못했습니다 — 넣을 계좌를 골라 주세요'
-    : ask.why === 'many' ? `계좌번호 끝 ${ask.tail}이 여러 계좌 이름에 있습니다 — 넣을 계좌를 골라 주세요`
-      : `사진 속 계좌번호 끝 ${ask.tail}과 이름이 맞는 계좌가 없습니다 — 넣을 계좌를 골라 주세요`);
+    : ask.why === 'many' ? `계좌번호 끝 ${ask.shown || ask.tail}이 여러 계좌 이름에 있습니다 — 넣을 계좌를 골라 주세요`
+      : `사진 속 계좌번호 끝 ${ask.shown || ask.tail}과 이름이 맞는 계좌가 없습니다 — 넣을 계좌를 골라 주세요`);
   // 고를 계좌 차례 — 번호가 맞은 계좌(여럿일 때) → 지금 계좌 → 나머지
   const acctOrder = (ids) => {
     const all = photoAcctsOf(portfoliosRef.current);
@@ -465,7 +465,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const g = (q.rest || []).find(x => x.id === pid);
     if (!g) return;
     setAcctQ({ ...q, rest: q.rest.filter(x => x !== g) });
-    goAccount(pid, g.idx, { ...q, unknown: 0 }, acctOfPhoto(q.photos[g.idx[0]].lines, photoAcctsOf(portfoliosRef.current)).tail);
+    goAccount(pid, g.idx, { ...q, unknown: 0 }, (r => r.shown || r.tail)(acctOfPhoto(q.photos[g.idx[0]].lines, photoAcctsOf(portfoliosRef.current))));
   };
 
   // 이 계좌의 사진(글자 인식 결과) → 잔고·예수금·분배금·매매·과표 — files = 프로그램이 잔고 표를 못 찾을 때 AI로 넘길 사진 ·

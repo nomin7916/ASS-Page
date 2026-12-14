@@ -11,8 +11,8 @@
 //     올렸을 때 아래 종목이 전부 0이 되는 사고 방지. 맨 아래까지 찍은 사진을 함께 올리면 겹친 종목은 한 번만 쓰여 잘림이 사라진다.
 // 종목 이름은 운용사·상표를 넘어서 맞춘다(etfBrand — 「KB RISE X」=「RISE X」=「KBSTAR X」 · 글자 인식 실수 I·l).
 // ⚠️ import는 etfBrand.ts(import 0) 하나뿐 · enum/namespace 금지 — scripts/verify-holdings-photo.mjs가 Node 타입 스트리핑으로 직접 import한다.
-import { normName, nameEq, nameStarts, nameNear, stripEtfIssuer, parseEtfName } from './etfBrand.ts';
-export { normName, nameEq, nameStarts, nameNear, stripEtfIssuer };
+import { normName, nameEq, nameStarts, nameNear, stripEtfIssuer, parseEtfName, nameLike } from './etfBrand.ts';
+export { normName, nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike };
 
 // cut = 사진 아래가 잘려 숫자가 안 보임 · unread = 숫자를 읽었지만 믿을 수 없음(까닭). 둘 다 '사진에 있음'(0으로 하지 않음) · 숫자는 바꾸지 않음.
 // fund = 펀드·디폴트옵션 줄(보유수량 없이 매입금액·평가금액 — `보유 | - | 이름 | - | 매입금액 | - | 평가금액`, 2026-11-27) → 표의 펀드 행 · eval = 평가금액(7번째 칸)

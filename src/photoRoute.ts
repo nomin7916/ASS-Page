@@ -270,12 +270,21 @@ const nickIn = (name: string, nick: string) => {
 };
 // 결과: match(그 계좌 하나) · many(여러 계좌에 맞음 — 고르게) · nomatch(번호는 있는데 이름이 맞는 계좌가 없음 — 고르게) · none(번호가 안 보임)
 //   번호 끝으로 맞은 계좌와 번호 뒤 글자로 맞은 계좌가 둘 다 있으면 겹치는 계좌(겹치지 않으면 둘 다 — 고르게)
-export interface PhotoAcct { status: 'match' | 'many' | 'nomatch' | 'none'; id: string; ids: string[]; tail: string }
+// shown = 화면에 보일 번호 끝(사진에 적힌 꼴 — 「720-…-4560-0」 → 「4560-0」 · 숫자만 이은 「5600」은 다른 계좌처럼 보였다, 사용자 사진 2026-12-14)
+export interface PhotoAcct { status: 'match' | 'many' | 'nomatch' | 'none'; id: string; ids: string[]; tail: string; shown?: string }
+export function acctNoShown(raw: string): string {
+  const segs = String(raw || '').split(/[-‐–]/).filter(Boolean);
+  const out: string[] = [];
+  let n = 0;
+  for (let i = segs.length - 1; i >= 0 && n < 4; i--) { out.unshift(segs[i]); n += segs[i].replace(/\*/g, '').length; }
+  return out.join('-');
+}
 export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }[]): PhotoAcct {
   const nos = photoAcctNos(lines);
   if (!nos.length) return { status: 'none', id: '', ids: [], tail: '' };
   const vis = nos[0].digits.replace(/\*/g, '');
   const tail = vis.slice(-4);
+  const shown = acctNoShown(nos[0].raw) || tail;
   const accs = accounts || [];
   const byNo = accs.filter(a => acctNameTails(a.name).some(t => nos.some(no => noEnds(no, t)))).map(a => a.id);
   const nickHit = (a: { name: string }) => nos.flatMap(no => no.nick || []).find(k => nickIn(a.name, k));
@@ -284,9 +293,9 @@ export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }
   const uniq = [...new Set(byNo.length && byNick.length ? (both.length ? both : [...byNo, ...byNick]) : [...byNo, ...byNick])];
   if (uniq.length === 1) {
     const k = nickHit(accs.find(a => a.id === uniq[0]) as { name: string });
-    return { status: 'match', id: uniq[0], ids: uniq, tail: k ? `${tail} ${k}` : tail };
+    return { status: 'match', id: uniq[0], ids: uniq, tail: k ? `${tail} ${k}` : tail, shown: k ? `${shown} ${k}` : shown };
   }
-  return { status: uniq.length > 1 ? 'many' : 'nomatch', id: '', ids: uniq, tail };
+  return { status: uniq.length > 1 ? 'many' : 'nomatch', id: '', ids: uniq, tail, shown };
 }
 // 사진 묶음 → 넣을 계좌. cur = 창을 연 계좌('' = 휴대폰 첫 화면 카메라 · 공유로 받은 캡처 — 아직 계좌 없음).
 //   ⚠️ 계좌에서 연 카메라(cur 있음)는 모든 사진을 그 계좌에만(사용자 확정 2026-12-11 「그 계좌에서 사진을 열어서 업로드 하는 경우에는 그 계좌에만 반영」 —
@@ -295,7 +304,7 @@ export function acctOfPhoto(lines: any[], accounts: { id: string; name: string }
 //   cashKey(선택) = 사진마다 예수금 화면이면 그 금액 글(photoCashKey) · 아니면 null — 번호가 보이는 예수금 사진이 있는 계좌에 번호가 안 보이는
 //   예수금 사진(금액이 다른 것)은 붙이지 않고 고르게 한다(사용자 사진 2026-12-11: 퇴직연금 창(계좌번호 보임) + 다른 계좌의 「계좌 예수금 상세」
 //   (계좌 줄이 창에 가려 번호 없음)을 한 번에 올리면 두 사진이 퇴직연금 계좌로 가서 다른 계좌의 예수금이 들어갔을 것 — 한 계좌에 예수금 화면은 둘일 까닭이 없다).
-export interface PhotoAcctPlan { id: string; idx: number[]; rest: { id: string; idx: number[] }[]; ask: null | { why: 'none' | 'nomatch' | 'many'; tail: string; ids: string[]; idx: number[] } }
+export interface PhotoAcctPlan { id: string; idx: number[]; rest: { id: string; idx: number[] }[]; ask: null | { why: 'none' | 'nomatch' | 'many'; tail: string; ids: string[]; idx: number[]; shown?: string } }
 export function planPhotoAccounts(per: PhotoAcct[], cur: string, cashKey?: (string | null)[]): PhotoAcctPlan {
   if (cur) return { id: cur, idx: per.map((_, i) => i), rest: [], ask: null };
   const byId = new Map<string, number[]>();
@@ -309,12 +318,12 @@ export function planPhotoAccounts(per: PhotoAcct[], cur: string, cashKey?: (stri
     const own = (byId.get(id) || []).map(ck).filter(k => k != null);
     const stray = own.length ? loose.filter(i => ck(i) != null && !own.includes(ck(i))) : [];
     const keep = loose.filter(i => !stray.includes(i));
-    let ask: PhotoAcctPlan['ask'] = odd.length ? { why: odd[0].r.status as 'nomatch' | 'many', tail: odd[0].r.tail, ids: [...new Set(odd.flatMap(x => x.r.ids))], idx: odd.map(x => x.i) } : null;
+    let ask: PhotoAcctPlan['ask'] = odd.length ? { why: odd[0].r.status as 'nomatch' | 'many', tail: odd[0].r.tail, ids: [...new Set(odd.flatMap(x => x.r.ids))], idx: odd.map(x => x.i), shown: odd[0].r.shown } : null;
     if (stray.length) ask = ask ? { ...ask, idx: [...ask.idx, ...stray].sort((a, b) => a - b) } : { why: 'none', tail: '', ids: [], idx: stray };
     return { id, idx: [...(byId.get(id) || []), ...keep].sort((a, b) => a - b), rest, ask };
   }
   const first = odd[0];
-  return { id: '', idx: [], rest: [], ask: { why: first ? first.r.status as 'nomatch' | 'many' : 'none', tail: first ? first.r.tail : '', ids: first ? [...new Set(odd.flatMap(x => x.r.ids))] : [], idx: per.map((_, i) => i) } };
+  return { id: '', idx: [], rest: [], ask: { why: first ? first.r.status as 'nomatch' | 'many' : 'none', tail: first ? first.r.tail : '', ids: first ? [...new Set(odd.flatMap(x => x.r.ids))] : [], idx: per.map((_, i) => i), shown: first ? first.r.shown : '' } };
 }
 
 // ── 해외 배당 상세 → 분배금 현황(이 계좌 해외 종목 · 사용자 확정 2026-12-08) ──

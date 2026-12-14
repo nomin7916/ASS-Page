@@ -63,9 +63,10 @@ const lineQs = (ls) => (Array.isArray(ls) && ls.length > 1 ? ls.map(x => qty(x[0
 // preview = 붙여넣기 미리보기(「넣기」를 누를 때 넣음) — 고른 단추를 밝히고 다시 고를 수 있다
 export function TaxAskRow({ a, canPick, onPick, preview = false }) {
   const side = a.side === 'sell' ? '매도' : '매수';
+  const same = !!a.cur && Number(a.cur.qty) === Number(a.qty);
   const choices = [
     ...(a.gap && a.gap.qty > 0 ? [['gap', `빠진 ${qty(a.gap.qty)}주 더하기`, a.gap.lines ? lineQs(a.gap.lines) || `${qty(a.gap.qty)}주` : `평균 ${won(a.gap.price)}`]] : []),
-    ...(a.cur && a.cur.id ? [['photo', `사진대로 ${qty(a.qty)}주로`, '']] : []),
+    ...(a.cur && a.cur.id ? [['photo', same ? `사진 단가 ${won(a.price)}로` : `사진대로 ${qty(a.qty)}주로`, '']] : []),
     ['keep', '그대로', ''],
   ];
   return (
@@ -73,9 +74,9 @@ export function TaxAskRow({ a, canPick, onPick, preview = false }) {
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
         <span className="text-gray-400">{md(a.date)}</span>
         <span className={a.side === 'buy' ? 'text-red-300' : 'text-blue-300'}>{side}</span>
-        <span className="text-gray-300 whitespace-nowrap">계산기 {qty(a.cur ? a.cur.qty : 0)}주</span>
+        <span className="text-gray-300 whitespace-nowrap">계산기 {qty(a.cur ? a.cur.qty : 0)}주{same && a.cur ? ` ${won(a.cur.price)}` : ''}</span>
         <span className="text-gray-500">→</span>
-        <span className="text-gray-100 font-semibold whitespace-nowrap">사진 {qty(a.qty)}주</span>
+        <span className="text-gray-100 font-semibold whitespace-nowrap">사진 {qty(a.qty)}주{same ? ` ${won(a.price)}` : ''}</span>
         {lineQs(a.parts) && <span className="text-gray-500 whitespace-nowrap">{lineQs(a.parts)}</span>}
         {a.pick && !preview && <span className="ml-auto text-emerald-400 whitespace-nowrap">{ASK_DONE[a.pick]}</span>}
       </div>

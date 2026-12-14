@@ -259,6 +259,11 @@ export function planTaxCalcPaste(parsed: PasteParsed, events: any[]): PastePlanR
     const patch: Record<string, number> = {};
     const notes: string[] = [];
     const curPrice = num(match[field]);
+    // 같은 수량인데 단가가 1원 넘게 다르면 묻는다(사용자 확정 2026-12-14 「같으면 바꿀지 묻기」 — 수량·단가 모두 같으면 바꿀 것이 없어 이미 있음)
+    if (curPrice > 0 && t.price > 0 && Math.abs(curPrice - t.price) >= 1) {
+      rows.push({ ...t, status: 'ask', cur: { qty: Math.abs(num(match.change)), price: curPrice, n: 1, id: String(match.id) }, gap: null, note: '' });
+      continue;
+    }
     if (!(curPrice > 0)) patch[field] = t.price;
     else if (Math.abs(curPrice - t.price) >= 1) notes.push(`입력된 단가 ${fmt(curPrice)}`);
     const curTax = num(match.taxBasePrice);

@@ -86,8 +86,16 @@ export function ocrRows(lines: OcrLineIn[]): OcrLineIn[][] {
 
 // 글에서 이 계좌 종목 찾기 — 코드 → 이름이 들어 있음 → 같은 이름(운용사·옛 상표를 넘어서) → 잘린 이름(앞부분 4자 이상) → 글자 인식 실수(I·l)
 //   → 거의 같음(1~2자 · 다른 운용사 상표끼리는 0 · 둘째와 0.1 넘게 앞설 때만). 이름 비교 = etfBrand(「KB RISE X」=「RISE X」=「KBSTAR X」).
-export function matchCand(text: string, cands: { code: string; name: string }[]): { code: string; name: string } | null {
-  const raw = String(text || '');
+// 종목 화면 제목 줄의 화면 글 — 거래소 고르기(「KRX전용」·「NXT」·「통합」) · 이름 옆 돋보기(「Q」로 읽힘, 이름에 붙어 읽히기도)는 이름이 아니다
+// (사용자 사진 2026-12-14 — 미래에셋 새 화면 「RISE 미국AI밸류체인데일리고정커버드콜 🔍 KRX전용」이 「이 계좌에 없는 종목」이 됐다)
+export function stripTitleChrome(text: string): string {
+  const toks = String(text || '').split(/\s+/).filter(Boolean).filter(t => !/^(KRX|NXT)(전용)?$|^통합$|^Q$/i.test(t));
+  const out = toks.join(' ').replace(/([가-힣])Q$/, '$1').trim();
+  return out || String(text || '').trim();
+}
+// withLike = 글자가 대부분 같음까지(분배금 사진은 decideDivCand가 따로 'like'로 가린다 — matchDivName은 false)
+export function matchCand(text: string, cands: { code: string; name: string }[], withLike = true): { code: string; name: string } | null {
+  const raw = stripTitleChrome(String(text || ''));
   const t = normName(raw);
   if (t.length < 2) return null;
   for (const c of cands) if (c.code && new RegExp(`(^|[^0-9A-Z])${c.code}([^0-9A-Z]|$)`, 'i').test(raw.toUpperCase())) return c;
@@ -103,7 +111,12 @@ export function matchCand(text: string, cands: { code: string; name: string }[])
     if (ocr.length === 1) return ocr[0];
   }
   const near = cands.filter(c => normName(c.name).length >= 4).map(c => ({ c, s: nameNear(raw, c.name) })).sort((a, b) => b.s - a.s);
-  return near.length && near[0].s >= 0.85 && (near.length < 2 || near[0].s - near[1].s >= 0.1) ? near[0].c : null;
+  if (near.length && near[0].s >= 0.85 && (near.length < 2 || near[0].s - near[1].s >= 0.1)) return near[0].c;
+  if (!withLike) return null;
+  // 글자가 대부분 같음 — 분배금 사진과 같은 규칙(DIV_LIKE_AUTO·DIV_LIKE_GAP · 다른 운용사 0) · cands = 그 계좌 종목
+  // (사용자 확정 2026-12-14 「그 계좌에 이름이 거의 같은 종목이 있으면 그 종목」 — 흐린 제목 「미국A벨류」 = 「미국AI밸류」)
+  const like = cands.map(c => ({ c, s: nameLike(raw, c.name) })).sort((a, b) => b.s - a.s);
+  return like.length && like[0].s >= DIV_LIKE_AUTO && (like.length < 2 || like[0].s - like[1].s >= DIV_LIKE_GAP) ? like[0].c : null;
 }
 const isWordy = (t: string) => /[가-힣A-Za-z]/.test(t) && !NUM_RE.test(t.replace(/[원%+\s]/g, ''));
 
@@ -219,7 +232,7 @@ export function parseOcrTrades(lines: OcrLineIn[], cands: { code: string; name: 
       // 종목 이름 줄(제목·묶음 머리) — 이 계좌 종목과 맞으면 아래 행들의 종목이 된다
       const m = matchCand(rowText, cands);
       if (m) curName = m;
-      else if (!title && !cols && isWordy(rowText) && !/주문|체결|내역|조회|계좌|잔고|합계|전체/.test(rowText)) title = rowText.trim();
+      else if (!title && !cols && isWordy(rowText) && !/주문|체결|내역|조회|계좌|잔고|합계|전체/.test(rowText)) title = stripTitleChrome(rowText);
       continue;
     }
     const flags: OcrFlag[] = [];
@@ -965,7 +978,7 @@ export function matchDivName<T extends { code: string; name: string }>(name: str
     }
   }
   const s = stripIssuer(raw);
-  return ((s !== raw ? matchCand(s, cands) : null) || matchCand(raw, cands)) as T | null;
+  return ((s !== raw ? matchCand(s, cands, false) : null) || matchCand(raw, cands, false)) as T | null;
 }
 
 // 사진 줄 → 넣을 계획. exYmOf(pid, code, date) = 표가 그 지급일 칸에 쓰는 저장 키(배당락월 — DividendSummaryTable의 지급월 칸과 같은 셈).

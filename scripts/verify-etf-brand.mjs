@@ -164,7 +164,7 @@ const importsOf = (s) => [...stripComments(s).matchAll(/^\s*import\s[^;]*?from\s
 eq('#W1 etfBrand.ts는 import 0', importsOf(eb), []);
 eq('#W2 holdingsPhoto.ts의 import는 etfBrand.ts 하나(다시 내보냄)', [...new Set(importsOf(hp))], ['./etfBrand.ts']);
 ok('#W3 tradeOcr.ts가 etfBrand로 맞춤(옛 ISSUER·ETF_BRAND 정규식 없음)', /import \{ nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike, learnedPhotoCode \} from '\.\/etfBrand\.ts';/.test(to) && !/const ETF_BRAND = /.test(to) && !/const ISSUER = /.test(to));
-ok('#W4 tradePhoto.matchTradeIndex가 nameEq·nameStarts', /import \{ normName, nameEq, nameStarts \} from '\.\/holdingsPhoto\.ts';/.test(tp) && /nameEq\(it\.name, g\.name\)/.test(tp));
+ok('#W4 tradePhoto.matchTradeIndex가 nameEq·nameStarts·nameLike(글자가 대부분 같음 0.75 — 2026-12-14)', /import \{ normName, nameEq, nameStarts, nameLike \} from '\.\/holdingsPhoto\.ts';/.test(tp) && /nameEq\(it\.name, g\.name\)/.test(tp) && /nameLike\(g\.name, it\.name\)/.test(tp));
 const sdc = stripComments(sd);
 ok('#W5 종목 새로고침 — learnEtfRename import · 국내 이름 바뀜마다 noteRename(일괄 2곳 · 한 종목 2곳)',
   /import \{ learnEtfRename \} from '\.\.\/etfBrand';/.test(sd) && (sdc.match(/noteRename\(item\.name, d\.name\)/g) || []).length === 2 && (sdc.match(/noteRename\(p\.name, d\.name\)/g) || []).length === 2

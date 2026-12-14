@@ -14,7 +14,7 @@
 
 import { resolveHoldings, snapshotItemsFromPortfolio } from './utils.ts';
 import { planBackdatedTrade, applyBackdatedTrade, tradeKeyOf, tradeCostKind, tradeCostOf } from './backdatedTrade.ts';
-import { normName, nameEq, nameStarts } from './holdingsPhoto.ts';
+import { normName, nameEq, nameStarts, nameLike } from './holdingsPhoto.ts';
 
 export interface TradeRow { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; line: string }
 export interface TradeSkip { line: string; reason: string }
@@ -145,7 +145,10 @@ export function matchTradeIndex(g: { code: string; name: string }, items: any[])
   const short = idx(it => nameStarts(g.name, it.name));
   if (short.length === 1) return short[0];
   const ocr = idx(it => nameEq(it.name, g.name, true) || nameStarts(it.name, g.name, 4, true));
-  return ocr.length === 1 ? ocr[0] : -1;
+  if (ocr.length === 1) return ocr[0];
+  // 글자가 대부분 같음(사진 맞추기의 분배금·주문내역과 같은 0.75 · 둘째와 0.15 차이 — 사용자 확정 2026-12-14)
+  const like = list.map((it, i) => ({ i, s: ok(it) ? nameLike(g.name, it.name) : 0 })).filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+  return like.length && like[0].s >= 0.75 && (like.length < 2 || like[0].s - like[1].s >= 0.15) ? like[0].i : -1;
 }
 
 const baseAt = (p: any, date: string): any[] => snapshotItemsFromPortfolio(resolveHoldings(p, date).items || []);
@@ -265,6 +268,19 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
       r.parts = left; r.fills = left.length;
       r.qty = r15(left.reduce((a, [q]) => a + q, 0));
       r.price = pq > 0 ? r15(left.reduce((a, [q, pr]) => a + (pr > 0 ? q * pr : 0), 0) / pq) : 0;
+    }
+    // 그날 손으로 넣은 매매(자산검증 · src hand)가 있으면 사진 수량을 그 위에 더하지 않는다(사용자 확정 2026-12-14) —
+    // 같거나 적으면 이미 넣은 매매(dup) · 많으면 넣지 않고 「빠진 N주 넣기」를 고르게(oldmix + gap)
+    const hands = recs.filter((t: any) => t.src !== 'photo' && !Array.isArray(t.parts));
+    if (hands.length && !opts.anchored) {
+      const hq = r15(hands.reduce((a: number, t: any) => a + num(t.qty), 0));
+      if (r15(r.qty) <= hq) { r.status = 'dup'; return r; }
+      const ha = hands.reduce((a: number, t: any) => a + num(t.qty) * num(t.price), 0);
+      const gq = r15(r.qty - hq);
+      const gp = ha > 0 && r.price > 0 ? Math.round(((r.qty * r.price - ha) / gq) * 100) / 100 : r.price;
+      r.status = 'oldmix';
+      r.gap = { qty: gq, price: gp > 0 ? gp : r.price, cur: hq };
+      return r;
     }
     if (g.side === 'buy' && !(g.price > 0)) { r.status = 'noprice'; return r; }
     return r;

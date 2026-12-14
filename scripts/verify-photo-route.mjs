@@ -186,6 +186,16 @@ if (R && O && P && HP && U && B0) {
       rTax.stocks.map(s => [s.code, s.kind, s.counts, s.checks, s.plan.map(r => [r.date, r.status, r.side, r.qty, r.price])])],
     ['other', [['2026-11-24', '490590', 'sell', 80, 10615, 0], ['2026-11-23', '490590', 'buy', 100, 9890, 0], ['2026-11-23', '490590', 'buy', 13, 9860, 0], ['2026-11-17', '490590', 'buy', 8, 10700, 0], ['2026-11-16', '490590', 'buy', 6, 10890, 0]],
       [['490590', 'apply', { add: 4, fill: 0 }, 0, [['2026-11-16', 'add', 'buy', 6, 10890], ['2026-11-17', 'add', 'buy', 8, 10700], ['2026-11-23', 'add', 'buy', 113, 9886.55], ['2026-11-24', 'add', 'sell', 80, 10615]]]]]);
+  // 미래에셋 새 화면(사용자 사진 2026-12-14) — 제목 줄 = 이름 · 돋보기(「Q」) · 「KRX전용」이 한 줄로 읽혀 「이 계좌에 없는 종목」이 됐다
+  const krxLines = L('mirae_orders_rise').filter(l => !/^RISE/.test(l.text)).concat([
+    { text: 'RISE 미국A벨류체인데일리고정커버드콜', conf: 0.97, x0: 0.045, y0: 0.069, x1: 0.62, y1: 0.091 },
+    { text: 'Q', conf: 0.8, x0: 0.64, y0: 0.069, x1: 0.68, y1: 0.091 },
+    { text: 'KRX전용', conf: 0.99, x0: 0.82, y0: 0.069, x1: 0.955, y1: 0.091 }]);
+  const kxRoute = R.photoRouteOf(krxLines, rLive.map(i => ({ code: i.code, name: i.name })), '2026-12-14');
+  const kxPlan = R.ocrTradePlan(rAcct, [kxRoute.other.trades], [], () => 0, { today: '2026-12-14' });
+  eq('#R32b 제목 줄의 「KRX전용」·「Q」는 이름이 아니다 — 체결 5줄 모두 RISE(490590) · 계좌에 넣음(「이 계좌에 없는 종목」 아님)',
+    [(kxRoute.other?.trades || []).map(t => t.code), kxPlan.out.results.map(r => r.status).filter(s => s === 'noitem').length, O.stripTitleChrome('RISE 미국A벨류체인데일리고정커버드콜 Q KRX전용'), O.stripTitleChrome('KODEX 반도체타겟위클리커버드콜Q'), O.stripTitleChrome('QQQ')],
+    [['490590', '490590', '490590', '490590', '490590'], 0, 'RISE 미국A벨류체인데일리고정커버드콜', 'KODEX 반도체타겟위클리커버드콜', 'QQQ']);
   // 사용자 사진 그대로(FX7 — 종합 KODEX 반도체타겟위클리커버드콜 주문내역 창 · 아주 흐린 제목) + 사용자 계산기 화면(2026-12-03)의 11월 행 그대로
   const kEv = [['2026-11-02', 580, 7429], ['2026-11-03', 1, 7170], ['2026-11-04', 663, 7032], ['2026-11-05', 662, 6474], ['2026-11-06', 390, 6089], ['2026-11-11', -800, 6795], ['2026-11-17', 30, 6057], ['2026-11-20', 100, 5930], ['2026-11-23', 273, 5875], ['2026-11-24', -400, 6160]]
     .map(([d, c, p], i) => (c > 0 ? { id: `k${i}`, date: d, prevQty: 0, change: c, purchasePrice: p, taxBasePrice: 0 } : { id: `k${i}`, date: d, prevQty: 0, change: c, sellPrice: p, taxBasePrice: 0 }));
@@ -355,6 +365,19 @@ if (R && O && P && HP && U) {
     [{ qty: 29, price: Math.round(((10 * 11440 + 5 * 11455 + 40 * 11450) - 26 * 11440) / 29 * 100) / 100, cur: 26 }, true, 1, 'ok', 90, 119]);
   eq('#R59 넣은 뒤 같은 사진 다시 = 이미 넣은 매매(두 번 넣지 않음) · oldmix 아닌 줄은 넣을 묶음 없음',
     [R.ocrTradePlan(gOut.next, odd, [], noClose, { today: T14 }).out.results.map(r => r.status), P.tradeGapGroup(o3.out.results[0])], [['dup'], null]);
+  eq('#R59d 화면에 보일 계좌번호 끝 = 사진에 적힌 꼴(「720-6792-4560-0」 → 「4560-0」 · 숫자만 이은 「5600」 아님)',
+    [R.acctNoShown('720-6792-4560-0'), R.acctNoShown('010-8797-1417-6'), R.acctNoShown('6225-1234'), R.acctNoShown('***-**-1234')], ['4560-0', '1417-6', '1234', '1234']);
+  // 손으로 넣은 그날 매매(자산검증 · src hand) — 사진 수량을 그 위에 더하지 않는다(사용자 확정 2026-12-14 · 전엔 26 + 76 = 102)
+  const handOf = (p) => ({ ...p, holdingSnapshots: p.holdingSnapshots.map(s => (s.trades ? { ...s, trades: s.trades.map(({ parts, src, ...t }) => ({ ...t, src: 'hand' })) } : s)) });
+  const hMid = handOf(mid);
+  const h1 = R.ocrTradePlan(hMid, [per[0]], [], noClose, { today: T14 }).out.results.find(r => r.date === '2026-12-02');
+  const h2 = R.ocrTradePlan(hMid, [[per[0][0], per[0][1]]], [], noClose, { today: T14 }).out.results.find(r => r.date === '2026-12-02');
+  const h3 = R.ocrTradePlan(hMid, [[per[0][0]]], [], noClose, { today: T14 }).out.results.find(r => r.date === '2026-12-02');
+  eq('#R59b 손으로 넣은 12.02 매수 26주 — 사진 76주 = 넣지 않고 「빠진 50주 넣기」(평균 11,448.5) · 같은 26주 = 이미 넣은 매매 · 16주(적음) = 이미 넣은 매매',
+    [h1.status, h1.gap, h2.status, h3.status], ['oldmix', { qty: 50, price: 11448.5, cur: 26 }, 'dup', 'dup']);
+  eq('#R59c 이름이 대부분 같으면 그 계좌 종목(글자 인식 「미국A벨류」 = 「미국AI밸류」 · 다른 운용사·다른 종목은 아님)',
+    (() => { const its = [{ type: 'stock', code: '441640', name: 'KODEX 미국배당커버드콜액티브' }, { type: 'stock', code: '490590', name: 'RISE 미국AI밸류체인데일리고정커버드콜' }];
+      return [P.matchTradeIndex({ code: '', name: 'RISE 미국A벨류체인데일리고정커버드콜' }, its), P.matchTradeIndex({ code: '', name: 'TIGER 미국AI밸류체인데일리고정커버드콜' }, its), P.matchTradeIndex({ code: '', name: 'RISE 미국배당커버드콜' }, its)]; })(), [1, -1, -1]);
   // 과표 계산기 — 사용자 화면(12.02 계산기 26주 · 사진 76주): 바로 넣지 않고 묻는다 → 고른 것만 지금 행 위에
   const tx = { ...pa, taxBaseHistory: { '441640': { events: [{ id: 'c1', date: '2026-12-02', prevQty: 75, change: 26, purchasePrice: 11440, taxBasePrice: 0 }, { id: 'c2', date: '2026-12-11', prevQty: 101, change: -90, sellPrice: 11115, taxBasePrice: 0 }] } } };
   const lowLines = shot(LOWER);
@@ -370,6 +393,12 @@ if (R && O && P && HP && U) {
     [3, 50, 14, 11448.5, 2, 76, 11445.59, null]);
   const tx2 = { ...tx, taxBaseHistory: { '441640': { events: gEv } } };
   eq('#R60 고른 뒤 같은 사진 다시 = 이미 같음(두 번 넣지 않음)', R.planTaxPhotos(tx2, [], [lowLines], T14).stocks[0].plan.map(r => r.status), ['same']);
+  const tx3 = { ...tx, taxBaseHistory: { '441640': { events: [{ id: 'd1', date: '2026-12-02', prevQty: 14, change: 76, purchasePrice: 11400, taxBasePrice: 0 }] } } };
+  const sp = R.planTaxPhotos(tx3, [], [lowLines], T14).stocks[0];
+  const spAsk = sp.plan[0];
+  eq('#R60b 수량은 같은데(76주) 단가가 다르면(11,400 · 사진 11,445.59) 묻는다 — 고를 것 = 사진 단가로·그대로 · 고르면 그 행 단가만',
+    [spAsk.status, spAsk.cur, (await import(pathToFileURL(join(ROOT, 'src/taxCalcPaste.ts')).href)).pasteAskChoices(spAsk), R.taxAskEvents(tx3, '441640', spAsk, 'photo', () => 'z').map(e => [e.change, e.purchasePrice])],
+    ['ask', { qty: 76, price: 11400, n: 1, id: 'd1' }, ['photo', 'keep'], [[76, 11445.59]]]);
 }
 
 console.log('\n── 파트② 배선 ──');
