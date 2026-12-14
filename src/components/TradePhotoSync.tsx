@@ -12,12 +12,13 @@ import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, 
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
 import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
 import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
-import { ocrTradePlan, closeOfMap } from '../photoRoute';
+import { ocrTradePlan, tradeMergeAsk, closeOfMap } from '../photoRoute';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { aiHandById } from '../aiProviders';
 import { pcOnline, pcSeenText, pcWaitText, pcAskErrorText, pcTooLate, pcModelLabel, pcPhotoAddendum, PC_POLL_FAST, PC_POLL_SLOW, PC_FAST_FOR, PC_PHOTO_N, PC_PHOTO_CHARS } from '../pcAsk';
 import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
+import TradeMergeAsk from './TradeMergeAsk';
 
 const SHARE_NOTE = {
   sent: '보냈습니다 — AI 답의 「매매 | …」 줄을 복사해 아래 칸에 붙여 넣어 주세요.',
@@ -273,9 +274,22 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     if (!live() || !acct) return;
     // 프로그램이 주문·거래내역 표를 하나도 못 찾았으면 AI(2순위)로 — 쓸 수 있을 때만(관리자 · 내 Gemini 키). 사용자 확정 2026-11-26: 사진은 OCR 1순위 · AI 2순위.
     if (perTrades.every(list => list.length === 0) && holds.length === 0 && !needKey) { readAndApply(add); return; }
+    // 겹쳐 찍은 주문내역 사진(두 장 이상에서 한 번만 센 줄)이면 넣기 전에 날짜별 매매가 맞는지 묻는다(사용자 요청 2026-12-14).
+    const ask = tradeMergeAsk(acct, perTrades, closeOfMap(shmRef.current));
+    if (ask) { setRun({ phase: 'tradeask', n, ask, again: { perTrades, holds, unknown, cash } }); return; }
+    finishOcr(perTrades, holds, unknown, n, cash, 'once');
+  };
+  const answerMerge = (mode) => {
+    const a = run.phase === 'tradeask' ? run.again : null;
+    if (a) finishOcr(a.perTrades, a.holds, a.unknown, run.n, a.cash, mode);
+  };
+  const finishOcr = (perTrades, holds, unknown, n, cash, merge) => {
+    const today = getTodayKST();
+    const acct = accountRef.current;
+    if (!acct) return;
     // 종목명이 안 보이는 거래내역(키움 해외 「전체」 — 종목명 칸이 화면 밖)은 그날 종가와 체결가로 이 계좌 종목을 찾는다(하나뿐일 때만)
     // 검수 → 잔고 기준 → 넣기 계획은 사진 맞추기 창(휴대폰 카메라)과 같은 함수 하나(src/photoRoute.ts ocrTradePlan).
-    const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash });
+    const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash, merge });
     const checks = tp.checks;
     let undo = null;
     if (tp.out.applied > 0 && patchAccount) {
@@ -283,7 +297,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
     }
     setRun({ phase: 'done', n, parsed: { rows: [], skipped: [] }, out: tp.out, undo, model: '프로그램 글자 인식(AI 없이)',
-      ocr: { anchors: tp.anchors, checks, unknown, holds: holds.length, orderPhotos: perTrades.length } });
+      ocr: { anchors: tp.anchors, checks, unknown, holds: holds.length, orderPhotos: perTrades.length, merge: tp.merge } });
     if (checks.length) { setPasteText(checks.map(t => `매매 | ${t.date || t.rawDate || '-'} | ${t.code || '-'} | ${t.name || '-'} | ${t.side === 'buy' ? '매수' : '매도'} | ${t.qty} | ${t.price > 0 ? t.price : '-'}`).join('\n')); setShowAi(true); setShowSub(true); }
   };
 
@@ -591,6 +605,9 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
               ? `글자 인식 엔진을 받는 중… ${Math.round((run.f || 0) * 100)}% (처음 한 번만)`
               : `사진 ${run.i}/${run.n}장 글자를 읽는 중… ${Math.round((run.f || 0) * 100)}%`}</p>
           )}
+          {run.phase === 'tradeask' && (
+            <TradeMergeAsk ask={run.ask} onOnce={() => answerMerge('once')} onAll={() => answerMerge('all')} onCancel={() => setRun({ phase: 'idle' })} />
+          )}
           {run.phase === 'shrink' && <p className="text-sky-200">사진 {run.n}장을 줄이는 중…</p>}
           {run.phase === 'read' && <p className="text-sky-200 animate-pulse">AI가 사진 {run.n}장을 읽는 중…{run.got > 0 ? ` (${run.got}자 받음)` : ''}</p>}
           {run.phase === 'error' && (
@@ -635,7 +652,9 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                         <tr key={`${r.date}-${r.k}-${r.side}-${i}`} className="border-b border-gray-800/60 align-top" title={r.fills > 1 ? `체결 ${r.fills}번을 합침` : undefined}>
                           <td className="py-1 pr-2 text-gray-300 whitespace-nowrap">{r.date ? formatShortDate(r.date) : (r.rawDate || '-')}</td>
                           <td className="py-1 px-2 text-gray-200 max-w-[96px] sm:max-w-[170px] truncate">{r.itemName || r.name || r.code}</td>
-                          <td className={`py-1 px-2 text-right whitespace-nowrap font-semibold ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {fmtQty(r.qty)}주</td>
+                          <td className={`py-1 px-2 text-right whitespace-nowrap font-semibold ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {fmtQty(r.qty)}주
+                            {Array.isArray(r.parts) && r.parts.length > 1 && <span className="block text-[11px] font-normal text-gray-500">{r.parts.map(x => fmtQty(x[0])).join('·')}</span>}
+                            {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 넣은 줄 {r.already}개 뺌</span>}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.price > 0 ? money(r.price) : '-'}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.status === 'ok' ? `${fmtQty(r.before)} → ${fmtQty(r.after)}` : '-'}</td>
                           <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${r.status === 'ok' ? 'text-emerald-300' : r.status === 'dup' || r.status === 'dayedit' || r.status === 'intable' ? 'text-gray-500' : 'text-amber-300'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</td>
@@ -674,6 +693,10 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                   <p className="font-semibold">확인 필요 {run.ocr.checks.length}건 — 넣지 않고 「AI로 읽기·검수」의 칸에 넣어 두었습니다. 고친 뒤 「넣기」를 누르거나 AI로 검수해 주세요.</p>
                   <ul className="list-disc pl-4">{run.ocr.checks.map((t, i) => <li key={i}>{t.date ? formatShortDate(t.date) : (t.rawDate || '날짜?')} {t.name} {t.side === 'buy' ? '매수' : '매도'} {fmtQty(t.qty)}주 {t.price > 0 ? money(t.price) : ''} — {t.flags.map(f => OCR_FLAG_TEXT[f]).join(' · ')}</li>)}</ul>
                 </div>
+              )}
+              {run.ocr && run.ocr.merge && (run.ocr.merge.mode === 'all' || run.ocr.merge.seams.length + run.ocr.merge.doubts.length > 0) && (
+                <p className="text-[11.5px] text-gray-400">{run.ocr.merge.mode === 'all' ? '겹친 줄도 따로 셌습니다'
+                  : `사진에서 겹친 줄 ${run.ocr.merge.seams.length + run.ocr.merge.doubts.length}개는 한 번만 셌습니다 · ${[...run.ocr.merge.seams, ...run.ocr.merge.doubts].map(t => `${t.date ? formatShortDate(t.date) : t.rawDate} ${t.side === 'buy' ? '매수' : '매도'} ${fmtQty(t.qty)}주`).join(' · ')}`}</p>
               )}
               {run.ocr && run.ocr.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">표를 찾지 못한 사진 {run.ocr.unknown}장 — 주문내역·잔고 화면이 다 보이게 다시 찍거나 「AI로 읽기·검수」를 써 주세요.</p>}
               {run.ocr && run.ocr.orderPhotos === 0 && run.ocr.holds > 0 && <p className="text-[11.5px] text-gray-400">잔고 사진만 있습니다 — 매매를 날짜에 넣으려면 주문내역 사진을 함께 올려 주세요(잔고만 맞추려면 계좌 표 「사진으로 보유 맞추기」).</p>}

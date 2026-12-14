@@ -19,7 +19,8 @@ import { normName, nameEq, nameStarts } from './holdingsPhoto.ts';
 export interface TradeRow { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; line: string }
 export interface TradeSkip { line: string; reason: string }
 export interface TradeParsed { rows: TradeRow[]; skipped: TradeSkip[]; none: boolean }
-export interface TradeGroup { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; fills: number }
+// parts = 사진의 줄마다 [체결수량, 체결가] — 그날 기록에 남겨 사진을 나눠 올려도 이미 넣은 줄은 다시 넣지 않는다(사용자 요청 2026-12-14)
+export interface TradeGroup { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; fills: number; parts?: [number, number][] }
 export type TradeStatus = 'ok' | 'nodate' | 'future' | 'noitem' | 'notyet' | 'dup' | 'dayedit' | 'noprice' | 'short' | 'fail' | 'intable' | 'anchorfail' | 'check';
 
 const num = (v: unknown): number => {
@@ -112,9 +113,10 @@ export function groupTrades(rows: TradeRow[]): TradeGroup[] {
   for (const r of rows) {
     const sk = r.code ? `c:${r.code}` : `n:${normName(r.name)}`;
     const k = `${r.date}|${sk}|${r.side}`;
-    const g = map.get(k) || { date: r.date, rawDate: r.rawDate, code: r.code, name: r.name, side: r.side, qty: 0, price: 0, fills: 0, pq: 0, pv: 0 };
+    const g = map.get(k) || { date: r.date, rawDate: r.rawDate, code: r.code, name: r.name, side: r.side, qty: 0, price: 0, fills: 0, parts: [], pq: 0, pv: 0 };
     g.qty = r15(g.qty + r.qty);
     g.fills += 1;
+    g.parts!.push([r.qty, r.price]);
     if (r.price > 0) { g.pq = r15(g.pq + r.qty); g.pv += r.qty * r.price; }
     if (!g.name && r.name) g.name = r.name;
     map.set(k, g);
@@ -157,12 +159,23 @@ const signed = (g: TradeGroup): number => (g.side === 'buy' ? g.qty : -g.qty);
 
 export interface TradeResult extends TradeGroup {
   status: TradeStatus; k: string; itemName: string; before: number; after: number;
-  costBefore: number; costAfter: number; mode: '' | 'add' | 'move'; reason: string;
+  costBefore: number; costAfter: number; mode: '' | 'add' | 'move'; reason: string; already?: number;
+}
+
+// 이미 넣은 줄 빼기 — 수량이 같고 체결가가 같으면(어느 한쪽 체결가가 없으면 수량만) 같은 줄.
+export function leftParts(parts: [number, number][], done: [number, number][]): [number, number][] {
+  const pool = (done || []).map(d => [num(d[0]), num(d[1])]);
+  return (parts || []).filter(([q, pr]) => {
+    const i = pool.findIndex(([dq, dp]) => r15(dq) === r15(q) && (!(dp > 0) || !(pr > 0) || r15(dp) === r15(pr)));
+    if (i < 0) return true;
+    pool.splice(i, 1);
+    return false;
+  });
 }
 
 // 계획 + 적용 — 계좌 객체 p(계좌 하나)를 받아 새 계좌와 건마다의 결과를 돌려준다(원본은 바꾸지 않는다).
 // 화면은 미리 한 번(결과·되돌리기 준비) · 앱 탭 갱신 함수 안에서 최신 계좌 위에서 한 번 더 부른다(같은 결과).
-export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType?: string; cashOn?: boolean; today: string }): {
+export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType?: string; cashOn?: boolean; today: string; anchored?: boolean }): {
   next: any; results: TradeResult[]; live: { k: string; name: string; qtyBefore: number; qtyAfter: number; costBefore: number; costAfter: number }[];
   cash: { before: number; after: number } | null; applied: number; moved: string[];
 } {
@@ -182,8 +195,22 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     r.k = tradeKeyOf(base[idx]);
     r.itemName = base[idx].name || g.name;
     const day = snaps0.find((s: any) => s.date === g.date);
-    const recs = day && Array.isArray(day.trades) ? day.trades : [];
-    if (recs.some((t: any) => t && t.k === r.k && t.side === g.side && r15(num(t.qty)) === r15(g.qty))) { r.status = 'dup'; return r; }
+    const recs = (day && Array.isArray(day.trades) ? day.trades : []).filter((t: any) => t && t.k === r.k && t.side === g.side);
+    if (recs.some((t: any) => r15(num(t.qty)) === r15(g.qty))) { r.status = 'dup'; return r; }
+    // 그날 기록에 줄마다 남긴 매매(parts)가 있으면 — 이미 넣은 줄은 빼고 남은 줄만(겹쳐 찍은 사진을 나눠 올린 때).
+    // 잔고 사진 기준(anchored)으로 고른 묶음은 잔고 수량에 맞춘 것이라 줄여 넣지 않는다(전부 이미 넣었을 때만 건너뜀).
+    const done = recs.flatMap((t: any) => (Array.isArray(t.parts) ? t.parts : []));
+    if (done.length && Array.isArray(g.parts) && g.parts.length) {
+      const left = leftParts(g.parts, done);
+      if (left.length === 0) { r.status = 'dup'; return r; }
+      if (left.length < g.parts.length && !opts.anchored) {
+        const pq = left.filter(([, pr]) => pr > 0).reduce((a, [q]) => a + q, 0);
+        r.already = g.parts.length - left.length;
+        r.parts = left; r.fills = left.length;
+        r.qty = r15(left.reduce((a, [q]) => a + q, 0));
+        r.price = pq > 0 ? r15(left.reduce((a, [q, pr]) => a + (pr > 0 ? q * pr : 0), 0) / pq) : 0;
+      }
+    }
     if (g.side === 'buy' && !(g.price > 0)) { r.status = 'noprice'; return r; }
     return r;
   });
@@ -227,7 +254,7 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     const stop = stopFor.get(r.k) || '';
     const plan = planBackdatedTrade(p, {
       accountType, date: r.date, baseItems: base, baseIndex: idx, newQty, price: r.price,
-      cashOn: !!opts.cashOn, mode: stop ? 'move' : 'add', stopDate: stop || undefined, src: 'photo',
+      cashOn: !!opts.cashOn, mode: stop ? 'move' : 'add', stopDate: stop || undefined, src: 'photo', parts: r.parts,
     });
     if (!plan.ok) { r.status = 'fail'; r.reason = plan.reason; continue; }
     p = applyBackdatedTrade(p, plan, base);

@@ -420,6 +420,49 @@ if (O && P && HP && U) {
   eq('#R7 이름 줄이 사진 위로 잘린 카드의 숫자는 쓰지 않는다(다음 카드부터)', O.parseOcrHoldings(noName, RC).holds.map(h => h.name), ['ACE K휴머노이드로봇', 'RISE 현대차고정피지컬AI']);
 }
 
+// ── 겹쳐 찍은 주문내역 두 장(사용자 사진 2026-12-14 — 미래에셋 연금저축 KODEX 미국배당커버드콜액티브 「주문내역 (최근 1개월)」) ──
+// 위 사진: 12.14 매수 63·15 · 12.11 매도 90 · 12.02 매수 16·10 / 아래로 내려 찍은 사진: 12.02 매수 16·10·10·5·35 — 위 사진의 마지막 두 줄(16·10)이 겹친다.
+// 아래 사진 안의 「12.02 매수 10주 11,440원」 두 줄은 따로 산 것(주문 둘) · 사용자 확정: 사진끼리 날짜·수량이 같으면 한 번, 그날 매수 = 76주.
+// ⚠️ 엔진 출력이 아니다 — FX7(같은 미래에셋 화면을 엔진이 실제로 읽은 출력)의 칸 자리에 이번 사진의 숫자를 옮긴 것(이 세션은 엔진을 돌리지 못했다). 계좌번호는 FX7 그대로 가림.
+const KUS_ROWS = {
+  upper: [['12.14', '매수', '10,960', 63], ['12.14', '매수', '10,965', 15], ['12.11', '매도', '11,115', 90], ['12.02', '매수', '11,440', 16], ['12.02', '매수', '11,440', 10]],
+  lower: [['12.02', '매수', '11,440', 16], ['12.02', '매수', '11,440', 10], ['12.02', '매수', '11,440', 10], ['12.02', '매수', '11,455', 5], ['12.02', '매수', '11,450', 35]],
+};
+const KUS_SLOT = [[0.519, 0.547], [0.565, 0.593], [0.611, 0.639], [0.655, 0.685], [0.699, 0.731]];
+const kusPhoto = (rows) => [
+  ...FX7.mirae_orders_rise.map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 })).filter(l => !(l.y0 > 0.51 && l.y1 < 0.74))
+    .map(l => (/^RISE/.test(l.text) ? { ...l, text: 'KODEX 미국배당커버드콜액티브' } : /^10,495원/.test(l.text) ? { ...l, text: '10,955원-0.68%' } : l)),
+  ...rows.flatMap(([d, side, price, qty], i) => {
+    const [y0, y1] = KUS_SLOT[i];
+    return [{ text: d, conf: 1, x0: 0.078, y0, x1: 0.195, y1 }, { text: side, conf: 1, x0: 0.276, y0, x1: 0.372, y1 }, { text: price, conf: 1, x0: 0.408, y0, x1: 0.541, y1 },
+      { text: String(qty), conf: 1, x0: 0.714 - 0.03 * String(qty).length, y0, x1: 0.714, y1 }, { text: price, conf: 1, x0: 0.788, y0, x1: 0.922, y1 }];
+  }),
+];
+if (O && P && HP && U) {
+  const T14 = '2026-12-14';
+  const KC = [...CANDS, { code: '441640', name: 'KODEX 미국배당커버드콜액티브' }];
+  const up = O.parseOcrTrades(kusPhoto(KUS_ROWS.upper), KC, T14).trades, lo = O.parseOcrTrades(kusPhoto(KUS_ROWS.lower), KC, T14).trades;
+  const sig = (ts) => ts.map(t => [t.date, t.code, t.side, t.qty, t.price]);
+  eq('#M1 두 장 — 줄마다 날짜·종목(화면 제목)·구분·체결수량·평균체결가 · 확인 필요 없음',
+    [sig(up), sig(lo), [...up, ...lo].every(t => t.flags.length === 0)],
+    [[['2026-12-14', '441640', 'buy', 63, 10960], ['2026-12-14', '441640', 'buy', 15, 10965], ['2026-12-11', '441640', 'sell', 90, 11115], ['2026-12-02', '441640', 'buy', 16, 11440], ['2026-12-02', '441640', 'buy', 10, 11440]],
+      [['2026-12-02', '441640', 'buy', 16, 11440], ['2026-12-02', '441640', 'buy', 10, 11440], ['2026-12-02', '441640', 'buy', 10, 11440], ['2026-12-02', '441640', 'buy', 5, 11455], ['2026-12-02', '441640', 'buy', 35, 11450]], true]);
+  const days = (ts) => O.ocrTradeDays(ts).map(d => [d.date, d.side, d.qty, d.parts]);
+  const WANT_DAYS = [['2026-12-14', 'buy', 78, [63, 15]], ['2026-12-11', 'sell', 90, [90]], ['2026-12-02', 'buy', 76, [16, 10, 10, 5, 35]]];
+  const m1 = O.mergeOcrPhotosInfo([lo, up]), m2 = O.mergeOcrPhotosInfo([up, lo]);
+  eq('#M2 겹친 두 줄(12.02 매수 16·10)은 한 번 · 아래 사진 안의 똑같은 두 줄(10·10)은 둘 다 — 사진 차례와 상관없이 같은 날짜별 매매',
+    [days(m1.trades), days(m2.trades), m1.seams.map(s => s.rows.map(t => t.qty)), m2.seams.map(s => s.rows.map(t => t.qty)), m1.doubts.length], [WANT_DAYS, WANT_DAYS, [[16, 10]], [[16, 10]], 0]);
+  eq('#M3 같은 사진 두 번 = 통째로 한 번 · 한 장 안의 똑같은 줄은 둘', [O.mergeOcrPhotos([lo, lo]).length, O.mergeOcrPhotos([[lo[1], lo[2]]]).length], [5, 2]);
+  eq('#M4 「따로 세기」(all) = 겹친 줄도 따로 → 12.02 매수 102주', days(O.mergeOcrPhotos([up, lo], 'all')).find(d => d[0] === '2026-12-02'), ['2026-12-02', 'buy', 102, [16, 10, 16, 10, 10, 5, 35]]);
+  eq('#M5 아래 사진 맨 위 줄(16)을 엔진이 놓쳐도 겹친 한 줄(10)로 이어 76주', days(O.mergeOcrPhotos([lo.slice(1), up])), WANT_DAYS);
+  const gap = O.mergeOcrPhotosInfo([lo.slice(0, 2), lo.slice(2)]);
+  eq('#M6 겹치지 않게 찍었는데 경계 줄이 똑같으면(10 · 10) 겹친 줄로 본다 — 그래서 넣기 전에 묻는다(seams에 남김)', [gap.trades.length, gap.seams.map(s => s.rows.map(t => t.qty))], [4, [[10]]]);
+  const bent = up.map((t, i) => (i === 3 ? { ...t, qty: 18 } : t));
+  const mb = O.mergeOcrPhotosInfo([lo, bent]);
+  eq('#M7 겹친 자리의 숫자 하나를 잘못 읽어 겹침이 끊기면 — 다른 사진의 똑같은 줄은 한 번(doubts)으로 남겨 묻는다', [mb.seams.length, mb.doubts.map(t => t.qty)], [0, [10]]);
+  eq('#M8 한 장뿐이면 합칠 것 없음', [O.mergeOcrPhotosInfo([up]).seams.length, O.mergeOcrPhotosInfo([up]).photos], [0, 1]);
+}
+
 console.log('\n── 파트② 배선 ──');
 const so = read('src/screenOcr.ts');
 const tw = stripComments(read('src/components/TradePhotoSync.tsx'));
@@ -433,8 +476,8 @@ ok('#W2 엔진은 사이트 주소(/ocr/pp5)에서만 받는다 — 사진은 �
 ok('#W3 배포 설정 — /ocr/ 은 화면 주소로 넘기지 않음 · 오래 저장', vj.rewrites.some(r => r.source.includes('ocr/')) && vj.headers.some(h => h.source === '/ocr/(.*)'));
 ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 → 해석 → 프로그램 검수(종가) → 잔고 기준 → 같은 넣기',
   /import \{[^}]*classifyOcr[^}]*parseOcrTrades[^}]*parseOcrHoldings[^}]*\} from '\.\.\/tradeOcr'/.test(tw) && /import \{ loadOcrEngine, ocrFile \} from '\.\.\/screenOcr'/.test(tw)
-  && /checkOcrTrades\(guessOcrCodes\(mergeOcrPhotos\(perTrades\), cands, closeOf\), closeOf\)/.test(pr) && /anchorToHoldings\(acct, groups, goodHolds\)/.test(pr)
-  && /import \{ ocrTradePlan, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash \}\);/.test(tw)
+  && /const merge = mergeOcrPhotosInfo\(perTrades, o\.merge \|\| 'once'\);\s*const \{ okText, checks \} = splitOcrTrades\(checkOcrTrades\(guessOcrCodes\(merge\.trades, cands, closeOf\), closeOf\)\)/.test(pr) && /anchorToHoldings\(acct, groups, goodHolds\)/.test(pr)
+  && /import \{ ocrTradePlan, tradeMergeAsk, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash, merge \}\);/.test(tw)
   && /patchAccount\(p => runTradePhoto\(p, tp\.apply,/.test(tw));
 ok('#W5 주문내역 창 — AI 방법은 접힘(showAi 기본 false) · 확인 필요한 줄은 붙여넣기 칸으로', /const \[showAi, setShowAi\] = useState\(false\)/.test(tw) && /if \(checks\.length\) \{ setPasteText\(/.test(tw));
 ok('#W6 잔고 창 — 프로그램 읽기는 keepUnseen(안 보인 종목 0으로 안 함) · AI 길은 그대로(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ keepUnseen: !!ocr, usd \} : \{ keepUnseen: !!ocr, resolved, pick: true \}\)/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw));

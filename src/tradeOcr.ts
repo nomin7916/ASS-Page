@@ -262,20 +262,73 @@ export function parseOcrTrades(lines: OcrLineIn[], cands: { code: string; name: 
   return { trades, header: !!cols, title: curName ? curName.name : title };
 }
 
-// 여러 장 — 겹쳐 찍은 사진에 같은 행이 두 번 나오면 한 번만(같은 사진 안의 똑같은 행은 실제 체결이 둘일 수 있어 둔다).
-export function mergeOcrPhotos(perPhoto: OcrTrade[][]): OcrTrade[] {
-  const out: OcrTrade[] = [];
-  const sig = (t: OcrTrade) => [t.date || t.rawDate, t.code || normName(t.name), t.side, t.qty, t.price].join('|');
-  perPhoto.forEach((list, pi) => {
-    const before = new Map<string, number>();
-    if (pi > 0) for (const t of out) before.set(sig(t), (before.get(sig(t)) || 0) + 1);
-    for (const t of list) {
-      const s = sig(t), n = before.get(s) || 0;
-      if (n > 0) { before.set(s, n - 1); continue; }
-      out.push(t);
+// 여러 장 — 겹쳐 찍은 사진(위 사진 아래쪽 줄 = 다음 사진 위쪽 줄, 차례도 같음)은 겹친 줄을 한 번만(seams) ·
+// 같은 사진 안의 똑같은 줄은 실제 체결이 둘이라 둔다(사용자 사진 2026-12-14 — 12.02 매수 10주 11,440원이 한 사진에 두 줄 · 두 사진의 겹친 16주·10주는 한 번).
+// 사진 차례와 상관없이 겹친 자리를 찾는다(아래쪽 사진을 먼저 올려도) · 한 장이 다른 장 안에 다 들어 있으면 그 장은 통째로 한 번.
+// 겹친 자리가 아닌데 다른 사진에 똑같은 줄(날짜·구분·수량·단가)이 있으면 한 번만 세되 doubts에 남긴다(사용자 규칙: 사진끼리 날짜·수량이 같으면 한 번).
+// mode 'all' = 겹친 줄도 따로(사용자가 확인 창에서 「따로 세기」를 고른 때). photos = 매매 줄이 있는 사진 수.
+export interface OcrSeam { a: number; b: number; rows: OcrTrade[] }
+export interface OcrMerge { trades: OcrTrade[]; seams: OcrSeam[]; doubts: OcrTrade[]; photos: number }
+const tradeSig = (t: OcrTrade) => [t.date || t.rawDate, t.code || normName(t.name), t.side, t.qty, t.price].join('|');
+export function mergeOcrPhotosInfo(perPhoto: OcrTrade[][], mode: 'once' | 'all' = 'once'): OcrMerge {
+  const lists = (perPhoto || []).map(l => (Array.isArray(l) ? l : []));
+  const photos = lists.filter(l => l.length > 0).length;
+  if (mode === 'all') return { trades: lists.flat(), seams: [], doubts: [], photos };
+  let segs = lists.map((l, i) => ({ rows: l.slice(), sig: l.map(tradeSig), first: i, top: i, bot: i })).filter(s => s.rows.length > 0);
+  const seams: OcrSeam[] = [];
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  for (;;) {
+    let best: { i: number; j: number; k: number; inside: boolean } | null = null;
+    for (let i = 0; i < segs.length; i++) for (let j = 0; j < segs.length; j++) {
+      if (i === j) continue;
+      const A = segs[i].sig, B = segs[j].sig;
+      let k = 0;
+      for (let n = Math.min(A.length, B.length); n > 0; n--) if (same(A.slice(A.length - n), B.slice(0, n))) { k = n; break; }
+      let inside = false;
+      if (k < B.length && B.length <= A.length) {
+        for (let s = 0; s + B.length <= A.length; s++) if (same(A.slice(s, s + B.length), B)) { k = B.length; inside = true; break; }
+      }
+      if (k > 0 && (!best || k > best.k || (k === best.k && segs[i].first < segs[best.i].first))) best = { i, j, k, inside };
     }
+    if (!best) break;
+    const A = segs[best.i], B = segs[best.j];
+    seams.push({ a: best.inside ? A.top : A.bot, b: B.top, rows: B.rows.slice(0, best.k) });
+    const merged = best.inside ? { ...A, first: Math.min(A.first, B.first) }
+      : { rows: [...A.rows, ...B.rows.slice(best.k)], sig: [...A.sig, ...B.sig.slice(best.k)], first: Math.min(A.first, B.first), top: A.top, bot: B.bot };
+    segs = segs.filter((_, x) => x !== best!.i && x !== best!.j).concat([merged]);
+  }
+  segs.sort((a, b) => a.first - b.first);
+  const out: OcrTrade[] = [];
+  const doubts: OcrTrade[] = [];
+  segs.forEach((s, si) => {
+    const before = new Map<string, number>();
+    if (si > 0) for (const t of out) before.set(tradeSig(t), (before.get(tradeSig(t)) || 0) + 1);
+    s.rows.forEach((t, ri) => {
+      const n = before.get(s.sig[ri]) || 0;
+      if (n > 0) { before.set(s.sig[ri], n - 1); doubts.push(t); return; }
+      out.push(t);
+    });
   });
-  return out;
+  return { trades: out, seams, doubts, photos };
+}
+export function mergeOcrPhotos(perPhoto: OcrTrade[][], mode: 'once' | 'all' = 'once'): OcrTrade[] {
+  return mergeOcrPhotosInfo(perPhoto, mode).trades;
+}
+
+// 날짜별 매매(확인 창 · 결과) — 날짜(최근 먼저, 증권사 화면과 같은 차례)·종목·구분마다 수량 합과 줄마다의 수량 · check = 확인 필요 줄(넣지 않음)
+export interface OcrDay { date: string; name: string; side: 'buy' | 'sell'; qty: number; parts: number[]; check: number }
+export function ocrTradeDays(trades: OcrTrade[]): OcrDay[] {
+  const map = new Map<string, OcrDay>();
+  for (const t of trades || []) {
+    const date = t.date || t.rawDate || '';
+    const key = `${date}|${t.code || normName(t.name)}|${t.side}`;
+    const d = map.get(key) || { date, name: t.name || t.code || '', side: t.side, qty: 0, parts: [], check: 0 };
+    d.qty = Number((d.qty + t.qty).toPrecision(15));
+    d.parts.push(t.qty);
+    if (t.flags && t.flags.length) d.check += 1;
+    map.set(key, d);
+  }
+  return [...map.values()].sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name) || (a.side === b.side ? 0 : a.side === 'sell' ? -1 : 1));
 }
 
 // 그날 종가와 견주기(프로그램 검수) — closeOf(code, date) 가 0 이면 견주지 않는다.
@@ -676,7 +729,7 @@ export interface OcrTaxRead {
   okText: string; okN: number; checkText: string; checks: { line: string; why: string }[]; other: number; holdings: number;
   exs: { date: string; value: number }[]; otherScreens: number;
 }
-export function ocrTaxRead(perPhoto: OcrLineIn[][], stock: { code: string; name: string }, today: string): OcrTaxRead {
+export function ocrTaxRead(perPhoto: OcrLineIn[][], stock: { code: string; name: string }, today: string, merge: 'once' | 'all' = 'once'): OcrTaxRead {
   const cand = { code: stock.code, name: stock.name || stock.code };
   const lists: OcrTrade[][] = [];
   const bases: OcrTaxBase[] = [], exs: OcrTaxBase[] = [];
@@ -697,7 +750,7 @@ export function ocrTaxRead(perPhoto: OcrLineIn[][], stock: { code: string; name:
     add(bases, tb.bases);
     add(exs, tb.exs);
   }
-  const trades = mergeOcrPhotos(lists);
+  const trades = mergeOcrPhotos(lists, merge);
   const okT = trades.filter(t => t.flags.length === 0), badT = trades.filter(t => t.flags.length > 0);
   const okB = bases.filter(b => b.flags.length === 0), badB = bases.filter(b => b.flags.length > 0);
   const okE = exs.filter(b => b.flags.length === 0), badE = exs.filter(b => b.flags.length > 0);

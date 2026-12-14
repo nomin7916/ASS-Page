@@ -17,10 +17,11 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, photoCashKey, ocrTradePlan, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
+import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto } from '../tradePhoto';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
+import TradeMergeAsk from './TradeMergeAsk';
 import { platformOf, brokerAppOf, writeBrokerApp, openBrokerApp, localStore, allBrokerApps, appsForPlatform, addCustomApp, removeCustomApp, BROKER_NAME_MAX } from '../brokerApps';
 
 const KIND_LABEL = {
@@ -467,8 +468,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     goAccount(pid, g.idx, { ...q, unknown: 0 }, acctOfPhoto(q.photos[g.idx[0]].lines, photoAcctsOf(portfoliosRef.current)).tail);
   };
 
-  // 이 계좌의 사진(글자 인식 결과) → 잔고·예수금·분배금·매매·과표 — files = 프로그램이 잔고 표를 못 찾을 때 AI로 넘길 사진
-  const processPhotos = (photos, unknown0, files) => {
+  // 이 계좌의 사진(글자 인식 결과) → 잔고·예수금·분배금·매매·과표 — files = 프로그램이 잔고 표를 못 찾을 때 AI로 넘길 사진 ·
+  // merge = 겹쳐 찍은 주문내역의 겹친 줄(확인 창에서 고른 것 — 'once' | 'all' · 없으면 겹친 줄이 있을 때 먼저 묻는다)
+  const processPhotos = (photos, unknown0, files, merge) => {
     const n = Math.max(1, photos.length);
     const cands = syncCandidates(itemsRef.current);
     const today = getTodayKST();
@@ -504,8 +506,13 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       // 숫자가 다 보이는 줄이 모두 원화 = 원화 화면(잘린 줄은 원화·외화를 가릴 수 없다) — 「다른 계좌 사진」이 아니라 원화 화면이라고 알린다(사용자 사진 2026-11-26)
       if (!keep.some(h => !h.cut) && krwShots > 0 && !cash && !anyOther) { setRun({ phase: 'error', n, code: 'ocr', msg: `원화 화면입니다 — 사진 속 종목(${krwNames.join('·')})은 찾았지만 넣지 않았습니다. 원화 매입금액은 환율에 따라 바뀌어 달러 원가로 쓸 수 없습니다 — 키움 해외잔고에서 「원화」 버튼을 눌러 「외화」로 바꾼 화면을 찍어 올려 주세요.` }); return; }
     }
+    // 겹쳐 찍은 주문내역 사진(두 장 이상에서 한 번만 센 줄)이면 아무것도 넣기 전에 날짜별 매매가 맞는지 묻는다(사용자 요청 2026-12-14).
+    if (!merge && acctNow()) {
+      const ask = tradeMergeAsk(acctNow(), others.filter(o => o.trades).map(o => o.trades), closeOfMap(shmRef.current));
+      if (ask) { setRun({ phase: 'tradeask', n, ask, again: { photos, unknown: unknown0, files } }); return; }
+    }
     // 분배금·매매는 잔고보다 먼저 넣는다(매매가 같은 묶음의 잔고 사진 수량을 기준으로 빠진 것만 넣고, 그 뒤 잔고가 표를 사진대로 맞춘다).
-    const extra = anyOther ? applyOthers(others, holds, today) : null;
+    const extra = anyOther ? applyOthers(others, holds, today, merge || 'once') : null;
     // 프로그램이 잔고 표를 못 찾았으면 AI(2순위)로 — 쓸 수 있을 때만(관리자 · 내 Gemini 키). 사용자 확정 2026-11-26: 사진은 OCR 1순위 · AI 2순위.
     const cashPlan = planCashSync(cash, itemsRef.current, usd ? {} : { kr: true, newId: generateId() });
     if (holds.length === 0 && (cashPlan || extra)) {
@@ -521,6 +528,10 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     applyHoldText(uniq.map(ocrHoldLine).join('\n'), n, '프로그램 글자 인식(AI 없이)', { bad: uniq.filter(ocrHoldBad), unknown, krwShots, cashPlan, ...(extra || {}) });
   };
   processRef.current = processPhotos;
+  const answerMerge = (mode) => {
+    const a = run.phase === 'tradeask' ? run.again : null;
+    if (a) processPhotos(a.photos, a.unknown, a.files, mode);
+  };
 
   // ── 잔고·예수금 밖의 사진(src/photoRoute.ts) — 바로 넣고 결과(run.ocr.div · run.ocr.trade)를 돌려준다 ──
   // 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창과 같은 ocrTradePlan · 예수금은 바꾸지 않음 · 같은 묶음의 잔고 사진 = 기준 수량).
@@ -552,7 +563,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const ids = new Set(todo.map(x => x.i));
     return plan.map((r, i) => (ids.has(i) ? { ...r, done: true } : r));
   };
-  const applyOthers = (others, holds, today) => {
+  const applyOthers = (others, holds, today, merge) => {
     const acct = acctNow();
     const ex = { div: null, trade: null, taxPlan: null, taxSkip: 0, divNoName: others.filter(o => o.divNoName).length, divSkip: 0, usDiv: null, usDivSkip: 0 };
     const usRows = others.flatMap(o => o.usDivs || []);
@@ -563,14 +574,14 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const per = others.filter(o => o.trades).map(o => o.trades);
     let after = acct;
     if (per.length && acct) {
-      const tp = ocrTradePlan(acct, per, holds, closeOfMap(shmRef.current), { today });
+      const tp = ocrTradePlan(acct, per, holds, closeOfMap(shmRef.current), { today, merge });
       let undo = null;
       if (tp.out.applied > 0 && patchAccount) {
         undo = tradePhotoUndo(acct);
         patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
         after = tp.out.next;
       }
-      ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo };
+      ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo, merge: tp.merge };
     }
     const rows = others.flatMap(o => o.divs);
     if (rows.length) {
@@ -587,7 +598,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const taxOn = !usd && !!acct && !!onTaxEvents && !!onTaxEx && taxCalcOn(acct);
     if (taxLines.length || (ordLines.length && taxOn)) {
       if (taxOn) {
-        const tx = planTaxPhotos(acct, taxLines, ordLines, today);
+        const tx = planTaxPhotos(acct, taxLines, ordLines, today, merge);
         const stocks = tx.stocks.map(t => {
           const next = taxNextEvents(t, after, generateId);
           const exNew = t.exFill.filter(x => x.status === 'fill');
@@ -766,6 +777,10 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
                   className="h-10 px-3 flex items-center gap-1 rounded-xl border border-sky-600/60 bg-sky-950/30 text-sky-100 text-[13.5px] font-semibold hover:bg-sky-900/40 disabled:opacity-40">{acctName(g.id)}에 사진 {g.idx.length}장 넣기<ArrowUpRight size={15} /></button>
               ))}
             </div>
+          )}
+
+          {run.phase === 'tradeask' && !reading && (
+            <TradeMergeAsk ask={run.ask} onOnce={() => answerMerge('once')} onAll={() => answerMerge('all')} onCancel={() => setRun({ phase: 'idle' })} />
           )}
 
           {more && (<>

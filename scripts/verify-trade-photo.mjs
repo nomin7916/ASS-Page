@@ -121,6 +121,15 @@ if (T && U && S) {
     // 같은 사진을 또 올림 → 전부 건너뜀
     const again = run(n);
     eq('#R9 같은 사진 다시 = 모두 「이미 넣은 매매」 · 바꾸지 않음', [again.applied, again.results.map(r => r.status), again.next === n], [0, ['dup', 'dup', 'dup'], true]);
+    eq('#R9b 그날 기록에 줄마다 [수량, 체결가] — 11/17 매수 세 줄(30·20·10)', n.holdingSnapshots.find(s => s.date === '2026-11-17').trades[0].parts, [[30, 7090], [20, 7150], [10, 7200]]);
+    // 11/17 줄 하나(30주)를 더 찍은 사진만 다시 올림 → 이미 넣은 줄 · 줄이 하나 더 있는 사진(10주 한 줄 추가) → 새 줄만
+    const one = run(n, [`매매 | 11-17 | 0177R0 | ${NAME} | 매수 | 30 | 7,090`].join('\n'));
+    const more = run(n, [...PHOTO.split('\n').filter(l => /11-17/.test(l)), `매매 | 11-17 | 0177R0 | ${NAME} | 매수 | 10 | 7,200`].join('\n'));
+    const m17 = more.results[0];
+    eq('#R9c 나눠 올린 사진 — 이미 넣은 줄만이면 「이미 넣은 매매」 · 줄이 하나 늘면 그 줄(10주)만 넣는다', [one.results[0].status, m17.status, m17.qty, m17.already, live(more.next).quantity], ['dup', 'ok', 10, 3, 10910]);
+    eq('#R9d 이미 넣은 줄 빼기 — 수량·체결가가 같은 줄 하나씩 · 체결가가 없는 쪽은 수량만', [T.leftParts([[10, 100], [10, 100], [5, 0]], [[10, 100], [5, 90]]), T.leftParts([[10, 100]], [[10, 101]])], [[[10, 100]], [[10, 100]]]);
+    const legacy = { ...n, holdingSnapshots: n.holdingSnapshots.map(s => (s.trades ? { ...s, trades: s.trades.map(({ parts, ...t }) => t) } : s)) };
+    eq('#R9e 줄마다 기록이 없는 예전 기록 — 종전대로 같은 수량이면 「이미 넣은 매매」', run(legacy).results.map(r => r.status), ['dup', 'dup', 'dup']);
     // 예수금 체크
     const c = run(p0, PHOTO, { cashOn: true });
     eq('#R10 예수금 체크: 2,534 − 427,700 − 34,800 + 374,500', [c.next.portfolio[0].depositAmount, c.cash], [2534 - 427700 - 34800 + 374500, { before: 2534, after: 2534 - 427700 - 34800 + 374500 }]);

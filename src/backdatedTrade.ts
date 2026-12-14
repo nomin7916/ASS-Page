@@ -182,6 +182,7 @@ export const planBackdatedTrade = (p: any, args: any): any => {
 
   return {
     ok: true, accountType, date, key, kind, usd, baseIndex, mode, moveAvailable, src: args.src === 'photo' ? 'photo' : 'hand',
+    parts: args.src === 'photo' && Array.isArray(args.parts) && args.parts.length ? args.parts.map((x: any) => [num(x[0]), num(x[1])]) : undefined,
     side: dq > 0 ? 'buy' : 'sell',
     oldQty, newQty, dq, price, amount, oldCost, newCost, dc, realized,
     avgBefore: oldQty > 0 ? oldCost / oldQty : 0,
@@ -236,7 +237,9 @@ export const applyBackdatedTrade = (p: any, plan: any, baseItems: any[]): any =>
     if (items !== s.items) snaps[st.snapIdx] = { ...s, items };
   }
   // 그날 기록에 매매 한 건을 남긴다(trades) — 같은 주문내역 사진을 다시 올려도 두 번 넣지 않는다(tradePhoto 중복 판정).
-  const rec = { k: plan.key, side: plan.side, qty: Math.abs(plan.dq), price: plan.price, src: plan.src || 'hand' };
+  // parts = 사진의 줄마다 [수량, 체결가](사진으로 넣은 매매만) — 나눠 올린 사진의 겹친 줄을 다시 넣지 않으려고.
+  const rec: any = { k: plan.key, side: plan.side, qty: Math.abs(plan.dq), price: plan.price, src: plan.src || 'hand' };
+  if (Array.isArray(plan.parts) && plan.parts.length) rec.parts = plan.parts;
   const idx = snaps.findIndex((s: any) => s && s.date === plan.date);
   if (idx >= 0) {
     const prevTrades = Array.isArray(snaps[idx].trades) ? snaps[idx].trades : [];

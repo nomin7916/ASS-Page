@@ -6,7 +6,7 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotos, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, taxExFills } from './taxCalcPaste.ts';
@@ -61,20 +61,39 @@ export function otherPhotoOf(lines: any[], cands: { code: string; name: string }
 export function closeOfMap(shm: any): (code: string, date: string) => number {
   return (code, date) => { const m = shm && shm[code]; const v = m ? m[date] : 0; return Number(v && typeof v === 'object' ? v.close : v) || 0; };
 }
-export function ocrTradePlan(acct: any, perTrades: any[][], holds: any[], closeOf: (code: string, date: string) => number, o: { today: string; cashOn?: boolean }) {
+// merge = 겹쳐 찍은 사진의 겹친 줄 — 'once'(한 번 · 기본) | 'all'(따로 — 확인 창에서 「따로 세기」) · 반환 merge = 겹친 자리(결과에 표시).
+export function ocrTradePlan(acct: any, perTrades: any[][], holds: any[], closeOf: (code: string, date: string) => number, o: { today: string; cashOn?: boolean; merge?: 'once' | 'all' }) {
   const cands = syncCandidates((acct && acct.portfolio) || []);
-  const { okText, checks } = splitOcrTrades(checkOcrTrades(guessOcrCodes(mergeOcrPhotos(perTrades), cands, closeOf), closeOf));
+  const merge = mergeOcrPhotosInfo(perTrades, o.merge || 'once');
+  const { okText, checks } = splitOcrTrades(checkOcrTrades(guessOcrCodes(merge.trades, cands, closeOf), closeOf));
   const groups = groupTrades(parseTradeText(okText, o.today).rows);
   const goodHolds = (holds || []).filter(h => !ocrHoldBad(h));
   const anc = goodHolds.length ? anchorToHoldings(acct, groups, goodHolds) : { apply: groups, skipped: [], anchors: [] };
-  const opts = { accountType: (acct && acct.accountType) || 'portfolio', cashOn: !!o.cashOn, today: o.today };
+  const opts = { accountType: (acct && acct.accountType) || 'portfolio', cashOn: !!o.cashOn, today: o.today, anchored: goodHolds.length > 0 };
   const out = runTradePhoto(acct, anc.apply, opts);
   const extra = [
     ...anc.skipped.map(x => skippedResult(x.g, x.status, x.itemName)),
     ...checks.map(t => skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name)),
   ];
   const results = [...out.results, ...extra].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-  return { apply: anc.apply, opts, out: { ...out, results }, checks, anchors: anc.anchors };
+  return { apply: anc.apply, opts, out: { ...out, results }, checks, anchors: anc.anchors, merge: { mode: o.merge || 'once', seams: merge.seams.flatMap(x => x.rows), doubts: merge.doubts } };
+}
+
+// 겹쳐 찍은 주문내역 사진 — 넣기 전에 날짜별 매매가 맞는지 묻는다(사용자 요청 2026-12-14 「그 날짜에는 몇 개를 매도·매수했다, 맞느냐」).
+// 사진 두 장 이상에서 한 번만 센 줄(겹친 자리 seams · 다른 사진의 똑같은 줄 doubts)이 있을 때만 — 없으면 null(바로 넣기).
+// days = 한 번만 센 날짜별 매매 · alt = 따로 셀 때 · 줄 이름은 이 계좌 종목으로(이름 없는 체결 = 그날 종가로 찾은 종목).
+export function tradeMergeAsk(acct: any, perTrades: any[][], closeOf: (code: string, date: string) => number) {
+  const once = mergeOcrPhotosInfo(perTrades, 'once');
+  if (once.photos < 2 || (once.seams.length === 0 && once.doubts.length === 0)) return null;
+  const cands = syncCandidates((acct && acct.portfolio) || []);
+  const fix = (ts: any[]) => guessOcrCodes(ts, cands, closeOf);
+  return {
+    photos: once.photos,
+    days: ocrTradeDays(fix(once.trades)),
+    alt: ocrTradeDays(fix(mergeOcrPhotosInfo(perTrades, 'all').trades)),
+    seams: fix(once.seams.flatMap(x => x.rows)),
+    doubts: fix(once.doubts),
+  };
 }
 
 // ── 분배금 입금 → 분배금 현황(이 계좌 국내 종목) ──
@@ -145,8 +164,8 @@ export function taxPrevQty(acct: any, date: string, code: string): number {
 }
 // 한 종목 — 그 종목의 과세 화면 + 같은 묶음의 주문·체결내역(그 종목 체결만 — ocrTaxRead) → 계산기 머리 카메라와 같은 계획.
 // 규칙도 같다: 이미 매매가 있는 날은 새 행을 넣지 않고 · 같은 날·같은 수량 행은 빈 단가·과표만 · 과표 줄은 그날 행의 빈 과표만 · 배당 과표는 빈 달만.
-export function taxPlanFor(acct: any, stock: { code: string; name: string }, perLines: any[][], today: string) {
-  const ocr = ocrTaxRead(perLines, stock, today);
+export function taxPlanFor(acct: any, stock: { code: string; name: string }, perLines: any[][], today: string, merge: 'once' | 'all' = 'once') {
+  const ocr = ocrTaxRead(perLines, stock, today, merge);
   const before = ((((acct && acct.taxBaseHistory) || {})[stock.code] || {}).events) || [];
   const parsed = parseTaxCalcPaste(ocr.okText, today);
   const plan = planTaxCalcPaste(parsed, before);
@@ -159,7 +178,7 @@ export function taxPlanFor(acct: any, stock: { code: string; name: string }, per
 // 묶음 전체 — 과세 화면을 종목마다 모아 계획 · 종목을 못 찾은 화면 수(unknown).
 // 주문·체결내역만 있는 종목도 그 종목 계산기 매매로(사용자 요청 2026-12-03 「과표 계산기에 매수 수량과 평균 단가를 기입하기 위한 사진도」) —
 // 종목 = 체결 줄의 이름(행 칸 또는 화면 제목)이 이 계좌 국내 종목과 맞은 것 · 그 종목 체결이 든 사진만 읽는다(과표기준가는 빈 칸 — 과세 화면을 함께 넣으면 채움).
-export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][], today: string) {
+export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][], today: string, merge: 'once' | 'all' = 'once') {
   const cands = divCandsOf(acct).map(c => ({ code: c.code, name: c.name }));
   const by = new Map<string, { stock: { code: string; name: string }; lines: any[][] }>();
   let unknown = 0;
@@ -182,8 +201,8 @@ export function planTaxPhotos(acct: any, taxLines: any[][], orderLines: any[][],
   }
   return {
     stocks: [
-      ...[...by.values()].map(g => taxPlanFor(acct, g.stock, [...g.lines, ...(orderLines || [])], today)),
-      ...[...ord.values()].map(g => taxPlanFor(acct, g.stock, g.lines, today)),
+      ...[...by.values()].map(g => taxPlanFor(acct, g.stock, [...g.lines, ...(orderLines || [])], today, merge)),
+      ...[...ord.values()].map(g => taxPlanFor(acct, g.stock, g.lines, today, merge)),
     ],
     unknown,
   };
