@@ -1,7 +1,8 @@
 // @ts-nocheck
 // 휴대폰 화면 종목 차트 화면(사용자 영상 2026-12-03 — M-STOCK 잔고 → 종목 → 「차트」처럼). 잔고 줄을 펼친 칸의 「차트」 단추로 연다.
-// 봉·거래량·이동평균·평균단가·현재가·보이는 구간 최고/최저(현재가 대비 %)·매수·매도 깃발(매매 가격 자리) ·
-// 일·주·월 · 끌어서 옮기기 · 두 손가락 벌리기/모으기 · + − · 깃발 켜기/끄기 · 깃발을 누르면 일자·수량·가격.
+// 봉·거래량·이동평균·평균단가·현재가·보이는 구간 최고/최저(키움처럼 기준가 대비 % · 최저엔 고점 대비 % — 기준가 = 오른쪽 끝이 마지막 봉이면 현재가,
+//   옛날 쪽으로 옮기면 보이는 마지막 봉 종가 = 오른쪽 가격표 · 사용자 요청 2026-12-14)·매수·매도 깃발(매매 가격 자리) ·
+// 일·주·월 · 끌어서 옮기기 · 두 손가락 벌리기/모으기 · + − · 깃발 켜기/끄기 · 깃발을 누르면 일자·수량·가격·현재가 대비 수익률·손익(pop.now = 현재가).
 // 십자선(사용자 영상 2026-12-03 둘째 — M-STOCK 차트를 누르면 그날 값): 누르면 그날 · 꾹 누르거나 십자선이 있을 때 끌면 날을 따라 옮기고
 //   날이 바뀔 때마다 손끝 진동 · 창 = 날짜 · 시가·고가·저가·종가(앞 봉 종가 대비 색 · 종가 아래 %)·거래량(사용자 요청 2026-12-03 셋째) ·
 //   종가만 있는 봉은 시가·고가·저가 「-」(자료 전체가 종가뿐이면 그 줄 없음) · 켜 둔 이동평균 값 · ✕로 닫으면 끌기 = 차트 옮기기.
@@ -12,7 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Plus, Minus, Flag, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly } from '../watchlistChart';
+import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf } from '../mobileView';
 import { useMobileChartMa } from '../hooks/useMobileView';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
@@ -71,6 +72,13 @@ function haptic() {
 
 // 긴 숫자(주봉 거래량 10,808,983 등)는 눈금 칸 폭에 맞춰 글자를 줄인다(숫자 한 자 ≈ 0.58em).
 const fitFs = (t, base) => Math.min(base, (AX - 12) / (String(t).length * 0.58));
+// 글 폭 어림(px) — 한글·화살표 1em · 숫자·영문 0.6em · 점·쉼표·빈칸 0.3em · 괄호 0.35em · % 0.85em(최고·최저 글이 그림 밖으로 나가지 않게)
+const textW = (t, fs) => {
+  let w = 0;
+  for (const ch of String(t)) w += /[가-힣←→]/.test(ch) ? 1 : /[.,:\s·]/.test(ch) ? 0.3 : /[()]/.test(ch) ? 0.35 : ch === '%' ? 0.85 : 0.6;
+  return w * fs * 1.05;
+};
+const BTN_RIGHT = 122;   // 왼쪽 아래 + − 깃발 단추 칸의 오른쪽 끝(최저 글이 단추 밑으로 들어가지 않게)
 // 오른쪽 눈금 칸의 가격표(왼쪽 뾰족) — M-STOCK처럼 평균단가 = 파란 두 줄 · 현재가 = 빨강/파랑 두 줄.
 function AxisTag({ x, y, lines, bg, fg = '#ffffff' }) {
   const h = lines.length > 1 ? 30 : 18;
@@ -137,6 +145,9 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const px = (v) => fmtWatchPrice(market, market === 'kr' ? Math.round(v) : v);
   const tickText = (v) => (market === 'us' ? FMT_USD.format(v) : FMT_INT.format(Math.round(v)));
   const cur = price > 0 ? price : n ? candles[n - 1].c : 0;
+  // 최고·최저 % 기준가(키움 차트처럼 — 오른쪽 끝이 마지막 봉이면 현재가 · 옛날 쪽으로 옮기면 보이는 마지막 봉 종가, 오른쪽 가격표도 그 값)
+  const atEnd = end >= n;
+  const ref = chartRefPrice(candles, end, cur);
   const tone = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
 
   // ── 그림 좌표 ──
@@ -280,16 +291,18 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
     if (dragged.current) return;
     const box = boxRef.current?.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    setPop({ t: { ...t, s: { market } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0 });
+    setPop({ t: { ...t, s: { market } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now: cur });
   };
 
   const labelOf = unit === 'day' ? dayLabel : monLabel;
   const labelStep = Math.max(1, Math.ceil(66 / Math.max(sw, 0.1)));
   const g = geom;
-  const pct = (v) => (v > 0 && cur > 0 ? `${FMT_PCT.format((cur / v - 1) * 100)}%` : '');
+  const sPct = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${FMT_PCT.format(v)}%`);
+  const tagV = atEnd ? cur : ref;
+  const tagChg = atEnd ? chg : candleChange(candles, end - 1);
   let avgY = null, priceY = null;
   if (g && showAvg && avg > 0 && g.pin === '') avgY = g.yOf(avg);
-  if (g && cur > 0 && cur <= g.vTop && cur >= g.vBot) priceY = g.yOf(cur);
+  if (g && tagV > 0 && tagV <= g.vTop && tagV >= g.vBot) priceY = g.yOf(tagV);
   if (avgY != null && priceY != null && Math.abs(avgY - priceY) < 32) priceY = priceY >= avgY ? avgY + 32 : avgY - 32;
 
   // 십자선 — 보이는 구간 안의 봉만
@@ -403,23 +416,40 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <TradeMarkShape key={t.key} cx={xOf(t.i)} cy={g.yOf(t.y)} side={t.m.side} onPick={(el) => pick(t, el)} />
             ))}
 
-            {/* 보이는 구간 최고·최저 — 값(날짜), 현재가 대비 % */}
-            {g.ext && [['hi', g.ext.hi, C.up], ['lo', g.ext.lo, C.down]].map(([kd, e, col]) => {
-              const x = xOf(e.i);
-              const y = kd === 'hi' ? g.yOf(e.v) - 8 : g.yOf(e.v) + 16;
-              const right = x < plotW * 0.55;
-              const body = (
-                <>
-                  <tspan fontWeight={700}>{px(e.v)}</tspan>
-                  <tspan>{`(${ymd(candles[e.i].d)}), ${pct(e.v)}`}</tspan>
-                </>
-              );
-              return (
-                <text key={kd} x={right ? x + 2 : x - 2} y={y} textAnchor={right ? 'start' : 'end'} fill={col} fontSize={11} pointerEvents="none">
-                  {right ? <><tspan>← </tspan>{body}</> : <>{body}<tspan> →</tspan></>}
-                </text>
-              );
-            })}
+            {/* 보이는 구간 최고·최저(키움 차트처럼 — 사용자 요청 2026-12-14): 최고 값(날짜), 기준가 대비 % · 최저 값(날짜), 기준가 대비 % · 고점 대비 %(최고점에서 최저점까지)
+                기준가 = ref(오른쪽 끝이 마지막 봉이면 현재가 · 옮겼으면 보이는 마지막 봉 종가) · 글이 그림 밖·단추 밑으로 가지 않게 자리·크기를 고른다 */}
+            {g.ext && (() => {
+              const rt = extremeRates(g.ext.hi.v, g.ext.lo.v, ref);
+              return [['hi', g.ext.hi, C.up], ['lo', g.ext.lo, C.down]].map(([kd, e, col]) => {
+                const x = xOf(e.i);
+                const y = kd === 'hi' ? g.yOf(e.v) - 8 : g.yOf(e.v) + 16;
+                const head = kd === 'hi' ? '최고 ' : '최저 ';
+                const val = px(e.v);
+                const tail = `(${ymd(candles[e.i].d)}), ${sPct(kd === 'hi' ? rt.hi : rt.lo)}`;
+                const drop = kd === 'lo' && rt.drop != null && e.i !== g.ext.hi.i ? `고점 대비 ${sPct(rt.drop)}` : '';
+                const minX = kd === 'lo' && y > priceBottom - 46 ? BTN_RIGHT : 4, maxX = plotW - 4, room = maxX - minX;
+                // 한 줄에 들어가면 한 줄 · 아니면 「고점 대비」를 아랫줄로 · 그래도 넓으면 글자를 줄인다(9까지)
+                let fs = 11, two = false;
+                const lineW = (f) => (two ? Math.max(textW(head + val + tail, f), textW(drop, f)) : textW(head + val + tail + (drop ? ` · ${drop}` : ''), f)) + textW('← ', f);
+                if (drop && lineW(fs) > room) two = true;
+                if (lineW(fs) > room) fs = Math.max(9, fs * room / lineW(fs));
+                const aw = textW('← ', fs), w = lineW(fs) - aw;
+                const rightOk = x + 2 >= minX && x + 2 + w + aw <= maxX, leftOk = x - 2 - w - aw >= minX;
+                const side = x < plotW * 0.55 ? (rightOk ? 'r' : leftOk ? 'l' : 'c') : (leftOk ? 'l' : rightOk ? 'r' : 'c');
+                const tx = side === 'r' ? x + 2 : side === 'l' ? x - 2 : Math.max(minX, Math.min(maxX - w, x - w / 2));
+                const anchor = side === 'l' ? 'end' : 'start';
+                return (
+                  <g key={kd} fill={col} fontSize={fs} pointerEvents="none">
+                    <text x={tx} y={y} textAnchor={anchor}>
+                      {side === 'r' && <tspan>← </tspan>}
+                      <tspan>{head}</tspan><tspan fontWeight={700}>{val}</tspan><tspan>{tail}{drop && !two ? ` · ${drop}` : ''}</tspan>
+                      {side === 'l' && <tspan> →</tspan>}
+                    </text>
+                    {two && <text x={side === 'r' ? tx + aw : side === 'l' ? tx - aw : tx} y={y + fs + 1} textAnchor={anchor}>{drop}</text>}
+                  </g>
+                );
+              });
+            })()}
 
             {/* 오른쪽 가격표 */}
             {avgY != null && <AxisTag x={plotW} y={avgY} lines={['평균단가', px(avg)]} bg={AVG_BG} />}
@@ -427,7 +457,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <AxisTag x={plotW} y={g.pin === 'top' ? priceTop + 17 : priceBottom - 17} lines={[`평균단가 ${g.pin === 'top' ? '▲' : '▼'}`, px(avg)]} bg={AVG_BG} />
             )}
             {priceY != null && (
-              <AxisTag x={plotW} y={Math.max(priceTop + 15, Math.min(priceBottom - 15, priceY))} lines={chg != null && Number.isFinite(chg) ? [tickText(cur), `${FMT_PCT.format(chg)}%`] : [tickText(cur)]} bg={chg > 0 ? C.up : chg < 0 ? C.down : '#52525b'} />
+              <AxisTag x={plotW} y={Math.max(priceTop + 15, Math.min(priceBottom - 15, priceY))} lines={tagChg != null && Number.isFinite(tagChg) ? [tickText(tagV), `${FMT_PCT.format(tagChg)}%`] : [tickText(tagV)]} bg={tagChg > 0 ? C.up : tagChg < 0 ? C.down : '#52525b'} />
             )}
 
             {/* 거래량 */}

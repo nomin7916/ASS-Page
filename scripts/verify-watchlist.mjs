@@ -1625,6 +1625,17 @@ if (C) {
     JSON.stringify([C.candleTradeDots(K, KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose]), C.candleTradeDots(C.groupCandles(K, 'week'), KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px)])]),
     JSON.stringify([[[1, 'b', 120, 11512, 11512, false], [3, 'b', 80, 10800, 10000, false], [4, 'b', 30, 11250, 10000, false], [5, 's', 50, 12000, 12000, false]],
       [[0, 'b', 120, 11512, 11512], [1, 'b', 80, 10800, 10000], [2, 'b', 30, 11250, 10000], [2, 's', 50, 12000, 12000]]]));
+  // 키움 차트처럼(사용자 요청 2026-12-14): 최고·최저 % = 기준가(오른쪽 끝이 마지막 봉이면 현재가 · 옮기면 보이는 마지막 종가) 대비 · 최저엔 고점 대비 %
+  eq('#T16l 기준가 — 끝까지 보이면 현재가(없으면 마지막 종가) · 옮기면 보이는 마지막 봉 종가 · 최고·최저 %(키움 393.88→270.07 = -31.43% · 262.07→270.07 = 3.05%) · 고점 대비 저점',
+    JSON.stringify([C.chartRefPrice(K, 6, 11500), C.chartRefPrice(K, 6, 0), C.chartRefPrice(K, 4, 11500), C.chartRefPrice(K, 99, 11500), C.chartRefPrice([], 3, 5), C.chartRefPrice(K, 0, 5),
+      C.extremeRates(393.88, 262.07, 270.07), C.extremeRates(8060, 5580, 5855), C.extremeRates(408.61, 262.73, 295.16), C.extremeRates(0, 5, 6)]),
+    JSON.stringify([11500, 11440, 10890, 11500, 0, 0,
+      { hi: -31.43, lo: 3.05, drop: -33.46 }, { hi: -27.36, lo: 4.93, drop: -30.77 }, { hi: -27.76, lo: 12.34, drop: -35.7 }, { hi: null, lo: 20, drop: null }]));
+  // 매수·매도 깃발의 지금 손익(사용자 요청 2026-12-14): 매수 = (현재가 − 산 값) · 매도 = (판 값 − 현재가)
+  eq('#T16m 깃발 손익 — 매수 662주 6,474 → 현재 5,855 = -9.56% · -409,778원 · 매도는 판 뒤 내렸으면 수익 · 값이 없으면 null',
+    JSON.stringify([C.tradeMarkPnl('b', 6474, 662, 5855), C.tradeMarkPnl('s', 6474, 662, 5855), C.tradeMarkPnl('b', 262.07, 3, 270.07), C.tradeMarkPnl('s', 100, 2, 110),
+      C.tradeMarkPnl('b', 0, 5, 10), C.tradeMarkPnl('b', 10, 0, 12), C.tradeMarkPnl('x', 10, 1, 12), C.tradeMarkPnl('b', 10, 1, null)]),
+    JSON.stringify([{ pct: -9.56, amt: -409778 }, { pct: 9.56, amt: 409778 }, { pct: 3.05, amt: 24 }, { pct: -10, amt: -20 }, null, null, null, null]));
   eq('#T16f 손상 입력에도 던지지 않음', JSON.stringify([C.parseFchartCandles(null), C.parseYahooCandles({}), C.candlesFromCloses('x'), C.groupCandles(null, 'week'), C.candleMA(null, 5), C.candleTradeDots(null, null), C.candleExtremes([], 0, 0)]),
     JSON.stringify([[], [], [], [], [], [], null]));
   // 그날의 실제 가격(사용자 요구 2026-12-03 — 수정주가 말고 매일의 실제 종가): 수정주가 봉 × (실제 종가 ÷ 수정 종가)
@@ -1662,7 +1673,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1687,6 +1698,13 @@ if (C) {
     && /import \{ MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf \} from '\.\.\/mobileView';/.test(MSC)
     && /import \{ useMobileChartMa \} from '\.\.\/hooks\/useMobileView';/.test(MSC)
     && !/MA_PERIODS|MA_DARK|MA_LIGHT/.test(MSC));
+  ok('#T18d 최고·최저 글 = 키움처럼 — 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 최저에 「고점 대비」 · 매매 창에 현재가(pop.now)',
+    /const atEnd = end >= n;\s*\n\s*const ref = chartRefPrice\(candles, end, cur\);/.test(MSC) && /const tagV = atEnd \? cur : ref;/.test(MSC)
+    && /const tagChg = atEnd \? chg : candleChange\(candles, end - 1\);/.test(MSC) && /const rt = extremeRates\(g\.ext\.hi\.v, g\.ext\.lo\.v, ref\);/.test(MSC)
+    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /\{two && <text /.test(MSC) && /lines=\{tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
+    && /, now: cur \}\);/.test(MSC) && /const pnl = tradeMarkPnl\(m\.side, t\.px, m\.qty, pop\.now\);/.test(TMK)
+    && /import \{ tradeMarkPnl \} from '\.\.\/watchlistChart';/.test(TMK) && /\{pnl && mk !== 'fund' && row\('손익', fmtMarkAmt\(mk, pnl\.amt\), '', pnlCls\)\}/.test(TMK)
+    && /, now: tradeNow\(t\.idx\) \}\);/.test(PCT) && /setMarkPop\(\{ t, x: [^\n]*, now \}\);/.test(stripComments(CH)));
   ok('#T19 매매 창 = M-STOCK 모양(「일자 : …」 · 수량 소수 둘째 자리 · 국내 가격 원 단위) · 계좌 줄은 여러 계좌 차트만(계좌 차트는 acct={false})',
     /minimumFractionDigits: 2, maximumFractionDigits: 4/.test(TMK) && /\{acct && row\('계좌', m\.accts\.join\(', '\)\)\}/.test(TMK)
     && /t\.s\.market === 'kr' \? Math\.round\(t\.px\) : t\.px/.test(TMK) && /<span className="text-gray-200">\{label\} : <\/span>/.test(TMK)

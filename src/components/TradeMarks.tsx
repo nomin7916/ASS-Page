@@ -2,10 +2,11 @@
 // 매수·매도 표시(사용자 요청 2026-12-02 — 증권사 차트처럼 매수 ▲(빨강)·매도 ▼(파랑), 누르면 일자·수량·가격·계좌).
 // 종목 차트 창(StockChartWindow)·계좌 수익률 차트(PortfolioChart — 비교 종목)·휴대폰 화면 종목 차트(MobileStockChart)가 함께 쓴다 — 모양·창을 한 곳에.
 // 모양·창은 M-STOCK 차트와 같게(사용자 사진 2026-12-03): 둥근 깃발 + 흰 화살표(↑ 매수 · ↓ 매도) · 검은 창에 「매도 / 일자 : … / 수량 : 800.00주 / 가격 : 6,795」.
-// pop = { t: { m(placeTradeMarks 한 점), px, byClose, s: { market } }, x, y(차트 상자 안 좌표) } · acct = 계좌 줄(여러 계좌를 모아 보는 차트만).
+// pop = { t: { m(placeTradeMarks 한 점), px, byClose, s: { market } }, x, y(차트 상자 안 좌표), now(현재가 — 있으면 수익률·손익 줄) } · acct = 계좌 줄(여러 계좌를 모아 보는 차트만).
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { fmtWatchPrice } from '../watchlistQuote';
+import { tradeMarkPnl } from '../watchlistChart';
 
 // ⚠️ 마우스 누름·놓음·두 번 누름은 여기서 멈춘다(stopPropagation) — 차트의 구간 선택(드래그·시작점 고정)이 같이 시작되지 않게.
 export const MARK_COLOR = { b: '#ef4444', s: '#3b82f6' };
@@ -34,6 +35,12 @@ const fmtMarkDate = (d) => {
   return `${String(d).replace(/-/g, '.')}${Number.isFinite(t) ? ` (${WEEK[new Date(t).getUTCDay()]})` : ''}`;
 };
 const FMT_MARK_QTY = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const FMT_MARK_PCT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const FMT_MARK_WON = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
+const FMT_MARK_USD = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const signOf = (v) => (v > 0 ? '+' : v < 0 ? '-' : '');
+// 손익 금액 — 국내 = 원(정수) · 해외 = 달러 · 펀드는 기준가가 1,000좌당이라 금액을 쓰지 않는다(수익률만).
+const fmtMarkAmt = (market, v) => (market === 'us' ? `${signOf(v)}$${FMT_MARK_USD.format(Math.abs(v))}` : `${signOf(Math.round(v))}${FMT_MARK_WON.format(Math.abs(Math.round(v)))}원`);
 export function TradeMarkPop({ pop, onClose, acct = true }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -57,8 +64,12 @@ export function TradeMarkPop({ pop, onClose, acct = true }) {
     el.style.transform = 'none';
   }, [x, y, pop, buy]);
   const unit = t.s && t.s.market === 'fund' ? '좌' : '주';
-  const row = (label, value, extra) => (
-    <div className="whitespace-nowrap"><span className="text-gray-200">{label} : </span><span className="tabular-nums">{value}</span>{extra ? <span className="ml-1 text-[10px] text-gray-400">{extra}</span> : null}</div>
+  // 지금 손익(사용자 요청 2026-12-14) — pop.now = 현재가(연 차트가 넣는다) · 매도 = 판 값 − 현재가(watchlistChart.tradeMarkPnl).
+  const mk = t.s ? t.s.market : '';
+  const pnl = tradeMarkPnl(m.side, t.px, m.qty, pop.now);
+  const pnlCls = pnl && pnl.pct > 0 ? 'text-red-400' : pnl && pnl.pct < 0 ? 'text-blue-400' : 'text-white';
+  const row = (label, value, extra, cls) => (
+    <div className="whitespace-nowrap"><span className="text-gray-200">{label} : </span><span className={cls ? `tabular-nums font-semibold ${cls}` : 'tabular-nums'}>{value}</span>{extra ? <span className="ml-1 text-[10px] text-gray-400">{extra}</span> : null}</div>
   );
   return (
     <div ref={ref} className="absolute z-20 min-w-[150px] rounded-lg bg-black/85 pl-3.5 pr-2.5 py-2.5 text-[12.5px] leading-[1.6] text-white shadow-xl"
@@ -71,6 +82,8 @@ export function TradeMarkPop({ pop, onClose, acct = true }) {
       {row(m.est ? '기록일' : '일자', fmtMarkDate(m.d))}
       {row('수량', `${FMT_MARK_QTY.format(m.qty)}${unit}`)}
       {t.px > 0 && row('가격', fmtWatchPrice(t.s.market, t.s.market === 'kr' ? Math.round(t.px) : t.px), t.byClose ? '종가' : '')}
+      {pnl && row('수익률', `${signOf(pnl.pct)}${FMT_MARK_PCT.format(Math.abs(pnl.pct))}%`, `현재가 ${fmtWatchPrice(mk, mk === 'kr' ? Math.round(pop.now) : pop.now)}`, pnlCls)}
+      {pnl && mk !== 'fund' && row('손익', fmtMarkAmt(mk, pnl.amt), '', pnlCls)}
       {acct && row('계좌', m.accts.join(', '))}
     </div>
   );

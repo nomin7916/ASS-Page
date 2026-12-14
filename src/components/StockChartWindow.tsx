@@ -1021,7 +1021,9 @@ function StockChartPage() {
                     onPick={(el) => {
                       const box = chartBoxRef.current?.getBoundingClientRect();
                       const r = el.getBoundingClientRect();
-                      setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0 });
+                      const q = quotes[t.s.code];   // 현재가(시세 → 없으면 구간 마지막 종가) — 매매 창의 수익률·손익
+                      const now = q && Number(q.price) > 0 ? Number(q.price) : (t.s.stat.last ? t.s.stat.last[1] : 0);
+                      setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now });
                     }} />} />
               ))}
               {hoverLevels.map((h) => (

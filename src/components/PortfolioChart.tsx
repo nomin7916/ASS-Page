@@ -143,6 +143,12 @@ export default function PortfolioChart({
   );
   const tradeDots = showTrades ? tradeAll : [];
   const tradeMk = (idx) => (isOverseas ? 'us' : detectMarket(compStocks[idx]?.code || '') === 'fund' ? 'fund' : 'kr');
+  // 매매 창의 현재가 = 그 비교 종목의 차트 마지막 종가(사용자 요청 2026-12-14 — 수익률·손익)
+  const tradeNow = (idx) => {
+    const k = `comp${idx + 1}Point`;
+    for (let i = finalChartData.length - 1; i >= 0; i--) { const v = finalChartData[i]?.[k]; if (typeof v === 'number' && v > 0) return v; }
+    return 0;
+  };
 
   const fmtMarkerAmt = (amt) => {
     const a = Math.abs(amt);
@@ -925,7 +931,7 @@ export default function PortfolioChart({
                   onPick={(el) => {
                     const box = chartBoxRef.current?.getBoundingClientRect();
                     const r = el.getBoundingClientRect();
-                    setMarkPop({ t: { ...t, s: { market: tradeMk(t.idx) } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0 });
+                    setMarkPop({ t: { ...t, s: { market: tradeMk(t.idx) } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now: tradeNow(t.idx) });
                   }} />} />
             ))}
             {/* 드래그 구간 선택 — 선택 '밖'을 어둡게 덮고 선택 창만 원본 밝기로 남긴다.

@@ -1415,6 +1415,40 @@ export function candleExtremes(candles: any, from: any, to: any): { hi: { i: num
   return { hi, lo };
 }
 
+/**
+ * 보이는 구간 최고·최저의 기준가(사용자 요청 2026-12-14 — 키움 차트처럼): 오른쪽 끝이 마지막 봉이면 현재가(없으면 마지막 종가) ·
+ * 옛날 쪽으로 옮겼으면 보이는 마지막 봉 종가. end = 보이는 마지막 봉 다음 자리(start + count).
+ */
+export function chartRefPrice(candles: any, end: any, now: any): number {
+  const list: Candle[] = Array.isArray(candles) ? candles : [];
+  const n = list.length, e = Math.floor(Number(end));
+  if (!(n > 0) || !(e >= 1)) return 0;
+  if (e >= n) return Number(now) > 0 ? Number(now) : Number(list[n - 1].c) || 0;
+  return Number(list[e - 1].c) || 0;
+}
+
+/**
+ * 최고·최저 % (키움 「최고 393.88(-31.43%)」·「최저 262.07(3.05%)」와 같은 셈) — hi = 기준가 ÷ 최고 − 1 · lo = 기준가 ÷ 최저 − 1 ·
+ * drop = 최저 ÷ 최고 − 1(최고점에서 최저점까지 — 사용자 요청 2026-12-14). 값이 없으면 null.
+ */
+export function extremeRates(hi: any, lo: any, ref: any): { hi: number | null; lo: number | null; drop: number | null } {
+  const h = Number(hi), l = Number(lo), r = Number(ref);
+  const pct = (a: number, b: number) => (a > 0 && b > 0 ? Math.round((a / b - 1) * 10000) / 100 : null);
+  return { hi: pct(r, h), lo: pct(r, l), drop: pct(l, h) };
+}
+
+/**
+ * 매수·매도 깃발의 지금 손익(사용자 요청 2026-12-14) — 깃발의 평균 가격(같은 날 여러 번이면 가중평균) × 수량을 현재가와 견준다.
+ * 매수 = (현재가 − 산 값) · 매도 = (판 값 − 현재가) — 판 뒤 내렸으면 판 덕에 아낀 돈(수익) · 올랐으면 덜 받은 돈(손실).
+ * pct = 그 차이 ÷ 매매 가격(%) · amt = 차이 × 수량. 값이 없으면 null.
+ */
+export function tradeMarkPnl(side: any, px: any, qty: any, now: any): { pct: number; amt: number } | null {
+  const p = Number(px), q = Number(qty), c = Number(now);
+  if (!(p > 0) || !(c > 0) || !Number.isFinite(q) || q <= 0 || (side !== 'b' && side !== 's')) return null;
+  const d = side === 'b' ? c - p : p - c;
+  return { pct: Math.round((d / p) * 10000) / 100, amt: r6(d * q) };
+}
+
 /** 눈금 = 1·2·2.5·5 × 10ⁿ 간격(약 n칸 — M-STOCK처럼 500·1,000 단위). */
 export function niceTicks(lo: any, hi: any, n: any = 4): number[] {
   const a = Number(lo), b = Number(hi), k = Number(n) > 0 ? Number(n) : 4;
