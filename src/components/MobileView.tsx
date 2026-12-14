@@ -96,13 +96,20 @@ export default function MobileView({
   const pushedRef = useRef(false);
   const ignorePopRef = useRef(false);
   const chartPushedRef = useRef(false);   // 종목 차트 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 차트 → 잔고
+  const chartBackRef = useRef(null);      // 종목 차트 안의 「매매 내역」 창 — 뒤로 가기 = 창 먼저 닫기
   const retPushedRef = useRef(false);     // 「투자수익」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 투자수익 → 대시보드
   const divPushedRef = useRef(false);     // 「분배금」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 계산기 → 분배금 → 대시보드
   const divBackRef = useRef(null);
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
-      if (chartPushedRef.current) { chartPushedRef.current = false; setChartId(''); return; }
+      if (chartPushedRef.current) {
+        if (chartBackRef.current?.()) {
+          try { window.history.pushState(window.history.state, ''); } catch { chartPushedRef.current = false; }
+          return;
+        }
+        chartPushedRef.current = false; setChartId(''); return;
+      }
       if (retPushedRef.current) { retPushedRef.current = false; setRetOpen(false); return; }
       if (divPushedRef.current) {
         if (divBackRef.current?.()) {
@@ -218,6 +225,7 @@ export default function MobileView({
   // 차트 화면의 종목 = 지금 잔고 줄(시세가 바뀌면 현재가·등락률도 따라감) · 줄이 없어지면 닫힘.
   const chartRow = chartId && !showDashboard ? ((detail?.rows || []).find(r => r.id === chartId && chartMarketOf(r)) || null) : null;
   useEffect(() => { if (chartId && !chartRow) closeChart(); }, [chartId, chartRow]);
+  const chartAcct = chartRow ? ((portfolios || []).find((p) => p && p.id === activePortfolioId) || null) : null;   // 매매 내역 = 이 계좌 과표 계산기
   const activeSummary = (portfolioSummaries || []).find(s => s.id === activePortfolioId) || null;
   const activeEval = activeSummary ? activeSummary.currentEval : (activeTotals?.totalEval || 0);
   const activePrincipal = activeSummary ? activeSummary.principal : 0;
@@ -598,7 +606,7 @@ export default function MobileView({
       </div>
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
-          trades={trades} C={C} onClose={closeChart} />
+          trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} />
       )}
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}

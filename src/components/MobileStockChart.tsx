@@ -10,6 +10,7 @@
 // 시세 = fetchWatchCandles — 그날의 실제 가격(국내 = 수정주가 봉을 실제 종가로 되돌림 · 못 받으면 「수정주가」 표시) ·
 //   이 조각의 메모리 10분(브라우저 저장소·Drive·stockHistoryMap 금지) ·
 // 매매 = 앱 탭 activeTrades(PC 계좌 차트와 같은 값) · 평균단가·현재가·등락률 = 잔고 표 값 그대로.
+// 깃발 창의 수량을 누르면 「매매 내역」 창(사용자 요청 2026-12-14 — MobileTradeSheet · 이 계좌 과표 계산기 행 = PC와 같은 값 · 뒤로 가기 = 창 먼저).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Plus, Minus, Flag, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
@@ -17,6 +18,9 @@ import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes,
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf } from '../mobileView';
 import { useMobileChartMa } from '../hooks/useMobileView';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import MobileTradeSheet from './MobileTradeSheet';
+import { taxCalcStocks, buildTaxStockRows } from './KrEtfTaxMatrix';
+import { mobileTradeView, tradeFocusKeys } from '../mobileTrades';
 
 export const MOBILE_CHART_UNITS = [['day', '일'], ['week', '주'], ['month', '월']];
 const AVG_BG = '#1e40af';
@@ -93,7 +97,7 @@ function AxisTag({ x, y, lines, bg, fg = '#ffffff' }) {
   );
 }
 
-export default function MobileStockChart({ code, name, market, avg, price, chg, trades, C, onClose }) {
+export default function MobileStockChart({ code, name, market, avg, price, chg, trades, C, onClose, acct, hideAmounts, backRef }) {
   const key = `${market}:${code}`;
   const [unit, setUnit] = useState('day');
   const [feed, setFeed] = useState(() => { const hit = candleCache.get(key); return hit && Date.now() - hit.at < CACHE_MS ? hit.data : undefined; });
@@ -103,6 +107,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const [pop, setPop] = useState(null);
   const [cross, setCross] = useState(null);   // 십자선 봉 번호(candles 기준) | null
   const [maOpen, setMaOpen] = useState(false);
+  const [trade, setTrade] = useState(null);   // 매매 내역 창 — { m(누른 깃발) } · MobileTradeSheet
   const [ma, setMa] = useMobileChartMa();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const boxRef = useRef(null);
@@ -137,6 +142,23 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const closeOnly = useMemo(() => !!daily && daily.length > 0 && daily.every(candleCloseOnly), [daily]);
   const mas = useMemo(() => ma.map((l) => (l.on ? candleMA(candles, l.n) : null)), [candles, ma]);
   const dots = useMemo(() => candleTradeDots(candles, tradeMarksFor(trades, code, market)), [candles, trades, code, market]);
+  // 매매 내역 = 이 계좌 과표 계산기 행(buildTaxStockRows — PC 계산기와 같은 단일 소스) + 계산기에 없는 깃발 기록(src/mobileTrades.ts)
+  const tradeView = useMemo(() => {
+    if (!trade) return null;
+    let row = null;
+    try {
+      const st = acct && market === 'kr' ? taxCalcStocks(acct).find((s) => String(s.code) === String(code)) : null;
+      row = st ? buildTaxStockRows(acct, [st], [])[0] || null : null;
+    } catch { row = null; }
+    return mobileTradeView(row, tradeMarksFor(trades, code, market), price);
+  }, [trade, acct, code, market, trades, price]);
+  const tradeFocus = useMemo(() => (tradeView ? tradeFocusKeys(tradeView.rows, trade.m) : []), [tradeView, trade]);
+  // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)
+  useEffect(() => {
+    if (!backRef) return undefined;
+    backRef.current = () => { if (trade) { setTrade(null); return true; } return false; };
+    return () => { backRef.current = null; };
+  }, [backRef, trade]);
   const n = candles.length;
   const count = clampCount(view.count, n);
   const end = view.end == null ? n : clampEnd(view.end, count, n);
@@ -551,7 +573,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             })}
           </div>
         )}
-        {pop && <TradeMarkPop pop={pop} onClose={() => setPop(null)} acct={false} />}
+        {pop && <TradeMarkPop pop={pop} onClose={() => setPop(null)} acct={false} onQty={(m) => { setTrade({ m }); setPop(null); }} />}
       </div>
 
       <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '10px 14px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${C.line}` }}>
@@ -562,6 +584,10 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         </div>
       </div>
       {maOpen && <MaSheet lines={ma} setLines={setMa} C={C} onClose={() => setMaOpen(false)} />}
+      {trade && tradeView && (
+        <MobileTradeSheet C={C} name={name} acctName={acct && acct.name ? String(acct.name) : ''} market={market} view={tradeView} focus={tradeFocus}
+          hideAmounts={hideAmounts} onClose={() => setTrade(null)} />
+      )}
     </div>
   );
 }

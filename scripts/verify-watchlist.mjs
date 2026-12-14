@@ -1661,8 +1661,9 @@ if (C) {
   ok('#T17 휴대폰 화면 — 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades · 평균단가·현재가 = 잔고 줄 값 · 뒤로 가기 = 차트 → 잔고',
     /<MobileView\b(?:(?!<[A-Z])[\s\S])*?\btrades=\{activeTrades\}/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
     && /chartMarketOf\(r\) && \(\s*<button type="button" onClick=\{\(\) => openChart\(r\.id\)\}/.test(MV)
-    && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} \/>/.test(MV)
-    && /if \(chartPushedRef\.current\) \{ chartPushedRef\.current = false; setChartId\(''\); return; \}\s*(?:if \(retPushedRef\.current\) \{ retPushedRef\.current = false; setRetOpen\(false\); return; \}\s*)?(?:if \(divPushedRef\.current\) \{[\s\S]{0,300}?divPushedRef\.current = false; setDivOpen\(false\); return;\s*\}\s*)?if \(!pushedRef\.current\) return;/.test(MV)
+    && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} acct=\{chartAcct\} hideAmounts=\{hideAmounts\} backRef=\{chartBackRef\} \/>/.test(MV)
+    && /const chartAcct = chartRow \? \(\(portfolios \|\| \[\]\)\.find\(\(p\) => p && p\.id === activePortfolioId\) \|\| null\) : null;/.test(MV)
+    && /if \(chartPushedRef\.current\) \{\s*if \(chartBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState\(window\.history\.state, ''\); \} catch \{ chartPushedRef\.current = false; \}\s*return;\s*\}\s*chartPushedRef\.current = false; setChartId\(''\); return;\s*\}\s*(?:if \(retPushedRef\.current\) \{ retPushedRef\.current = false; setRetOpen\(false\); return; \}\s*)?(?:if \(divPushedRef\.current\) \{[\s\S]{0,300}?divPushedRef\.current = false; setDivOpen\(false\); return;\s*\}\s*)?if \(!pushedRef\.current\) return;/.test(MV)
     && /r\.kind !== 'stock' \|\| !r\.code \|\| activeAccountType === 'gold' \|\| activeAccountType === 'crypto'/.test(MV));
   ok('#T18 휴대폰 종목 차트 — 일봉 = fetchWatchCandles(국내 fchart 600일을 실제 종가(trend→KIS)로 되돌림 · 못 받으면 수정주가 표시 · 해외 야후 2년 분할 되돌림 · 못 받으면 종가) 메모리에만(브라우저 저장소 없음) · 깃발 = candleTradeDots · 공용 깃발·창(계좌 줄 없음) · 끌기·두 손가락은 그림만(touchAction none)',
     /export async function fetchWatchCandles\(/.test(WQ) && /key: 'stock', code: code\.toUpperCase\(\), count: '600'/.test(WQ) && /parseFchartCandles\(await res\.text\(\)\)/.test(WQ)
@@ -1671,7 +1672,7 @@ if (C) {
     && /fetchWatchCandles\(market, code\)/.test(MSC) && /const candleCache = new Map\(\);/.test(MSC) && !/localStorage|sessionStorage|saveDriveFile/.test(MSC)
     && /const data = d && Array\.isArray\(d\.rows\) && d\.rows\.length >= 2 \? d : null;/.test(MSC) && /const adjusted = !!feed && feed\.basis === 'adjusted';/.test(MSC)
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
-    && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} \/>/.test(MSC)
+    && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
     && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
