@@ -76,24 +76,25 @@ if (M) {
 console.log('\n── 파트② 한 화면(요약 · 달 묶음 · 차례) ──');
 if (M) {
   const marks = [
-    { d: '2026-11-18', side: 'b', qty: 60, px: 7128 },                 // 계산기에 같은 날·같은 방향 → 계산기 줄이 맡음
-    { d: '2026-10-02', side: 'b', qty: 3, px: 6900 },                  // 계산기에 없는 지난 매매 기록 → 'mark' 줄
-    { d: '2026-12-02', side: 's', qty: 5, px: 0, est: true },          // 기록 사이 수량 변화 → 같은 날이어도 따로
+    { d: '2026-11-18', side: 'b', qty: 60, px: 7128 },                 // 계산기에 같은 날·같은 방향
+    { d: '2026-10-02', side: 'b', qty: 3, px: 6900 },                  // 계산기에 없는 지난 매매 기록
+    { d: '2026-12-02', side: 's', qty: 5, px: 0, est: true },          // 기록 사이 수량 변화(짐작)
+    { d: '2026-11-27', side: 's', qty: 393, px: 0, est: true },        // 사용자 사례 — 표를 늦게 고친 날의 짐작 매도
   ];
   const v = M.mobileTradeView(ROW, marks, 7155);
-  ok('#MT8 과표 계산기 행이 있으면 tax · 계산기에 없는 깃발만 덧붙임(같은 날·같은 방향은 빼고 · 수량 변화 깃발은 따로)',
-    v.mode === 'tax' && v.rows.length === 7 && v.rows.filter(r => r.src === 'mark').map(r => r.d).sort().join() === '2026-10-02,2026-12-02'
-    && v.rows.find(r => r.src === 'mark' && r.side === 'b').pnl === 3 * (7150 - 6900));
+  ok('#MT8 과표 계산기 행이 있으면 tax = 계산기 줄만 — 깃발 기록(지난 날짜 기록·수량 변화 짐작)은 덧붙이지 않는다(PC 계산기와 같게 — 사용자 확정 2026-12-14)',
+    v.mode === 'tax' && v.rows.length === 5 && v.rows.every(r => r.src === 'tax' && !r.est) && !v.rows.some(r => r.d === '2026-11-27' || r.d === '2026-10-02')
+    && JSON.stringify(v.rows.map(r => r.key).sort()) === JSON.stringify(M.taxTradeRows(ROW).map(r => r.key).sort()));
   ok('#MT9 최근이 위 · 같은 날은 매도가 위 · 일자 없는 줄은 맨 아래',
-    v.rows.map(r => `${r.d}${r.side}`).join() === '2026-12-05s,2026-12-02s,2026-12-02s,2026-11-20b,2026-11-18b,2026-10-02b,b');
+    v.rows.map(r => `${r.d}${r.side}`).join() === '2026-12-05s,2026-12-02s,2026-11-20b,2026-11-18b,b');
   const ms = v.months;
   ok('#MT10 달 묶음 = 최근 달 먼저 · 그 달 매수·매도 수량 · 실현손익 = 그 달 매도 줄(실현) 합 · 일자 없음은 마지막',
-    ms.map(m => m.ym).join() === '2026-12,2026-11,2026-10,' && ms[0].realized === 9000 && ms[0].sellQty === 45 && ms[1].realized === null && ms[1].buyQty === 100
-    && M.tradeMonthLabel(ms[0].ym) === '2026년 12월' && M.tradeMonthLabel(ms[3].ym) === '일자 없음');
+    ms.map(m => m.ym).join() === '2026-12,2026-11,' && ms[0].realized === 9000 && ms[0].sellQty === 40 && ms[1].realized === null && ms[1].buyQty === 100
+    && M.tradeMonthLabel(ms[0].ym) === '2026년 12월' && M.tradeMonthLabel(ms[2].ym) === '일자 없음');
   const S = v.sum;
-  ok('#MT11 요약 = PC 매수·매도 요약 그대로(실현손익 = sellSummary.profitTotal · 평가손익 = buySummary.profitTotal · 손익 제외 건수 · 보유 = 계좌 수량 · 현재가 = 계산기 현재가) · 매도 건수에 깃발 매도 1건 더함 · 가격 없는 깃발 매도는 평균에 안 섞음',
+  ok('#MT11 요약 = PC 매수·매도 요약 그대로(실현손익 = sellSummary.profitTotal · 평가손익 = buySummary.profitTotal · 손익 제외 건수 · 보유 = 계좌 수량 · 현재가 = 계산기 현재가) · 깃발 매도는 더하지 않음(계산기 줄만 — 사용자 확정 2026-12-14)',
     S.buyCount === 2 && S.buyQty === 100 && S.buyAvg === 7076.8 && S.buyPnl === 7320 && S.buyEval === 715000 && near(S.buyRate, ROW.buySummary.profitRate)
-    && S.sellCount === 2 && S.sellQty === 35 && S.sellAvg === 7300 && S.sellEst === 0 && S.sellExcluded === 1 && S.realized === 9000 && near(S.realizedRate, 9000 / 210000 * 100) && S.sellAvgBasis === 7000 && S.holdQty === 65 && S.now === 7150);
+    && S.sellCount === 1 && S.sellQty === 30 && S.sellAvg === 7300 && S.sellEst === 0 && S.sellExcluded === 1 && S.realized === 9000 && near(S.realizedRate, 9000 / 210000 * 100) && S.sellAvgBasis === 7000 && S.holdQty === 65 && S.now === 7150);
   ok('#MT12 PC 요약 불변식 — 날짜·매입단가 있는 매수 줄 평가손익의 합 = buySummary.profitTotal',
     Math.abs(v.rows.filter(r => r.src === 'tax' && r.side === 'b' && r.d && r.pnl !== null).reduce((a, r) => a + r.pnl, 0) - ROW.buySummary.profitTotal) < 1e-6);
   const v0 = M.mobileTradeView({ ...ROW, sellSummary: { ...ROW.sellSummary, count: 0, profitTotal: 0, profitRate: null } }, [], 7150);
@@ -108,7 +109,7 @@ if (M) {
     && M.markTradeRows([null, { d: 'bad', side: 'b', qty: 1 }, { d: '2026-01-02', side: 'x', qty: 1 }, { d: '2026-01-02', side: 'b', qty: 0 }], 1).length === 0);
   const fk = M.tradeFocusKeys(v.rows, { d: '2026-11-17', date: '2026-11-21', side: 'b' });
   ok('#MT16 누른 깃발의 줄 = 같은 방향 · 기록일 ~ 봉 날짜(주봉 깃발은 그 주 매수 모두)',
-    fk.length === 2 && fk.every(k => v.rows.find(r => r.key === k).side === 'b') && M.tradeFocusKeys(v.rows, { d: '2026-12-02', side: 's' }).length === 2
+    fk.length === 2 && fk.every(k => v.rows.find(r => r.key === k).side === 'b') && M.tradeFocusKeys(v.rows, { d: '2026-12-02', side: 's' }).length === 1
     && M.tradeFocusKeys(v.rows, null).length === 0 && M.tradeFocusKeys(v.rows, { d: '', side: 'b' }).length === 0);
   ok('#MT17 날짜 글 = 「11.18 (수)」 · 일자 없음 = ""', M.tradeDayLabel('2026-11-18') === '11.18 (수)' && M.tradeDayLabel('') === '' && M.tradeDayLabel('x') === '');
 }
@@ -125,8 +126,8 @@ if (M) {
   ok('#MT25 수량 변화 매도 = 종가 평균 단가 · 매도금액 = 수량 × 단가 · pxSrc close', rs[0].px === 10230 && rs[0].amount === 818400 && rs[0].pxSrc === 'close' && rs[0].pxDays === 1
     && rs[1].px === 9920 && rs[1].amount === 843200 && M.markTradeRows(marks, 9920).every(r => r.px === 0 && r.amount === null && r.pxSrc === ''));
   const v = M.mobileTradeView(ROW, marks, 9920, D);
-  ok('#MT26 요약 매도 = PC 1건 + 깃발 2건 · 수량 합 · 평균 = 매도금액 합 ÷ 수량 합(나눠 판 매도의 가중평균) · 실현손익은 PC 그대로',
-    v.sum.sellCount === 3 && v.sum.sellQty === 195 && near(v.sum.sellAvg, (219000 + 818400 + 843200) / 195) && v.sum.sellEst === 2 && v.sum.realized === 9000);
+  ok('#MT26 계산기가 있는 종목 = 계산기 줄·PC 요약 그대로 — 수량 변화 매도(종가 평균)는 덧붙이지 않는다(사용자 확정 2026-12-14 · 「11.27 매도 393주」)',
+    v.mode === 'tax' && v.rows.every(r => r.src === 'tax') && v.sum.sellCount === 1 && v.sum.sellQty === 30 && v.sum.sellAvg === 7300 && v.sum.sellEst === 0 && v.sum.realized === 9000);
   const vm = M.mobileTradeView(null, marks, 9920, D);
   ok('#MT27 계산기 없는 종목도 같은 평균', vm.mode === 'mark' && vm.sum.sellCount === 2 && near(vm.sum.sellAvg, (818400 + 843200) / 165) && vm.sum.sellEst === 2);
   const rec = M.markTradeRows([{ d: '2026-12-02', side: 's', qty: 10, px: 10400 }], 9920, D);

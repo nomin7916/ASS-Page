@@ -142,7 +142,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const closeOnly = useMemo(() => !!daily && daily.length > 0 && daily.every(candleCloseOnly), [daily]);
   const mas = useMemo(() => ma.map((l) => (l.on ? candleMA(candles, l.n) : null)), [candles, ma]);
   const dots = useMemo(() => candleTradeDots(candles, tradeMarksFor(trades, code, market)), [candles, trades, code, market]);
-  // 매매 내역 = 이 계좌 과표 계산기 행(buildTaxStockRows — PC 계산기와 같은 단일 소스) + 계산기에 없는 깃발 기록(src/mobileTrades.ts)
+  // 매매 내역 = 이 계좌 과표 계산기 행만(buildTaxStockRows — PC 계산기와 같은 단일 소스) · 계산기가 없는 종목만 깃발 기록(src/mobileTrades.ts)
   const tradeView = useMemo(() => {
     if (!trade) return null;
     let row = null;

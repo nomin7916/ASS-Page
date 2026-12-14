@@ -983,6 +983,9 @@ export function pickYahooDividend(json: any): any {
 //      덮는 수량만큼 뺀 나머지만 표시한다. 날짜 = 수량이 바뀐 기록일(est) · 매수 가격 = 늘어난 투자금액 ÷ 늘어난 수량(없으면 0 —
 //      창이 그날 종가로 보인다). 매도 가격은 기록에 없어 0 · p = 앞 기록일(그 사이 어느 날 팔았는지 모른다 — 휴대폰 매매 내역이
 //      그 사이 거래일 종가 평균을 매도단가로, mobileTrades.closeAvgPx · 사용자 요청 2026-12-15).
+// ⚠️ 과표 계산기에 날짜 있는 매매가 하나라도 있는 종목(그 계좌)은 ①만 — ②③은 그리지 않는다(사용자 확정 2026-12-14: 휴대폰 깃발·매매 내역 =
+//    PC 과표 계산기 · 계좌 표 수량을 늦게 고치면 ③이 고친 날에 없는 매매를 만든다 — 11.24 매도 400주를 표에 11.27에 넣자 「11.27 매도 393주」가
+//    생겼고 PC 계산기엔 없어 지울 곳도 없었다). 계산기가 없는 종목(해외 등)만 ②③ 그대로.
 // ⚠️ 통화: 해외 = USD · 그 외 = KRW(holdingsFor와 같은 시장 판정 — tradeMarksFor). 이 파일은 import 0.
 export type TradeMark = { d: string; side: 'b' | 's'; qty: number; px: number; acct: string; cur: 'KRW' | 'USD'; est?: 1; p?: string };
 const MAX_MARK_PER_KEY = 400;
@@ -1011,6 +1014,7 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
       m.set(k, e);
     };
     const tbh = p.taxBaseHistory && typeof p.taxBaseHistory === 'object' ? p.taxBaseHistory : {};
+    const taxKeys = new Set<string>();   // 과표 계산기에 날짜 있는 매매가 있는 종목 — ①만
     for (const code of Object.keys(tbh)) {
       const key = holdingKey(code);
       const evs = tbh[code] && Array.isArray(tbh[code].events) ? tbh[code].events : [];
@@ -1018,7 +1022,9 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
         if (!e) continue;
         const ch = holdNum(e.change);
         if (!ch) continue;
-        put(0, key, String(e.date || ''), ch > 0 ? 'b' : 's', Math.abs(ch), holdNum(ch > 0 ? e.purchasePrice : e.sellPrice));
+        const d = String(e.date || '');
+        if (key && ISO_D.test(d)) taxKeys.add(key);
+        put(0, key, d, ch > 0 ? 'b' : 's', Math.abs(ch), holdNum(ch > 0 ? e.purchasePrice : e.sellPrice));
       }
     }
     const snapsAll = (Array.isArray(p.holdingSnapshots) ? p.holdingSnapshots : []).filter((s: any) => s && ISO_D.test(String(s.date)));
@@ -1027,8 +1033,10 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
         if (!t) continue;
         const m = /^(stock|fund)\|c:(.+)$/.exec(String(t.k || ''));
         if (!m) continue;
+        const key = holdingKey(m[2]);
+        if (taxKeys.has(key)) continue;
         const side = t.side === 'buy' ? 'b' : t.side === 'sell' ? 's' : null;
-        if (side) put(1, holdingKey(m[2]), s.date, side, Math.abs(holdNum(t.qty)), holdNum(t.price));
+        if (side) put(1, key, s.date, side, Math.abs(holdNum(t.qty)), holdNum(t.price));
       }
     }
     const rec = new Map<string, { qty: number; px: number }>();
@@ -1071,6 +1079,7 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
       if (baselineDate && s.date <= baselineDate) continue;
       const a = sumOf(prev.items), b = sumOf(s.items);
       for (const key of new Set([...a.keys(), ...b.keys()])) {
+        if (taxKeys.has(key)) continue;
         const x = a.get(key) || { qty: 0, cost: 0 }, y = b.get(key) || { qty: 0, cost: 0 };
         const dq = r6(y.qty - x.qty);
         if (!dq) continue;

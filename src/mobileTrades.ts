@@ -3,12 +3,12 @@
 //   매수 줄 = 매입금액(수량 × 매입단가) · 현재 평가(수량 × 현재가) · 손익 = 평가 − 매입금액 · 수익률 = 손익 ÷ 매입금액 (PC 매수 행과 같은 식)
 //   매도 줄 = PC 실현손익 그대로(row.realized — 최저가 우선 기준단가 · 매입원가 · 주당 차이 · 수익률) · 못 내면 PC와 같은 까닭 글
 //   요약 = PC 매수·매도 요약(buySummary · sellSummary) 그대로 · 달 합계 = 그 달 매도 줄 실현손익의 단순 합
-//   단, 매도 건수·수량·평균 매도단가에는 계산기에 없는 깃발 매도('mark')도 더한다(사용자 요청 2026-12-15 — 「매도 0건」인데 줄은 2개였다)
-//   평균 매도단가 = 매도금액 합 ÷ 수량 합(나눠 판 매도의 가중평균) · 실현손익은 PC 그대로(깃발 매도는 기준단가가 없다)
-// 과표 계산기에 없는 차트 깃발(지난 날짜 매매 기록 · 기록 사이 수량 변화 — watchlistChart.buildTradeMarks ②③)은 'mark' 줄
-//   (매수 = 같은 식의 평가손익 · 매도 = 실현손익 없음) · 과표 계산기 기록이 없는 종목(해외 등)은 깃발 기록만으로.
-//   가격 없는 매도(수량 변화 · 단가 없는 기록) = 그 사이 거래일(앞 기록일 다음 날 ~ 기록일)마다 나눠 팔았다고 보고 그날들 종가의 평균
-//   (closeAvgPx · pxSrc 'close' — 차트 일봉 daily · 사용자 요청 2026-12-15 「나눠 팔았다고 가정하면 평균」)
+// 과표 계산기 행이 있으면 계산기 줄만 — PC 계산기와 같은 줄(사용자 확정 2026-12-14: 계산기에 없는 줄은 PC에서 지울 곳이 없다 ·
+//   깃발도 같은 규칙 watchlistChart.buildTradeMarks). 과표 계산기 기록이 없는 종목(해외 등)만 깃발 기록(②③)으로 'mark' 줄
+//   (매수 = 같은 식의 평가손익 · 매도 = 실현손익 없음).
+//   가격 없는 매도(수량 변화 · 단가 없는 기록 — 계산기 없는 종목의 'mark' 줄) = 그 사이 거래일(앞 기록일 다음 날 ~ 기록일)마다
+//   나눠 팔았다고 보고 그날들 종가의 평균(closeAvgPx · pxSrc 'close' — 차트 일봉 daily · 사용자 요청 2026-12-15 「나눠 팔았다고 가정하면 평균」)
+//   'mark' 모드 요약의 평균 매도단가 = 매도금액 합 ÷ 수량 합(나눠 판 매도의 가중평균).
 // ⚠️ 실현손익을 여기서 새로 계산하지 말 것 — 기준단가(최저가 우선 · 러닝 평균 · 폴백)는 PC 행 한 곳에서만 정한다.
 // ⚠️ import 0 — verify:mobile-trades 가 직접 import.
 
@@ -162,7 +162,7 @@ const byRecent = (a: MobileTradeRow, b: MobileTradeRow) => {
 
 /**
  * 매매 내역 한 화면 — stockRow = buildTaxStockRows(계좌, [그 종목], [])[0](없으면 null) · marks = 차트 깃발 기록 · now = 차트 현재가 · daily = 차트 일봉.
- * 과표 계산기 행이 있으면 'tax'(요약 = PC 요약 그대로 + 깃발 매도의 건수·수량·평균 · 계산기에 없는 깃발은 'mark' 줄로 덧붙임) · 없으면 깃발만 'mark' · 둘 다 없으면 'none'.
+ * 과표 계산기 행이 있으면 'tax' = 계산기 줄만(요약 = PC 요약 그대로 · 깃발 기록은 덧붙이지 않는다) · 없으면 깃발만 'mark' · 둘 다 없으면 'none'.
  */
 export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any): MobileTradeView {
   const tax = taxTradeRows(stockRow);
@@ -170,10 +170,7 @@ export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any
   let rows: MobileTradeRow[];
   let mode: MobileTradeView['mode'];
   if (tax.length) {
-    const seen = new Set(tax.map((r) => `${r.d}|${r.side}`));
-    // 계산기에 같은 날·같은 방향 매매가 있으면 그 깃발은 계산기 줄이 맡는다(기록 사이 수량 변화 = 남은 몫이라 따로)
-    const extra = markTradeRows(marks, num(stockRow.curPrice) > 0 ? stockRow.curPrice : c, daily).filter((r) => r.est || !seen.has(`${r.d}|${r.side}`));
-    rows = [...tax, ...extra];
+    rows = tax;
     mode = 'tax';
   } else {
     rows = markTradeRows(marks, c, daily);
@@ -196,17 +193,13 @@ export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any
   let sum: MobileTradeView['sum'];
   if (mode === 'tax' && bs && ss) {
     const cur = num(stockRow.curPrice);
-    // 깃발 매도(계산기에 없는 매도)도 매도 건수·수량·평균에 — 평균 = (PC 매도금액 합 + 깃발 매도금액 합) ÷ (PC 수량 + 깃발 가격 있는 수량)
-    const ms = rows.filter((r) => r.src === 'mark' && r.side === 's');
-    const msP = ms.filter((r) => r.px > 0);
-    const aq = num(ss.qtyTotal) + msP.reduce((a, r) => a + r.qty, 0);
-    const aa = num(ss.amountTotal) + msP.reduce((a, r) => a + r.qty * r.px, 0);
+    // 계산기 줄만이라 요약도 PC 요약 그대로(깃발 매도를 더하지 않는다 — 사용자 확정 2026-12-14)
     sum = {
       buyCount: num(bs.count), buyQty: num(bs.qtyTotal), buyAvg: num(bs.avgPrice), buyNoPrice: num(bs.noPriceCount),
       buyEval: bs.hasCurPrice ? num(bs.evalTotal) : null, buyPnl: bs.hasCurPrice && num(bs.amountTotal) > 0 ? num(bs.profitTotal) : null,
       buyRate: bs.hasCurPrice && num(bs.amountTotal) > 0 ? num(bs.profitRate) : null,
-      sellCount: num(ss.count) + ms.length, sellQty: num(ss.qtyTotal) + ms.reduce((a, r) => a + r.qty, 0),
-      sellAvg: ms.length ? (aq > 0 ? aa / aq : 0) : num(ss.avgPrice), sellExcluded: num(ss.excluded), sellEst,
+      sellCount: num(ss.count), sellQty: num(ss.qtyTotal),
+      sellAvg: num(ss.avgPrice), sellExcluded: num(ss.excluded), sellEst,
       realized: num(ss.count) > 0 ? num(ss.profitTotal) : null, realizedRate: fin(ss.profitRate), sellAvgBasis: num(ss.avgBasis),
       holdQty: num(stockRow.currentQty), now: cur > 0 ? cur : c,
     };

@@ -1520,33 +1520,59 @@ if (C && W) {
 
 // ── 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — M-STOCK 차트처럼 ▲ 매수 · ▼ 매도, 누르면 일자·수량·가격) ──
 if (C) {
-  const PF = [{ name: '연금저축', accountType: 'pension', portfolio: [{ type: 'stock', code: '0190G0', quantity: 400, investAmount: 2400000 }],
-    taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 120, purchasePrice: 11512 }, { date: '2026-11-20', change: -50, sellPrice: 12000 }, { date: 'x', change: 9 }] } },
+  // 0190G0 = 과표 계산기가 있는 종목(①만) · 069500 = 계산기가 없는 종목(②③) — 기록·수량은 둘이 같다
+  const IT = (q, inv) => [{ type: 'stock', code: '0190G0', quantity: q, investAmount: inv }, { type: 'stock', code: '069500', quantity: q, investAmount: inv }];
+  const PF = [{ name: '연금저축', accountType: 'pension', portfolio: [{ type: 'stock', code: '0190G0', quantity: 400, investAmount: 2400000 }, { type: 'stock', code: '069500', quantity: 280, investAmount: 2950000 }],
+    taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 120, purchasePrice: 11512 }, { date: '2026-11-20', change: -50, sellPrice: 12000 }, { date: 'x', change: 9 }] },
+      '069500': { events: [{ date: '2026-11-04', change: 0, taxBase: 100 }, { date: '', change: 5 }] } },
     holdingSnapshots: [
-      { date: '2026-10-01', kind: 'baseline', items: [{ type: 'stock', code: '0190G0', quantity: 100, investAmount: 1000000 }] },
-      { date: '2026-11-04', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 220, investAmount: 2381440 }] },
-      { date: '2026-11-10', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 300, investAmount: 3181440 }] },
-      { date: '2026-11-15', kind: 'manual', items: [{ type: 'stock', code: '0190G0', quantity: 330, investAmount: 3481440 }], trades: [{ k: 'stock|c:0190G0', side: 'buy', qty: 30, price: 10000 }] },
-      { date: '2026-11-21', kind: 'auto', items: [{ type: 'stock', code: '0190G0', quantity: 280, investAmount: 2950000 }] },
+      { date: '2026-10-01', kind: 'baseline', items: IT(100, 1000000) },
+      { date: '2026-11-04', kind: 'auto', items: IT(220, 2381440) },
+      { date: '2026-11-10', kind: 'auto', items: IT(300, 3181440) },
+      { date: '2026-11-15', kind: 'manual', items: IT(330, 3481440), trades: [{ k: 'stock|c:0190G0', side: 'buy', qty: 30, price: 10000 }, { k: 'stock|c:069500', side: 'buy', qty: 30, price: 10000 }] },
+      { date: '2026-11-21', kind: 'auto', items: IT(280, 2950000), trades: [{ k: 'stock|c:069500', side: 'sell', qty: 50, price: 12000 }] },
     ] },
     { name: '해외', accountType: 'overseas', portfolio: [], holdingSnapshots: [{ date: '2026-11-01', items: [] }, { date: '2026-11-03', items: [{ type: 'stock', code: 'GPIQ', quantity: 3, investAmountUsd: 150 }] }] },
     { name: '삭제', deletedAt: '2026-11-01', portfolio: [], taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 5, purchasePrice: 1 }] } } },
     { name: '금', accountType: 'gold', portfolio: [], taxBaseHistory: { '0190G0': { events: [{ date: '2026-11-04', change: 5, purchasePrice: 1 }] } } }];
   const M = C.buildTradeMarks(PF);
-  eq('#T1 매매 표시 — 과표 계산기 매수 120주@11,512 · 기록 사이 수량 변화 +80주(늘어난 투자금액 ÷ 늘어난 수량 = 10,000 · 기록일) · 자산검증 매매 기록 30주 · 과표 계산기 매도 50주(기록 사이 −50은 덮여서 한 번)',
+  eq('#T1 과표 계산기가 있는 종목 = 계산기 매매만(매수 120주@11,512 · 매도 50주@12,000) — 자산검증 기록·기록 사이 수량 변화는 그리지 않는다(PC 계산기와 같게 — 사용자 확정 2026-12-14)',
     JSON.stringify(M['0190G0'].map(m => [m.d, m.side, m.qty, Math.round(m.px), !!m.est])),
-    JSON.stringify([['2026-11-04', 'b', 120, 11512, false], ['2026-11-10', 'b', 80, 10000, true], ['2026-11-15', 'b', 30, 10000, false], ['2026-11-20', 's', 50, 12000, false]]));
-  eq('#T2 첫 기록·baseline·manual(정정)은 수량 변화로 치지 않고 · 삭제 계좌·금현물 계좌는 빼고 · 해외는 USD', JSON.stringify([M['0190G0'].length, M.GPIQ.map(m => [m.cur, m.qty, m.px])]), JSON.stringify([4, [['USD', 3, 50]]]));
-  eq('#T3 시장과 통화가 다르면 표시 안 함(원화 매매를 달러 차트에) · 같으면 표시', JSON.stringify([C.tradeMarksFor(M, 'GPIQ', 'kr').length, C.tradeMarksFor(M, 'gpiq', 'us').length, C.tradeMarksFor(M, '0190G0', 'kr').length]), JSON.stringify([0, 1, 4]));
+    JSON.stringify([['2026-11-04', 'b', 120, 11512, false], ['2026-11-20', 's', 50, 12000, false]]));
+  eq('#T1a 계산기가 없는 종목(과표만·일자 없는 행뿐) = 기록 사이 수량 변화(늘어난 투자금액 ÷ 늘어난 수량 · 기록일) + 자산검증 기록 · 기록 사이 −50은 기록 매도가 덮어 한 번',
+    JSON.stringify(M['069500'].map(m => [m.d, m.side, m.qty, Math.round(m.px), !!m.est])),
+    JSON.stringify([['2026-11-04', 'b', 120, 11512, true], ['2026-11-10', 'b', 80, 10000, true], ['2026-11-15', 'b', 30, 10000, false], ['2026-11-21', 's', 50, 12000, false]]));
+  {
+    // 사용자 사례(2026-12-14 — KODEX 반도체타겟위클리커버드콜): 11.24 매도 400주를 계좌 표에는 11.27에야 넣음 → 옛 규칙은 「11.27 매도 393주」·
+    // 「11.22(일) 매수 100주」를 만들었다(PC 계산기엔 없어 지울 곳도 없음). 계산기 종목은 계산기 매매만.
+    const it = (q, inv) => [{ type: 'stock', code: '0185J0', quantity: q, investAmount: inv }];
+    const UC = [{ name: 'AI일반 증권', accountType: 'portfolio', portfolio: it(0, 0),
+      taxBaseHistory: { '0185J0': { events: [{ date: '2026-11-10', change: 7, purchasePrice: 6000 }, { date: '2026-11-17', change: 20, purchasePrice: 6045 },
+        { date: '2026-11-20', change: 100, purchasePrice: 5930 }, { date: '2026-11-23', change: 5, purchasePrice: 5875 }, { date: '2026-11-23', change: 268, purchasePrice: 5875 },
+        { date: '2026-11-24', change: -400, sellPrice: 6160 }] } },
+      holdingSnapshots: [
+        { date: '2026-11-16', kind: 'auto', items: it(7, 42000) }, { date: '2026-11-18', kind: 'auto', items: it(27, 162900) },
+        { date: '2026-11-21', kind: 'auto', items: it(27, 162900) }, { date: '2026-11-22', kind: 'auto', items: it(127, 755900) },
+        { date: '2026-11-26', kind: 'auto', items: it(400, 2359775) }, { date: '2026-11-27', kind: 'auto', items: it(0, 0) },
+      ] }];
+    const UM = C.buildTradeMarks(UC)['0185J0'] || [];
+    eq('#T1b 사용자 사례 — 계좌 표를 늦게 고친 날(11.22 일요일 · 11.27)에 없는 매매를 만들지 않는다 · 같은 날 두 매수는 한 깃발(273주)',
+      JSON.stringify(UM.map(m => [m.d, m.side, m.qty, Math.round(m.px), !!m.est])),
+      JSON.stringify([['2026-11-10', 'b', 7, 6000, false], ['2026-11-17', 'b', 20, 6045, false], ['2026-11-20', 'b', 100, 5930, false], ['2026-11-23', 'b', 273, 5875, false], ['2026-11-24', 's', 400, 6160, false]]));
+    const noTax = C.buildTradeMarks([{ ...UC[0], taxBaseHistory: {} }])['0185J0'] || [];
+    ok('#T1c 같은 기록이라도 계산기가 없으면 기록 사이 수량 변화(짐작)로 — 표를 고친 날짜에 est', noTax.length > 0 && noTax.every(m => m.est) && noTax.some(m => m.d === '2026-11-27' && m.side === 's' && m.qty === 400));
+  }
+  eq('#T2 첫 기록·baseline·manual(정정)은 수량 변화로 치지 않고 · 삭제 계좌·금현물 계좌는 빼고 · 해외는 USD', JSON.stringify([M['0190G0'].length, M['069500'].length, M.GPIQ.map(m => [m.cur, m.qty, m.px])]), JSON.stringify([2, 4, [['USD', 3, 50]]]));
+  eq('#T3 시장과 통화가 다르면 표시 안 함(원화 매매를 달러 차트에) · 같으면 표시', JSON.stringify([C.tradeMarksFor(M, 'GPIQ', 'kr').length, C.tradeMarksFor(M, 'gpiq', 'us').length, C.tradeMarksFor(M, '069500', 'kr').length]), JSON.stringify([0, 1, 4]));
   ok('#T4 normalizeTradeMarks 왕복 그대로 · 모양이 틀린 항목 버림 · null·배열 → null', JSON.stringify(C.normalizeTradeMarks(JSON.parse(JSON.stringify(M)))) === JSON.stringify(M)
     && JSON.stringify(C.normalizeTradeMarks({ A: [{ d: '2026-1-1', side: 'b', qty: 1, cur: 'KRW' }, { d: '2026-11-01', side: 'x', qty: 1, cur: 'KRW' }, { d: '2026-11-01', side: 's', qty: -1, cur: 'KRW' }, { d: '2026-11-01', side: 's', qty: 2, cur: 'KRW', px: 'a' }] })) === JSON.stringify({ A: [{ d: '2026-11-01', side: 's', qty: 2, px: 0, acct: '계좌', cur: 'KRW' }] })
     && C.normalizeTradeMarks(null) === null && C.normalizeTradeMarks([]) === null);
   eq('#T5 pickTradeMarks — 물어본 종목만', JSON.stringify(Object.keys(C.pickTradeMarks(M, ['GPIQ', 'ZZZ']))), JSON.stringify(['GPIQ']));
-  const P = C.placeTradeMarks([...C.tradeMarksFor(M, '0190G0', 'kr'), { d: '2026-11-04', side: 'b', qty: 10, px: 0, acct: '다른 계좌', cur: 'KRW' }, { d: '2026-12-31', side: 'b', qty: 1, px: 0, acct: 'x', cur: 'KRW' }],
+  const P = C.placeTradeMarks([...C.tradeMarksFor(M, '069500', 'kr'), { d: '2026-11-04', side: 'b', qty: 10, px: 0, acct: '다른 계좌', cur: 'KRW' }, { d: '2026-12-31', side: 'b', qty: 1, px: 0, acct: 'x', cur: 'KRW' }],
     ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-11', '2026-11-17', '2026-11-20', '2026-11-21']);
   eq('#T6 차트 날짜에 놓기 — 같은 날·같은 방향은 한 점(수량 합 · 가격은 가격 있는 것만 가중평균 · 계좌 목록) · 휴장일 기록은 다음 거래일 · 구간 밖 제외',
     JSON.stringify(P.map(m => [m.date, m.side, m.qty, Math.round(m.px), m.accts.join('+')])),
-    JSON.stringify([['2026-11-04', 'b', 130, 11512, '연금저축+다른 계좌'], ['2026-11-11', 'b', 80, 10000, '연금저축'], ['2026-11-17', 'b', 30, 10000, '연금저축'], ['2026-11-20', 's', 50, 12000, '연금저축']]));
+    JSON.stringify([['2026-11-04', 'b', 130, 11512, '연금저축+다른 계좌'], ['2026-11-11', 'b', 80, 10000, '연금저축'], ['2026-11-17', 'b', 30, 10000, '연금저축'], ['2026-11-21', 's', 50, 12000, '연금저축']]));
   const APP = src('src/App.tsx'), POP = src('src/components/WatchlistPopup.tsx'), WIN = src('src/components/WatchlistWindow.tsx'), CH = src('src/components/StockChartWindow.tsx');
   ok('#T7 배선 — 앱 탭 buildTradeMarks(로드 전 null) → 관심종목 팝업·창(watchlist:live trades) → 차트 창 물음 답(pickTradeMarks) → 차트 창(normalizeTradeMarks · 메모리 전용 · 보내는 메시지 그대로)',
     /import \{ buildHoldings, buildTradeMarks \} from '\.\/watchlistChart'/.test(APP) && /ledgerDataState === 'ready' \? JSON\.stringify\(buildTradeMarks\(portfolios\)\) : ''/.test(APP)
@@ -1571,10 +1597,10 @@ if (C) {
     { date: '2026-11-20', comp1Rate: 4, comp1Point: 11440 },
     { date: '2026-11-21', comp1Rate: 5, comp1Point: 11550 }];
   const AM = C.buildTradeMarks([PF[0]]);
-  const D = C.compTradeDots(rows, [{ code: '0190G0', active: true }, { code: '0190G0', active: false }], AM, 'kr');
+  const D = C.compTradeDots(rows, [{ code: '069500', active: true }, { code: '069500', active: false }], AM, 'kr');
   eq('#T9 계좌 차트 — 켜진 비교 종목 선 위(comp{n}Rate)에 놓기 · 가격 없는 기록은 그날 종가 · 꺼진 칩은 번호만 먹고 표시 없음',
     JSON.stringify(D.map((t) => [t.idx, t.date, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose])),
-    JSON.stringify([[0, '2026-11-04', 'b', 120, 1, 11512, false], [0, '2026-11-11', 'b', 80, -1, 10000, false], [0, '2026-11-17', 'b', 30, 3, 10000, false], [0, '2026-11-20', 's', 50, 4, 12000, false]]));
+    JSON.stringify([[0, '2026-11-04', 'b', 120, 1, 11512, false], [0, '2026-11-11', 'b', 80, -1, 10000, false], [0, '2026-11-17', 'b', 30, 3, 10000, false], [0, '2026-11-21', 's', 50, 5, 12000, false]]));
   const D2 = C.compTradeDots([{ date: '2026-11-10', comp2Rate: 0, comp2Point: 20000 }], [{ code: 'X', active: true }, { code: '0190G0', active: true }],
     { '0190G0': [{ d: '2026-11-10', side: 'b', qty: 3, px: 5000, acct: 'a', cur: 'KRW', est: 1 }, { d: '2026-11-10', side: 's', qty: 1, px: 0, acct: 'a', cur: 'KRW' }] }, 'kr');
   eq('#T10 수량 변화로 잡은 매수 가격이 종가에서 30% 넘게 벗어나면 종가 · 매도 가격 없으면 종가 · 번호 = 배열 자리 + 1',
@@ -1582,9 +1608,9 @@ if (C) {
   eq('#T11 해외 계좌 차트(us)엔 원화 매매 없음 · 손상 입력에도 던지지 않고 빈 배열',
     JSON.stringify([C.compTradeDots(rows, [{ code: '0190G0', active: true }], AM, 'us').length, C.compTradeDots(null, null, null, 'kr').length, C.compTradeDots(rows, [null, 'x', { active: true }], AM, 'kr').length]),
     JSON.stringify([0, 0, 0]));
-  const SP = C.sparkTradeMarks(C.tradeMarksFor(M, '0190G0', 'kr'), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-11', '2026-11-17', '2026-11-20']);
+  const SP = C.sparkTradeMarks(C.tradeMarksFor(M, '069500', 'kr'), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-11', '2026-11-17', '2026-11-20', '2026-11-21']);
   eq('#T12 미니차트 — 종가 배열 자리(i)에 놓기 · 휴장일 기록은 다음 거래일 · 구간 밖 제외',
-    JSON.stringify(SP.map((m) => [m.i, m.side, m.qty])), JSON.stringify([[1, 'b', 120], [3, 'b', 80], [4, 'b', 30], [5, 's', 50]]));
+    JSON.stringify(SP.map((m) => [m.i, m.side, m.qty])), JSON.stringify([[1, 'b', 120], [3, 'b', 80], [4, 'b', 30], [6, 's', 50]]));
   eq('#T12b 미니차트 — 날짜 없음·손상 입력이면 빈 배열', JSON.stringify([C.sparkTradeMarks(C.tradeMarksFor(M, '0190G0', 'kr'), []), C.sparkTradeMarks(null, null)]), JSON.stringify([[], []]));
   const PCT = stripComments(src('src/components/PortfolioChart.tsx'));
   ok('#T13 배선 — 앱은 이 계좌만 buildTradeMarks → 계좌 차트 compTrades → compTradeDots(비교 종목 선과 같은 표시 조건) → ReferenceDot + 공용 모양·창',
@@ -1620,7 +1646,7 @@ if (C) {
   eq('#T16d 이동평균(종가 단순 평균 · 앞쪽 n-1개 null) · 보이는 구간 최고·최저 봉 · 눈금 1·2·2.5·5×10ⁿ',
     JSON.stringify([C.candleMA(K, 3), C.candleExtremes(K, 1, 4), C.niceTicks(7000, 11000, 4), C.niceTicks(0, 4200000, 2), C.niceTicks(1, 1)]),
     JSON.stringify([[null, null, 11273.333333, 11203.333333, 11146.666667, 11220], { hi: { i: 1, v: 11600 }, lo: { i: 3, v: 10800 } }, [7000, 8000, 9000, 10000, 11000], [0, 2500000], []]));
-  const KM = C.tradeMarksFor(M, '0190G0', 'kr');
+  const KM = C.tradeMarksFor(M, '069500', 'kr').map((m) => (m.d === '2026-11-21' ? { ...m, d: '2026-11-20' } : m));   // 봉이 11.20까지라 매도를 그날로
   eq('#T16e 봉 위 깃발 = 매매 가격 자리(봉 고가·저가 안으로) · 휴장일 기록은 다음 봉 · 가격 없으면 종가 · 주봉은 그 주 봉에(같은 봉·같은 방향은 한 깃발)',
     JSON.stringify([C.candleTradeDots(K, KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px), t.byClose]), C.candleTradeDots(C.groupCandles(K, 'week'), KM).map((t) => [t.i, t.m.side, t.m.qty, t.y, Math.round(t.px)])]),
     JSON.stringify([[[1, 'b', 120, 11512, 11512, false], [3, 'b', 80, 10800, 10000, false], [4, 'b', 30, 11250, 10000, false], [5, 's', 50, 12000, 12000, false]],
