@@ -330,6 +330,21 @@ if (R && O && P && HP && U) {
     [s1.out.results.find(r => r.date === '2026-12-02').qty, r2.qty, r2.already, r2.parts.map(x => x[0]), s2.out.next.portfolio.find(i => i.code === '441640').quantity,
       U.resolveHoldings(s2.out.next, '2026-12-02').items.find(i => i.code === '441640').quantity],
     [26, 50, 2, [10, 5, 35], 128, 140]);
+  // 오늘(2026-12-14) 전에 넣은 사진 매매 = 줄마다 기록(parts)이 없다 — 수량 합·가중평균 단가로 그 줄 묶음을 찾아 뺀다
+  const oldRec = (p) => ({ ...p, holdingSnapshots: p.holdingSnapshots.map(s => (s.trades ? { ...s, trades: s.trades.map(({ parts, ...t }) => t) } : s)) });
+  const midOld = oldRec(mid);
+  const o2 = R.ocrTradePlan(midOld, [per[0]], [], noClose, { today: T14 });
+  const o2r = o2.out.results.find(r => r.date === '2026-12-02');
+  eq('#R56 예전 기록(위 사진 26주 · 줄 기록 없음) 뒤 아래 사진 — 26주(16·10 @11,440)를 찾아 빼고 50주(10·5·35)만 · 계좌 표 128',
+    [o2r.status, o2r.qty, o2r.already, o2r.parts.map(x => x[0]), o2.out.next.portfolio.find(i => i.code === '441640').quantity], ['ok', 50, 2, [10, 5, 35], 128]);
+  const allOld = oldRec(P.runTradePhoto(pa64, R.ocrTradePlan(pa64, per, [], noClose, { today: T14 }).apply, { today: T14, accountType: 'pension' }).next);
+  const o3 = R.ocrTradePlan(allOld, [per[1]], [], noClose, { today: T14 });
+  const o4 = R.ocrTradePlan(allOld, per, [], noClose, { today: T14, merge: 'once' });
+  eq('#R57 예전 기록(두 장 다 76주) 뒤 — 위 사진만(12.02 26주) = 이미 넣은 매매 · 두 장 다시 = 모두 이미 넣은 매매 · 표 그대로',
+    [o3.out.results.map(r => r.status), o3.out.applied, o4.out.results.map(r => r.status), o4.out.applied], [['dup', 'dup', 'dup'], 0, ['dup', 'dup', 'dup'], 0]);
+  const odd = [[...per[0].slice(2, 4), { ...per[0][4], qty: 40 }]];
+  const o5 = R.ocrTradePlan(midOld, odd, [], noClose, { today: T14 });
+  eq('#R58 예전 기록과 줄이 안 맞는데 더 많으면(26주 기록 · 이번 10·5·40 = 55주) 넣지 않음(oldmix)', [o5.out.results[0].status, o5.out.applied, P.TRADE_STATUS_TEXT.oldmix], ['oldmix', 0, '이미 넣은 매매와 안 맞음']);
 }
 
 console.log('\n── 파트② 배선 ──');

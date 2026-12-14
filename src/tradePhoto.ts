@@ -21,7 +21,7 @@ export interface TradeSkip { line: string; reason: string }
 export interface TradeParsed { rows: TradeRow[]; skipped: TradeSkip[]; none: boolean }
 // parts = 사진의 줄마다 [체결수량, 체결가] — 그날 기록에 남겨 사진을 나눠 올려도 이미 넣은 줄은 다시 넣지 않는다(사용자 요청 2026-12-14)
 export interface TradeGroup { date: string; rawDate: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; fills: number; parts?: [number, number][] }
-export type TradeStatus = 'ok' | 'nodate' | 'future' | 'noitem' | 'notyet' | 'dup' | 'dayedit' | 'noprice' | 'short' | 'fail' | 'intable' | 'anchorfail' | 'check';
+export type TradeStatus = 'ok' | 'nodate' | 'future' | 'noitem' | 'notyet' | 'dup' | 'dayedit' | 'noprice' | 'short' | 'fail' | 'intable' | 'anchorfail' | 'check' | 'oldmix';
 
 const num = (v: unknown): number => {
   if (v === '' || v == null) return 0;
@@ -172,6 +172,32 @@ export function leftParts(parts: [number, number][], done: [number, number][]): 
     return false;
   });
 }
+// 예전 기록(줄마다 기록 없음 — 수량 합·가중평균 단가뿐)마다 그 수량·단가가 되는 줄 묶음을 찾아 뺀다 · 하나라도 못 찾으면 null.
+export function leftOfOld(parts: [number, number][], olds: { qty: unknown; price: unknown }[]): [number, number][] | null {
+  let rest = (parts || []).slice();
+  for (const o of olds || []) {
+    const want = num(o.qty), price = num(o.price);
+    if (rest.length > 20) return null;
+    let found: number[] | null = null;
+    const walk = (i: number, sel: number[], q: number) => {
+      if (found) return;
+      if (r15(q) === r15(want)) {
+        const pq = sel.filter(j => rest[j][1] > 0).reduce((a, j) => a + rest[j][0], 0);
+        const avg = pq > 0 ? sel.reduce((a, j) => a + (rest[j][1] > 0 ? rest[j][0] * rest[j][1] : 0), 0) / pq : 0;
+        if (!(price > 0) || !(avg > 0) || Math.abs(avg / price - 1) <= 1e-6) found = sel.slice();
+        return;
+      }
+      if (q > want || i >= rest.length) return;
+      sel.push(i); walk(i + 1, sel, q + rest[i][0]); sel.pop();
+      walk(i + 1, sel, q);
+    };
+    walk(0, [], 0);
+    if (!found) return null;
+    const pick = new Set(found);
+    rest = rest.filter((_, i) => !pick.has(i));
+  }
+  return rest;
+}
 
 // 계획 + 적용 — 계좌 객체 p(계좌 하나)를 받아 새 계좌와 건마다의 결과를 돌려준다(원본은 바꾸지 않는다).
 // 화면은 미리 한 번(결과·되돌리기 준비) · 앱 탭 갱신 함수 안에서 최신 계좌 위에서 한 번 더 부른다(같은 결과).
@@ -210,6 +236,19 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
         r.qty = r15(left.reduce((a, [q]) => a + q, 0));
         r.price = pq > 0 ? r15(left.reduce((a, [q, pr]) => a + (pr > 0 ? q * pr : 0), 0) / pq) : 0;
       }
+    }
+    // 줄마다 기록이 없는 예전 사진 매매(2026-12-14 전에 넣음) — 그 수량·단가가 되는 줄 묶음을 이번 사진에서 찾아 빼고 남은 줄만.
+    // 못 찾으면: 이번 사진이 예전보다 적으면 이미 들어간 것(dup) · 많으면 넣지 않고 「이미 넣은 매매와 안 맞음」(oldmix).
+    const olds = recs.filter((t: any) => t.src === 'photo' && !Array.isArray(t.parts));
+    if (olds.length && Array.isArray(r.parts) && r.parts.length && !opts.anchored) {
+      const left = leftOfOld(r.parts, olds);
+      if (left && left.length === 0) { r.status = 'dup'; return r; }
+      if (!left) { r.status = r15(r.qty) < r15(olds.reduce((a: number, t: any) => a + num(t.qty), 0)) ? 'dup' : 'oldmix'; return r; }
+      const pq = left.filter(([, pr]) => pr > 0).reduce((a, [q]) => a + q, 0);
+      r.already = (r.already || 0) + r.parts.length - left.length;
+      r.parts = left; r.fills = left.length;
+      r.qty = r15(left.reduce((a, [q]) => a + q, 0));
+      r.price = pq > 0 ? r15(left.reduce((a, [q, pr]) => a + (pr > 0 ? q * pr : 0), 0) / pq) : 0;
     }
     if (g.side === 'buy' && !(g.price > 0)) { r.status = 'noprice'; return r; }
     return r;
@@ -317,6 +356,7 @@ export const TRADE_STATUS_TEXT: Record<TradeStatus, string> = {
   intable: '이미 표에 있음',
   anchorfail: '잔고와 안 맞음',
   check: '확인 필요',
+  oldmix: '이미 넣은 매매와 안 맞음',
 };
 
 // ── 잔고 사진을 기준으로(2026-11-26 — 사용자 사진: 주문내역 + MY자산 잔고) ──
