@@ -150,8 +150,8 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       const st = acct && market === 'kr' ? taxCalcStocks(acct).find((s) => String(s.code) === String(code)) : null;
       row = st ? buildTaxStockRows(acct, [st], [])[0] || null : null;
     } catch { row = null; }
-    return mobileTradeView(row, tradeMarksFor(trades, code, market), price);
-  }, [trade, acct, code, market, trades, price]);
+    return mobileTradeView(row, tradeMarksFor(trades, code, market), price, daily);
+  }, [trade, acct, code, market, trades, price, daily]);
   const tradeFocus = useMemo(() => (tradeView ? tradeFocusKeys(tradeView.rows, trade.m) : []), [tradeView, trade]);
   // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)
   useEffect(() => {

@@ -91,9 +91,9 @@ if (M) {
     ms.map(m => m.ym).join() === '2026-12,2026-11,2026-10,' && ms[0].realized === 9000 && ms[0].sellQty === 45 && ms[1].realized === null && ms[1].buyQty === 100
     && M.tradeMonthLabel(ms[0].ym) === '2026년 12월' && M.tradeMonthLabel(ms[3].ym) === '일자 없음');
   const S = v.sum;
-  ok('#MT11 요약 = PC 매수·매도 요약 그대로(실현손익 = sellSummary.profitTotal · 평가손익 = buySummary.profitTotal · 손익 제외 건수 · 보유 = 계좌 수량 · 현재가 = 계산기 현재가)',
+  ok('#MT11 요약 = PC 매수·매도 요약 그대로(실현손익 = sellSummary.profitTotal · 평가손익 = buySummary.profitTotal · 손익 제외 건수 · 보유 = 계좌 수량 · 현재가 = 계산기 현재가) · 매도 건수에 깃발 매도 1건 더함 · 가격 없는 깃발 매도는 평균에 안 섞음',
     S.buyCount === 2 && S.buyQty === 100 && S.buyAvg === 7076.8 && S.buyPnl === 7320 && S.buyEval === 715000 && near(S.buyRate, ROW.buySummary.profitRate)
-    && S.sellCount === 1 && S.sellExcluded === 1 && S.realized === 9000 && near(S.realizedRate, 9000 / 210000 * 100) && S.sellAvgBasis === 7000 && S.holdQty === 65 && S.now === 7150);
+    && S.sellCount === 2 && S.sellQty === 35 && S.sellAvg === 7300 && S.sellEst === 0 && S.sellExcluded === 1 && S.realized === 9000 && near(S.realizedRate, 9000 / 210000 * 100) && S.sellAvgBasis === 7000 && S.holdQty === 65 && S.now === 7150);
   ok('#MT12 PC 요약 불변식 — 날짜·매입단가 있는 매수 줄 평가손익의 합 = buySummary.profitTotal',
     Math.abs(v.rows.filter(r => r.src === 'tax' && r.side === 'b' && r.d && r.pnl !== null).reduce((a, r) => a + r.pnl, 0) - ROW.buySummary.profitTotal) < 1e-6);
   const v0 = M.mobileTradeView({ ...ROW, sellSummary: { ...ROW.sellSummary, count: 0, profitTotal: 0, profitRate: null } }, [], 7150);
@@ -111,6 +111,39 @@ if (M) {
     fk.length === 2 && fk.every(k => v.rows.find(r => r.key === k).side === 'b') && M.tradeFocusKeys(v.rows, { d: '2026-12-02', side: 's' }).length === 2
     && M.tradeFocusKeys(v.rows, null).length === 0 && M.tradeFocusKeys(v.rows, { d: '', side: 'b' }).length === 0);
   ok('#MT17 날짜 글 = 「11.18 (수)」 · 일자 없음 = ""', M.tradeDayLabel('2026-11-18') === '11.18 (수)' && M.tradeDayLabel('') === '' && M.tradeDayLabel('x') === '');
+}
+
+console.log('\n── 파트②-2 가격 없는 매도 = 그 사이 거래일 종가 평균(사용자 요청 2026-12-15) ──');
+if (M) {
+  const D = [{ d: '2026-11-27', c: 10130 }, { d: '2026-11-30', c: 10150 }, { d: '2026-12-01', c: 10230 }, { d: '2026-12-02', c: 10350 }, { d: '2026-12-11', c: 9590 }, { d: '2026-12-14', c: 9920 }];
+  const a = M.closeAvgPx(D, '2026-11-30', '2026-12-01'), b = M.closeAvgPx(D, '2026-11-27', '2026-12-02'), c = M.closeAvgPx(D, '', '2026-12-13'), z = M.closeAvgPx(D, '', '2026-11-01');
+  ok('#MT24 closeAvgPx — 앞 기록일 다음 날 ~ 기록일 거래일 종가의 평균 · 앞 기록일 없음 = 그날 · 휴장일 = 앞 거래일 · 일봉 없으면 null',
+    a.px === 10230 && a.days === 1 && near(b.px, (10150 + 10230 + 10350) / 3) && b.days === 3 && c.px === 9590 && c.days === 1 && z === null
+    && M.closeAvgPx(null, '', '2026-12-01') === null && M.closeAvgPx(D, '', 'x') === null);
+  const marks = [{ d: '2026-12-01', side: 's', qty: 80, px: 0, est: 1, p: '2026-11-30' }, { d: '2026-12-14', side: 's', qty: 85, px: 0, est: 1, p: '2026-12-11' }];
+  const rs = M.markTradeRows(marks, 9920, D);
+  ok('#MT25 수량 변화 매도 = 종가 평균 단가 · 매도금액 = 수량 × 단가 · pxSrc close', rs[0].px === 10230 && rs[0].amount === 818400 && rs[0].pxSrc === 'close' && rs[0].pxDays === 1
+    && rs[1].px === 9920 && rs[1].amount === 843200 && M.markTradeRows(marks, 9920).every(r => r.px === 0 && r.amount === null && r.pxSrc === ''));
+  const v = M.mobileTradeView(ROW, marks, 9920, D);
+  ok('#MT26 요약 매도 = PC 1건 + 깃발 2건 · 수량 합 · 평균 = 매도금액 합 ÷ 수량 합(나눠 판 매도의 가중평균) · 실현손익은 PC 그대로',
+    v.sum.sellCount === 3 && v.sum.sellQty === 195 && near(v.sum.sellAvg, (219000 + 818400 + 843200) / 195) && v.sum.sellEst === 2 && v.sum.realized === 9000);
+  const vm = M.mobileTradeView(null, marks, 9920, D);
+  ok('#MT27 계산기 없는 종목도 같은 평균', vm.mode === 'mark' && vm.sum.sellCount === 2 && near(vm.sum.sellAvg, (818400 + 843200) / 165) && vm.sum.sellEst === 2);
+  const rec = M.markTradeRows([{ d: '2026-12-02', side: 's', qty: 10, px: 10400 }], 9920, D);
+  ok('#MT28 가격 있는 기록은 그대로(종가로 덮지 않음)', rec[0].px === 10400 && rec[0].pxSrc === '');
+}
+if (W) {
+  const PF = [{ name: '연금', accountType: 'pension', portfolio: [], holdingSnapshots: [
+    { date: '2026-11-01', kind: 'baseline', items: [{ type: 'stock', code: '490590', quantity: 100, investAmount: 1200000 }] },
+    { date: '2026-11-30', kind: 'auto', items: [{ type: 'stock', code: '490590', quantity: 100, investAmount: 1200000 }] },
+    { date: '2026-12-01', kind: 'auto', items: [{ type: 'stock', code: '490590', quantity: 20, investAmount: 240000 }] }] }];
+  const mk = W.buildTradeMarks(PF)['490590'];
+  ok('#MT29 수량 변화 깃발에 앞 기록일(p) · 창 사이 왕복에도 그대로',
+    mk.length === 1 && mk[0].side === 's' && mk[0].p === '2026-11-30' && mk[0].est === 1
+    && W.normalizeTradeMarks({ '490590': mk })['490590'][0].p === '2026-11-30'
+    && W.normalizeTradeMarks({ X: [{ d: '2026-12-01', side: 's', qty: 1, cur: 'KRW', est: 1, p: '2026-12-05' }] }).X[0].p === undefined);
+  const SH2 = read('src/components/MobileTradeSheet.tsx');
+  ok('#MT30 창 — 종가 평균 단가 이름표 · 요약 「종가 평균 N건」', /r\.pxSrc === 'close'/.test(SH2) && /종가 평균 \$\{sum\.sellEst\}건/.test(SH2));
 }
 
 console.log('\n── 파트③ PC 계산기와 같은 글·식 ──');
@@ -134,7 +167,7 @@ ok('#MT21 종목 차트 = 이 계좌 과표 계산기(taxCalcStocks · buildTaxS
   /import \{ taxCalcStocks, buildTaxStockRows \} from '\.\/KrEtfTaxMatrix';/.test(MSC) && /import \{ mobileTradeView, tradeFocusKeys \} from '\.\.\/mobileTrades';/.test(MSC)
   && /const st = acct && market === 'kr' \? taxCalcStocks\(acct\)\.find\(\(s\) => String\(s\.code\) === String\(code\)\) : null;/.test(MSC)
   && /row = st \? buildTaxStockRows\(acct, \[st\], \[\]\)\[0\] \|\| null : null;/.test(MSC)
-  && /return mobileTradeView\(row, tradeMarksFor\(trades, code, market\), price\);/.test(MSC));
+  && /return mobileTradeView\(row, tradeMarksFor\(trades, code, market\), price, daily\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
 ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = 창 먼저(backRef)',
   /onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
   && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \} return false; \};/.test(MSC)

@@ -107,6 +107,7 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
                   ])}
                   {stat('매도', `${sum.sellCount}건 · ${qty(sum.sellQty)}`, [
                     sum.sellAvg > 0 && { t: `평균 ${price(sum.sellAvg)}` },
+                    sum.sellEst > 0 && { t: `종가 평균 ${sum.sellEst}건` },
                     sum.sellExcluded > 0 && { t: `손익 제외 ${sum.sellExcluded}건` },
                   ])}
                   {sum.holdQty != null && stat('보유', qty(sum.holdQty), [sum.now > 0 && { t: `현재가 ${price(sum.now)}` }])}
@@ -182,7 +183,7 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
                                   r.pnl != null && detail('평가손익', `${signed(r.pnl)} ${pct(r.rate)}`, pnlColor),
                                 ] : [
                                   detail('수량', qty(r.qty)),
-                                  detail('매도단가', price(r.px)),
+                                  detail(r.pxSrc === 'close' ? (r.pxDays > 1 ? `매도단가 · 종가 평균 ${r.pxDays}일` : '매도단가 · 종가') : '매도단가', price(r.px)),
                                   detail('매도금액', amt(r.amount)),
                                   r.cost != null && detail('매입원가', amt(r.cost)),
                                   r.basis != null && detail(`기준단가${TRADE_BASIS_SHORT[r.basisSrc] ? ` · ${TRADE_BASIS_SHORT[r.basisSrc]}` : ''}`, price(r.basis)),

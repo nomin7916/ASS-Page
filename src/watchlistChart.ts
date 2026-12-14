@@ -981,9 +981,10 @@ export function pickYahooDividend(json: any): any {
 //   ③ 기록 사이 수량 변화(holdingSnapshots 인접 diff — utils.buildQtyChangesByDate와 같은 배제 규칙: 첫 기록·baseline·
 //      baselineDate 이전·삭제일 이후·manual(자산검증 정정) 제외). ①②가 그 사이(앞 기록일 초과 ~ 이번 기록일)에 같은 방향으로
 //      덮는 수량만큼 뺀 나머지만 표시한다. 날짜 = 수량이 바뀐 기록일(est) · 매수 가격 = 늘어난 투자금액 ÷ 늘어난 수량(없으면 0 —
-//      창이 그날 종가로 보인다). 매도 가격은 기록에 없어 0.
+//      창이 그날 종가로 보인다). 매도 가격은 기록에 없어 0 · p = 앞 기록일(그 사이 어느 날 팔았는지 모른다 — 휴대폰 매매 내역이
+//      그 사이 거래일 종가 평균을 매도단가로, mobileTrades.closeAvgPx · 사용자 요청 2026-12-15).
 // ⚠️ 통화: 해외 = USD · 그 외 = KRW(holdingsFor와 같은 시장 판정 — tradeMarksFor). 이 파일은 import 0.
-export type TradeMark = { d: string; side: 'b' | 's'; qty: number; px: number; acct: string; cur: 'KRW' | 'USD'; est?: 1 };
+export type TradeMark = { d: string; side: 'b' | 's'; qty: number; px: number; acct: string; cur: 'KRW' | 'USD'; est?: 1; p?: string };
 const MAX_MARK_PER_KEY = 400;
 const ISO_D = /^\d{4}-\d{2}-\d{2}$/;
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -1080,7 +1081,7 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
         if (!(left > 0)) continue;
         const dc = y.cost - x.cost;
         const px = side === 'b' && !covered && dc > 0 ? dc / dq : 0;
-        push(key, { d: s.date, side, qty: left, px: Number.isFinite(px) && px > 0 ? px : 0, acct, cur, est: 1 });
+        push(key, { d: s.date, side, qty: left, px: Number.isFinite(px) && px > 0 ? px : 0, acct, cur, est: 1, ...(String(prev.date) < String(s.date) ? { p: String(prev.date) } : {}) });
       }
     }
     for (const key of Object.keys(marks)) {
@@ -1122,7 +1123,7 @@ export function normalizeTradeMarks(raw: any): Record<string, TradeMark[]> | nul
       if (!qty) continue;
       const px = typeof m.px === 'number' && Number.isFinite(m.px) && m.px > 0 ? m.px : 0;
       const acct = typeof m.acct === 'string' && m.acct.trim() ? m.acct.trim().slice(0, 40) : '계좌';
-      good.push({ d: m.d, side: m.side, qty, px, acct, cur: m.cur, ...(m.est ? { est: 1 as const } : {}) });
+      good.push({ d: m.d, side: m.side, qty, px, acct, cur: m.cur, ...(m.est ? { est: 1 as const } : {}), ...(m.est && typeof m.p === 'string' && ISO_D.test(m.p) && m.p < m.d ? { p: m.p } : {}) });
     }
     if (good.length) { out[key] = good; n++; }
   }
