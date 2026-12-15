@@ -1664,7 +1664,10 @@ it('#G21 과표 계산 셀 — 조정 적용 버튼과 해제 배지가 실제�
   ok(/d\.showSuggest && \(/.test(MX), '제안 게이트 사용부');
   ok(/d\.adjApplied && \(/.test(MX), '적용됨 게이트 사용부');
   // 적용: 역산값·근거를 함께 박제해야 나중에 근거를 추적할 수 있다.
-  const apply = sliceBlock(MX, 'updateTaxBaseAvgAdj(portfolio.id, stock.code, d.ym, {', '})}');
+  // 근거 묶음은 PC·휴대폰이 같은 avgAdjPayloadOf 하나로 만든다(두 화면 조정값 일치).
+  ok(/updateTaxBaseAvgAdj\(portfolio\.id, stock\.code, d\.ym, avgAdjPayloadOf\(d, getTodayKST\(\)\)\)/.test(MX), '적용 = 공유 묶음');
+  ok(/avgAdjPayloadOf,/.test(MX) && /from '\.\.\/krEtfTaxHelpers'/.test(MX), 'avgAdjPayloadOf import');
+  const apply = sliceBlock(HL, 'export function avgAdjPayloadOf(d, today) {', '\n}');
   ok(/value: d\.suggest\.value/.test(apply), '역산값 저장');
   ok(/kind: d\.suggest\.kind/.test(apply), 'kind 저장');
   ok(/taxAmount: d\.obs\.taxAmount/.test(apply), '근거 과세금');

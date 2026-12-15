@@ -4,12 +4,13 @@
 // ⚠️ 숫자 = PC 분배금 현황·과표 계산기의 같은 함수(src/mobileDividend.ts 머리말) · 저장 = PC와 같은 App 핸들러.
 // ⚠️ 지난 해는 보기만(PC는 확인 창을 거쳐 연다 — 휴대폰은 넣기 단추를 두지 않는다).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check } from 'lucide-react';
+import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check, RotateCcw, Pencil } from 'lucide-react';
 import {
   divPortfolios, buildExpectedDivRows, buildActualDivRows, buildExtraActualDivRows,
   buildCompactExpectedDivRows, buildCompactActualDivRows, divTabTotals, compactDivSums,
 } from './DividendSummaryTable';
-import { taxCalcStocks, buildTaxStockRows, taxPrevQty, taxExpectedTotals } from './KrEtfTaxMatrix';
+import { taxCalcStocks, buildTaxStockRows, taxPrevQty, taxExpectedTotals, fmtTaxBase } from './KrEtfTaxMatrix';
+import { avgAdjPayloadOf } from '../krEtfTaxHelpers';
 import { TAX_CALC_TYPES } from '../taxCalcPaste';
 import { taxMonthSummary } from '../taxCalcMonths';
 import { dividendPastYears, resolveDividendViewYear } from '../dividendYear';
@@ -19,8 +20,8 @@ import { MASK, fmtWon, fmtUsd, fmtQty } from '../mobileView';
 import {
   DIV_TABS, DIV_TONE_LABEL, TAX_KIND_LABEL, divColors, taxAccountChips, divShowMonths, barHeights, pctOf,
   divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, parseAmountInput, amountText,
-  taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxGroupHold, taxFormOf, taxFormOk, taxEventOf,
-  taxEventsWith, taxEventsWithout, taxMonthYms, parseExInput, mdOf,
+  taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxGroupHold, taxGroupAvg, taxFormOf, taxFormOk, taxEventOf,
+  taxEventsWith, taxEventsWithout, taxMonthYms, taxExFormOf, parseExInput, mdOf,
 } from '../mobileDividend';
 
 const RESET = { border: 0, padding: 0, margin: 0, background: 'transparent', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent', textAlign: 'inherit' };
@@ -48,14 +49,15 @@ function Sheet({ C, title, sub, onClose, children }) {
   );
 }
 
-function Field({ C, label, value, onChange, unit, inputMode = 'decimal', type = 'text', color, span }) {
+function Field({ C, label, value, onChange, unit, inputMode = 'decimal', type = 'text', color, span, placeholder, extra }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 14px', borderRadius: 14, background: C.card, border: `1px solid ${C.line2}`, minWidth: 0, gridColumn: span ? '1 / -1' : 'auto' }}>
       <span style={{ fontSize: 13, color: C.sub }}>{label}</span>
       <span style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
         <input type={type} inputMode={type === 'text' ? inputMode : undefined} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}
-          style={{ ...INPUT, color: color || C.text, colorScheme: C.scheme }} />
+          placeholder={placeholder} style={{ ...INPUT, color: color || C.text, colorScheme: C.scheme }} />
         {unit ? <span style={{ fontSize: 15, flex: 'none' }}>{unit}</span> : null}
+        {extra || null}
       </span>
     </label>
   );
@@ -132,6 +134,8 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const Q = (n) => (hideAmounts ? '••••' : fmtQty(n));
   const U = (n) => (hideAmounts ? MASK : fmtUsd(n));
   const P = (n) => (n > 0 ? fmtWon(n) : '-');
+  // 과표·평균 과표·평균단가 = PC 계산기와 같은 숫자 모양(소수 둘째 자리 fmtTaxBase) — 반올림해 보이면 PC와 달라 보인다
+  const TB = (n) => (n > 0 ? fmtTaxBase(n) : '-');
 
   // ── 분배금 행(PC 분배금 현황과 같은 함수) ──
   const pfsAll = useMemo(() => divPortfolios(portfolios, viewYear, isPastYear), [portfolios, viewYear, isPastYear]);
@@ -240,16 +244,18 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
 
   // ── 과표 행 넣기·고치기(PC 계산기 행과 같은 모양 · updateTaxBaseEvents / 배당 과표 = updateTaxBaseExPrice) ──
   const eventsOf = (code) => (((taxPf && taxPf.taxBaseHistory) || {})[code] || {}).events || [];
+  const prevOf = (date) => (taxPf && /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? taxPrevQty(taxPf, date, calcCode) : 0);
+  const monthOf = (ym) => (calcRow ? calcRow.monthData[monthYms.indexOf(ym)] || null : null);
   const openTrade = (evt) => {
     if (!canEdit || !calcRow) return;
-    setForm(taxFormOf(evt, todayKST));
+    setForm(taxFormOf(evt, todayKST, evt ? undefined : prevOf(todayKST)));
     setDelArm(false);
     setSheet({ kind: 'trade', evt: evt || null });
   };
   const openEx = (ym) => {
     if (!canEdit || !calcRow) return;
-    const cur = ((((taxPf && taxPf.taxBaseHistory) || {})[calcCode] || {}).exTaxBase || {})[ym];
-    setForm({ ym: ym || monthYms[isPastYear ? 11 : curMi], ex: cur > 0 ? String(cur) : '' });
+    const at = ym || monthYms[isPastYear ? 11 : curMi];
+    setForm(taxExFormOf(monthOf(at), at));
     setDelArm(false);
     setSheet({ kind: 'ex', fixed: !!ym });
   };
@@ -279,7 +285,10 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
       const exv = parseExInput(form.ex);
       const ex = { ...(rec.exTaxBase || {}) };
       if (exv) ex[form.ym] = exv; else delete ex[form.ym];
-      const clone = { ...taxPf, taxBaseHistory: { ...(taxPf.taxBaseHistory || {}), [code]: { ...rec, exTaxBase: ex } } };
+      const avv = parseExInput(form.avg);
+      const av = { ...(rec.avgTaxBase || {}) };
+      if (avv) av[form.ym] = avv; else delete av[form.ym];
+      const clone = { ...taxPf, taxBaseHistory: { ...(taxPf.taxBaseHistory || {}), [code]: { ...rec, exTaxBase: ex, avgTaxBase: av } } };
       const row = buildTaxStockRows(clone, [calcRow.stock], monthYms)[0];
       const d = row && row.monthData[i];
       return d ? { expected: d.expected, avg: d.avgNum, qty: d.monthQty } : null;
@@ -304,7 +313,24 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const saveEx = (clear) => {
     if (!taxPf || monthYms.indexOf(form.ym) < 0) return;
     div.onTaxEx(taxPf.id, calcCode, form.ym, clear ? null : parseExInput(form.ex));
+    // 평균 과표(PC 달 칸의 둘째 입력과 같은 updateTaxBaseAvgPrice) — 바뀐 때만. 빈칸 = 자동
+    if (!clear && div.onTaxAvg) {
+      const before = taxExFormOf(monthOf(form.ym), form.ym).avg;
+      if (String(form.avg || '').trim() !== before) div.onTaxAvg(taxPf.id, calcCode, form.ym, parseExInput(form.avg));
+    }
     setCalcOpen(o => ({ ...o, [form.ym]: true }));
+    setSheet(null);
+  };
+  // 실제 과세로 평균 과표 조정 — PC 달 칸의 「→ 적용」·「⚑ 조정됨」과 같은 저장(avgAdjPayloadOf · 직접 넣은 평균 과표는 함께 지운다)
+  const applyAdj = (md, on) => {
+    if (!taxPf || !md || !div.onTaxAdj) return;
+    if (on) {
+      if (md.manualBlocks && div.onTaxAvg) div.onTaxAvg(taxPf.id, calcCode, md.ym, null);
+      div.onTaxAdj(taxPf.id, calcCode, md.ym, avgAdjPayloadOf(md, getTodayKST()));
+    } else {
+      div.onTaxAdj(taxPf.id, calcCode, md.ym, null);
+    }
+    setCalcOpen(o => ({ ...o, [md.ym]: true }));
     setSheet(null);
   };
 
@@ -541,8 +567,8 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                 {hs.map((h, i) => <span key={i} style={{ height: h > 0 ? h : 2, borderRadius: '2px 2px 0 0', background: h > 0 ? DC.tax : C.line, opacity: i === mi || h === 0 ? 1 : 0.4 }} />)}
               </span>
               <span style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', paddingTop: 10, borderTop: `1px solid ${C.line}` }}>
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>배당 과표</span><span style={{ fontSize: 14.5, fontWeight: 600 }}>{P(c.ex)}</span></span>
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>평균 과표</span><span style={{ fontSize: 14.5, fontWeight: 600, color: DC.plan }}>{P(c.avg)}</span></span>
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>배당 과표</span><span style={{ fontSize: 14.5, fontWeight: 600 }}>{TB(c.ex)}</span></span>
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>평균 과표</span><span style={{ fontSize: 14.5, fontWeight: 600, color: DC.plan }}>{TB(c.avg)}</span></span>
                 <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>예상 과세</span><span style={{ fontSize: 14.5, fontWeight: 700, color: DC.tax }}>{c.expected > 0 ? `${W(c.expected)}원` : '-'}</span></span>
               </span>
             </button>
@@ -568,7 +594,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
         </div>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', paddingBottom: canEdit ? 96 : 24 }}>
           <div style={{ margin: '16px 20px 8px', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', background: C.card, borderRadius: 14, padding: '14px 0' }}>
-            {[['보유', `${Q(row.currentQty)}주`, C.text], ['평균 과표', P(avgNow), DC.plan], ['평균단가', P(row.avgBuy && row.avgBuy.value), C.text]].map(([l, v, col], i) => (
+            {[['보유', `${Q(row.currentQty)}주`, C.text], ['평균 과표', TB(avgNow), DC.plan], ['평균단가', TB(row.avgBuy && row.avgBuy.value), C.text]].map(([l, v, col], i) => (
               <div key={l} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, borderLeft: i ? `1px solid ${C.line}` : 'none', minWidth: 0, padding: '0 4px' }}>
                 <span style={{ fontSize: 12.5, color: C.sub }}>{l}</span>
                 <span style={{ fontSize: 16, fontWeight: 700, color: col, ...ELLIPSIS, maxWidth: '100%' }}>{v}</span>
@@ -582,6 +608,8 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
               const sm = taxMonthSummary(g.evRows);
               const qn = (n) => `${Q(n)}주`;
               const hold = taxGroupHold(g, sm, qn);
+              const gAvg = taxGroupAvg(g, sm, fmtTaxBase);
+              const gReal = sm.realizedCount > 0;
               return (
                 <div key={g.ym || 'none'} style={{ borderBottom: `1px solid ${C.line}` }}>
                   <button type="button" aria-expanded={open} onClick={() => setCalcOpen(o => ({ ...o, [g.ym]: !open }))}
@@ -590,6 +618,12 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                     <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, padding: '7px 0' }}>
                       <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{taxGroupSummary(g, sm, qn)}</span>
                       {hold && <span style={{ fontSize: 12, color: C.sub, opacity: 0.8, ...ELLIPSIS }}>{hold}</span>}
+                      {(gAvg || gReal) && (
+                        <span style={{ fontSize: 12, color: C.sub, opacity: 0.8, display: 'flex', flexWrap: 'wrap', columnGap: 6 }}>
+                          {gAvg && <span style={{ color: DC.plan }}>{gAvg}</span>}
+                          {gReal && <span>실현손익 <span style={{ color: sm.realized >= 0 ? C.up : C.down }}>{hideAmounts ? MASK : `${sm.realized >= 0 ? '+' : ''}${fmtWon(sm.realized)}`}</span></span>}
+                        </span>
+                      )}
                     </span>
                     {g.expected > 0 && <span style={{ flex: 'none', fontSize: 13.5, fontWeight: 600, color: DC.tax }}>{W(g.expected)}원</span>}
                     <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: open ? 'rotate(180deg)' : 'none' }} />
@@ -606,7 +640,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                             </span>
                             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                               <span style={{ fontSize: 14.5, ...ELLIPSIS }}>{isDiv ? `${Q(r.qty)}주` : `${Q(r.qty)}주 × ${P(r.price)}`}</span>
-                              <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{isDiv ? `배당 과표 ${P(r.ex)}` : `과표 ${P(r.taxBase)}`}{isDiv && r.tbBlank > 0 && <span style={{ color: DC.plan }}>{` · 과표 빈칸 ${r.tbBlank}건`}</span>}</span>
+                              <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{isDiv ? `배당 과표 ${TB(r.ex)}` : r.kind === 'buy' && !(r.taxBase > 0) ? <span style={{ color: DC.plan }}>과표 빈칸</span> : `과표 ${TB(r.taxBase)}`}{isDiv && r.tbBlank > 0 && <span style={{ color: DC.plan }}>{` · 과표 빈칸 ${r.tbBlank}건`}</span>}</span>
                             </span>
                             <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
                               <span style={{ fontSize: 12, color: C.sub }}>{isDiv ? '예상 과세' : r.kind === 'sell' && r.profit != null ? '손익' : '평균 과표'}</span>
@@ -614,8 +648,9 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                                 ? <span style={{ fontSize: r.avgUnknown ? 12.5 : 14.5, fontWeight: 600, color: r.avgUnknown ? C.sub : DC.tax }}>{r.avgUnknown ? '평균 과표 필요' : r.expected > 0 ? `${W(r.expected)}원` : '-'}</span>
                                 : r.kind === 'sell' && r.profit != null
                                   ? <span style={{ fontSize: 14.5, fontWeight: 600, color: r.profit >= 0 ? C.up : C.down }}>{hideAmounts ? MASK : `${r.profit >= 0 ? '+' : ''}${fmtWon(r.profit)}`}</span>
-                                  : <span style={{ fontSize: 14.5, fontWeight: 600 }}>{P(r.avgAfter)}</span>}
+                                  : <span style={{ fontSize: 14.5, fontWeight: 600 }}>{TB(r.avgAfter)}</span>}
                             </span>
+                            {canEdit && <Pencil size={15} aria-hidden="true" style={{ flex: 'none', color: C.sub, opacity: 0.7 }} />}
                           </>
                         );
                         const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, padding: '11px 20px', minHeight: 62, boxSizing: 'border-box', borderTop: `1px solid ${C.line}`, width: '100%', textAlign: 'left' };
@@ -704,10 +739,14 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
       const editing = isEx ? sheet.fixed : !!sheet.evt;
       const pick = (k) => {
         if (k === 'div') { openEx(''); return; }
-        if (isEx) { setForm(taxFormOf(null, todayKST)); setForm(o => ({ ...o, side: k })); setSheet({ kind: 'trade', evt: null }); return; }
+        if (isEx) { setForm({ ...taxFormOf(null, todayKST, prevOf(todayKST)), side: k }); setSheet({ kind: 'trade', evt: null }); return; }
         setForm(o => ({ ...o, side: k }));
       };
       const f = (k) => (v) => setForm(o => ({ ...o, [k]: v }));
+      // 날짜를 바꾸면 전일 수량을 다시 조회한다(PC handleEventDateChange와 같다) — 그 뒤 직접 고칠 수 있다
+      const onDate = (v) => setForm(o => ({ ...o, date: v, prev: /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(prevOf(v)) : o.prev }));
+      const md = isEx ? monthOf(form.ym) : null;
+      const adjOk = !!(md && div.onTaxAdj);
       const segItems = editing
         ? (isEx ? [['div', '배당', DC.tag.div]] : [['buy', '매수', DC.tag.buy], ['sell', '매도', DC.tag.sell]])
         : [['buy', '매수', DC.tag.buy], ['sell', '매도', DC.tag.sell], ['div', '배당', DC.tag.div]];
@@ -725,19 +764,39 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
               ) : (
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 14px', borderRadius: 14, background: C.card, border: `1px solid ${C.line2}`, minWidth: 0 }}>
                   <span style={{ fontSize: 13, color: C.sub }}>달</span>
-                  <select value={form.ym || ''} onChange={(e) => setForm(o => ({ ...o, ym: e.target.value }))} aria-label="달" style={{ ...INPUT, colorScheme: C.scheme, appearance: 'none' }}>
+                  <select value={form.ym || ''} onChange={(e) => setForm(taxExFormOf(monthOf(e.target.value), e.target.value))} aria-label="달" style={{ ...INPUT, colorScheme: C.scheme, appearance: 'none' }}>
                     {monthYms.map(ym => <option key={ym} value={ym}>{viewYear}.{ym.slice(5, 7)}</option>)}
                   </select>
                 </label>
               )}
               <Field C={C} label="배당 과표" value={form.ex ?? ''} onChange={f('ex')} unit="원" color={DC.plan} />
+              {div.onTaxAvg && (
+                <Field C={C} label="평균 과표" value={form.avg ?? ''} onChange={f('avg')} unit="원" color={DC.plan} span
+                  placeholder={md && md.computedAvgVal > 0 ? `자동 ${fmtTaxBase(md.computedAvgVal)}` : '자동'} />
+              )}
+              {adjOk && md.adjApplied && (
+                <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 14, background: C.card, border: `1px solid ${C.line2}` }}>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 14.5, color: DC.plan, ...ELLIPSIS }}>⚑ 조정됨 {md.adj && md.adj.kind === 'lowerBound' ? '≥' : ''}{TB(md.adj && md.adj.value)}</span>
+                  <button type="button" onClick={() => applyAdj(md, false)} style={{ ...RESET, flex: 'none', height: 36, padding: '0 14px', borderRadius: 10, background: C.pill, fontSize: 14.5, fontWeight: 600 }}>해제</button>
+                </div>
+              )}
+              {adjOk && md.showSuggest && md.suggest && (
+                <button type="button" onClick={() => applyAdj(md, true)}
+                  style={{ ...RESET, gridColumn: '1 / -1', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 14px', borderRadius: 14, background: C.card, border: `1px solid ${DC.plan}`, color: C.text }}>
+                  <span style={{ fontSize: 14.5, ...ELLIPSIS }}>실제 과세 {W(md.obs && md.obs.taxAmount)}원으로 맞추기</span>
+                  <span style={{ flex: 'none', fontSize: 15, fontWeight: 700, color: DC.plan }}>→ {md.suggest.kind === 'lowerBound' ? '≥' : ''}{TB(md.suggest.value)}</span>
+                </button>
+              )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <Field C={C} label="날짜" type="date" value={form.date ?? ''} onChange={f('date')} />
+              <Field C={C} label="날짜" type="date" value={form.date ?? ''} onChange={onDate} />
+              <Field C={C} label="전일 수량" value={form.prev ?? ''} onChange={f('prev')} unit="주" inputMode="numeric"
+                extra={<button type="button" aria-label="전일 수량 다시 조회" title="전일 수량 다시 조회" onClick={(e) => { e.preventDefault(); setForm(o => ({ ...o, prev: String(prevOf(o.date)) })); }}
+                  style={{ ...RESET, flex: 'none', width: 30, height: 30, marginRight: -6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><RotateCcw size={16} /></button>} />
               <Field C={C} label="수량" value={form.qty ?? ''} onChange={f('qty')} unit="주" inputMode="numeric" />
               <Field C={C} label={form.side === 'sell' ? '매도 단가' : '매수 단가'} value={form.price ?? ''} onChange={f('price')} unit="원" />
-              <Field C={C} label="과표기준가" value={form.taxBase ?? ''} onChange={f('taxBase')} unit="원" color={DC.plan} />
+              <Field C={C} label="과표기준가" value={form.taxBase ?? ''} onChange={f('taxBase')} unit="원" color={DC.plan} span />
             </div>
           )}
           {preview && (
@@ -747,7 +806,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                 ? <span style={{ fontSize: 16, fontWeight: 700, color: DC.tax }}>{preview.expected > 0 ? `${W(preview.expected)}원` : '-'}</span>
                 : preview.sell && preview.profit != null
                   ? <span style={{ fontSize: 16, fontWeight: 700, color: preview.profit >= 0 ? C.up : C.down }}>{hideAmounts ? MASK : `${preview.profit >= 0 ? '+' : ''}${fmtWon(preview.profit)}원`}</span>
-                  : <span style={{ fontSize: 16, fontWeight: 700, color: DC.plan }}>{P(preview.avg)}</span>}
+                  : <span style={{ fontSize: 16, fontWeight: 700, color: DC.plan }}>{TB(preview.avg)}</span>}
             </div>
           )}
           <div style={{ display: 'flex', gap: 10, marginTop: 2 }}>

@@ -6122,6 +6122,7 @@ export default function App() {
               onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,
               onAfterUsd: updatePortfolioActualAfterTaxUsd, onAfterKrw: updatePortfolioActualAfterTaxKrw,
               onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,
+              onTaxAvg: updateTaxBaseAvgPrice, onTaxAdj: updateTaxBaseAvgAdj,
             } : null}
           />
         </ErrorBoundary>

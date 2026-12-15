@@ -21,6 +21,7 @@ import {
   buildAvgTaxAnchors,
   monthEndOfYm,
   exCutOf,
+  avgAdjPayloadOf,
 } from '../krEtfTaxHelpers';
 import { taxRowMonth, groupTaxRowsByMonth, taxMonthOpen, showTaxMonthHeads, taxMonthLabel, taxMonthSummary } from '../taxCalcMonths';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, pasteCounts, buildPastePrompt, mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoFitSize, PHOTO_TRIES, photoReadInit, photoReadStep, photoErrorText, photoOutcome } from '../taxCalcPaste';
@@ -89,7 +90,8 @@ const AVG_BUY_MISMATCH_RATIO = 0.05;
 // 통째로 죽은 이력이 있다. g 플래그가 없으므로 lastIndex 상태가 없어 인스턴스 공유가 안전하다.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const fmtTaxBase = (v) => {
+// 과표 숫자 모양(소수 둘째 자리) — 휴대폰 계산기도 이 함수로 쓴다(PC와 같은 숫자로 보이게)
+export const fmtTaxBase = (v) => {
   const n = safeNum(v);
   if (!n) return '0.00';
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1138,17 +1140,7 @@ export default function KrEtfTaxMatrix({
                               // ⚠️ 수동 평균 과표가 있으면 자동값을 덮으므로 함께 지운다 —
                               //    안 지우면 적용해도 화면이 그대로인데 배지만 바뀐다.
                               if (d.manualBlocks) updateTaxBaseAvgPrice(portfolio.id, stock.code, d.ym, null);
-                              updateTaxBaseAvgAdj(portfolio.id, stock.code, d.ym, {
-                                value: d.suggest.value,
-                                kind: d.suggest.kind,
-                                exTaxBase: d.exNum,
-                                taxAmount: d.obs.taxAmount,
-                                qty: d.obs.qty,
-                                exDate: d.anchorDate,
-                                prevAvg: d.avgNum,
-                                qtySource: d.obs.qtyIsManual ? 'manual' : 'derived',
-                                at: getTodayKST(),
-                              });
+                              updateTaxBaseAvgAdj(portfolio.id, stock.code, d.ym, avgAdjPayloadOf(d, getTodayKST()));
                             }}
                             title={avgAdjTooltip({
                               kind: d.suggest.kind, value: d.suggest.value, exTaxBase: d.exNum,

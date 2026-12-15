@@ -109,6 +109,22 @@ if (M) {
   } else ok('#X12 taxCalcMonths.ts 를 불러오지 못함', false);
   const dv = g2.rows.find(r => r.kind === 'div');
   ok('#X14 배당 줄에 과표 빈칸 건수·평균 모름 표시가 따라온다(PC 달 셀 monthData 그대로)', dv.tbBlank === 2 && dv.avgUnknown === false);
+  // 사용자 요청 2026-12-15 「핸드폰에서도 PC와 같이 수정 · 과표·매매 수량·일자·수량을 바꾸면 PC에도」 — PC 칸을 휴대폰에서도
+  const nf = M.taxFormOf(null, '2026-12-15', 4665);
+  const xf = M.taxFormOf({ date: '2026-11-05', change: 403, purchasePrice: 10230, taxBasePrice: 0, prevQty: 4312 }, '2026-12-15');
+  const vf = M.taxFormOf({ date: '2026-11-05', change: 403 }, '2026-12-15');
+  ok('#X15 전일 수량 칸 = 새 행은 조회값 · 기존 행은 저장값 · 없으면 빈칸', nf.prev === '4665' && xf.prev === '4312' && vf.prev === '' && xf.taxBase === '');
+  const ke = M.taxEventOf({ ...xf, prev: '' }, { id: 'b', prevQty: 4300, evt: { id: 'b', date: '2026-11-05', change: 403, prevQty: 4312 } });
+  const me = M.taxEventOf({ ...xf, prev: '4400', date: '2026-11-06', qty: '410', taxBase: '10251.5' }, { id: 'b', prevQty: 4300, evt: { id: 'b' } });
+  ok('#X16 저장 = 고친 날짜·수량·과표·전일 수량 그대로 · 전일 수량 비우면 조회값',
+    ke.prevQty === 4300 && me.prevQty === 4400 && me.date === '2026-11-06' && me.change === 410 && me.taxBasePrice === 10251.5 && me.purchasePrice === 10230);
+  if (TM) {
+    const sm = TM.taxMonthSummary(g2.evRows);
+    ok('#X17 달 머리 줄 평균 과표 = PC taxMonthSummary endAvg(화면이 넘긴 2자리 글)', M.taxGroupAvg(g2, sm, (n) => n.toFixed(2)) === '평균 과표 10259.78' && M.taxGroupAvg({ ym: '' }, sm, String) === '' && M.taxGroupAvg(g2, { endAvg: 0 }, String) === '');
+  }
+  const ef = M.taxExFormOf({ exNum: 10266.37, manualAvgVal: 10180 }, '2026-11');
+  const af = M.taxExFormOf({ exNum: 0, manualAvgVal: null, computedAvgVal: 10259.78 }, '2026-10');
+  ok('#X18 달 칸 = 배당 과표 + 평균 과표(손으로 넣은 값만 · 자동은 빈칸)', ef.ym === '2026-11' && ef.ex === '10266.37' && ef.avg === '10180' && af.ex === '' && af.avg === '');
 }
 
 console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ──');
@@ -126,6 +142,14 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     && /onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,/.test(app)
     && /onAfterUsd: updatePortfolioActualAfterTaxUsd, onAfterKrw: updatePortfolioActualAfterTaxKrw,/.test(app)
     && /onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,/.test(app));
+  ok('#W2b 휴대폰 고치기 = PC와 같은 칸·같은 핸들러(평균 과표 손입력 · 실제 과세 조정 적용·해제 · 전일 수량) · 과표 숫자 = PC fmtTaxBase',
+    /onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,\s*onTaxAvg: updateTaxBaseAvgPrice, onTaxAdj: updateTaxBaseAvgAdj,/.test(app)
+    && /div\.onTaxAvg\(/.test(md) && /div\.onTaxAdj\(/.test(md) && /avgAdjPayloadOf\(md, getTodayKST\(\)\)/.test(md)
+    && /^import \{ avgAdjPayloadOf \} from '\.\.\/krEtfTaxHelpers';$/m.test(md)
+    && /avgAdjPayloadOf\(d, getTodayKST\(\)\)/.test(ktm)
+    && /^export const fmtTaxBase = /m.test(ktm) && /fmtTaxBase/.test(md) && /const TB = \(n\) => \(n > 0 \? fmtTaxBase\(n\) : '-'\);/.test(md)
+    && /label="전일 수량"/.test(md) && /taxPrevQty\(taxPf, date, calcCode\)/.test(md)
+    && /taxFormOf\(evt, todayKST, evt \? undefined : prevOf\(todayKST\)\)/.test(md));
   ok('#W3 대시보드 「분배금」 단추는 div가 있을 때만 · 화면도 div·대시보드에서만',
     /\{div && \(\s*<button type="button" aria-haspopup="dialog" onClick=\{openDividend\}/.test(mv) && />분배금<\/span>/.test(mv)
     && /\{div && divOpen && showDashboard && \(/.test(mv) && /<ErrorBoundary label="분배금">/.test(mv));

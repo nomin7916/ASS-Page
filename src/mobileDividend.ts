@@ -311,17 +311,26 @@ export function taxGroupHold(g: any, sm: any, q: (n: number) => string = qtyText
   return `${num(sm.count)}건 · 보유 ${q(num(sm.endQty))}`;
 }
 
-// 행 넣기·고치기 칸 — 매매 행과 같은 모양(PC 「행 추가」·applyTaxCalcPaste: change 부호 · 매수 purchasePrice · 매도 sellPrice · taxBasePrice)
-export type TaxForm = { side: 'buy' | 'sell'; date: string; qty: string; price: string; taxBase: string };
+// 셋째 줄 — PC 머리 줄의 「평균 과표 ○」(그 달 마지막 행의 평균 과표 · tb = PC와 같은 과표 숫자 모양 fmtTaxBase)
+export function taxGroupAvg(g: any, sm: any, tb: (n: number) => string): string {
+  if (!g?.ym || !sm || !(num(sm.endAvg) > 0)) return '';
+  return `평균 과표 ${tb(num(sm.endAvg))}`;
+}
 
-export function taxFormOf(evt: any, today: string): TaxForm {
-  if (!evt) return { side: 'buy', date: today, qty: '', price: '', taxBase: '' };
+// 행 넣기·고치기 칸 — 매매 행과 같은 모양(PC 「행 추가」·applyTaxCalcPaste: change 부호 · 매수 purchasePrice · 매도 sellPrice · taxBasePrice)
+// prev = PC 「전일 수량」 칸(prevQty — 비우면 저장할 때 자산검증에서 조회한 값). 사용자 요청 2026-12-15 「핸드폰에서도 PC와 같이 수정」.
+export type TaxForm = { side: 'buy' | 'sell'; date: string; qty: string; price: string; taxBase: string; prev?: string };
+
+export function taxFormOf(evt: any, today: string, prev?: number): TaxForm {
+  if (!evt) return { side: 'buy', date: today, qty: '', price: '', taxBase: '', prev: prev != null ? String(num(prev)) : '' };
   const side = num(evt.change) < 0 ? 'sell' : 'buy';
   const p = side === 'sell' ? num(evt.sellPrice) : num(evt.purchasePrice);
+  const pv = evt.prevQty;
   return {
     side, date: ISO.test(String(evt.date || '')) ? String(evt.date) : today,
     qty: num(evt.change) ? String(Math.abs(num(evt.change))) : '',
     price: p > 0 ? String(p) : '', taxBase: num(evt.taxBasePrice) > 0 ? String(num(evt.taxBasePrice)) : '',
+    prev: pv === undefined || pv === null || pv === '' ? '' : String(num(pv)),
   };
 }
 
@@ -338,7 +347,7 @@ export function taxEventOf(f: TaxForm, base: { id: string; prevQty: number; evt?
     ...rest,
     id: base.id,
     date: String(f.date),
-    prevQty: num(base.prevQty),
+    prevQty: f.prev != null && String(f.prev).trim() !== '' ? num(f.prev) : num(base.prevQty),
     change: f.side === 'sell' ? -qty : qty,
     [f.side === 'sell' ? 'sellPrice' : 'purchasePrice']: price,
     taxBasePrice: num(f.taxBase) > 0 ? num(f.taxBase) : 0,
@@ -360,7 +369,15 @@ export function taxMonthYms(year: number | string): string[] {
   return Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
 }
 
+// 배당 창 — 그 달 칸(buildTaxStockRows monthData)의 배당 과표 · 평균 과표(직접 넣은 값만 — 비우면 PC처럼 「자동」)
+export function taxExFormOf(md: any, ym: string) {
+  const ex = num(md?.exNum);
+  const m = md?.manualAvgVal;
+  return { ym, ex: ex > 0 ? String(ex) : '', avg: m === undefined || m === null || m === '' ? '' : String(num(m)) };
+}
+
 // 배당 과표 칸 — 빈칸·0 = 지움(null), 그 밖은 숫자 (PC 계산기 배당 과표 칸과 같은 규칙: 0 이하는 지운다)
+// 평균 과표 칸도 같은 규칙(PC: 빈칸 = updateTaxBaseAvgPrice(null) = 자동 계산으로 되돌리기)
 export function parseExInput(s: unknown): number | null {
   const v = num(s);
   return v > 0 ? v : null;

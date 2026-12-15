@@ -580,6 +580,22 @@ export function computeCodeMonthTax(portfolio, code, yearMonth, taxRate) {
 // ⚠️ 판정은 avgTaxBaseAdjNeeded를 그대로 쓴다 — 과표 계산 탭과 **같은 함수**라 두 화면의 '조정
 //    필요' 판정이 구조적으로 갈릴 수 없다. 여기서 별도 산식을 세우지 말 것.
 // ⚠️ 배당 과표(exTaxBase)가 없으면 역산이 불가능하다 → null(모르는 값을 단언하지 않는다).
+// 실제 과세로 평균 과표 조정 — 적용할 때 저장하는 값(역산값·근거를 함께 박제). PC 계산기 칸과 휴대폰 계산기 「배당」 창이
+// 같은 함수로 만든다(사용자 요청 2026-12-15 「핸드폰에서도 수정 · PC와 일치」). d = buildTaxStockRows의 monthData 한 칸.
+export function avgAdjPayloadOf(d, today) {
+  return {
+    value: d.suggest.value,
+    kind: d.suggest.kind,
+    exTaxBase: d.exNum,
+    taxAmount: d.obs.taxAmount,
+    qty: d.obs.qty,
+    exDate: d.anchorDate,
+    prevAvg: d.avgNum,
+    qtySource: d.obs.qtyIsManual ? 'manual' : 'derived',
+    at: today,
+  };
+}
+
 export function resolveAvgAdjState(portfolio, code, ym) {
   if (!ym) return null;
   const { events, exTaxBase, avgTaxBase, avgTaxBaseAdj } = getCodeTaxBase(portfolio, code);
