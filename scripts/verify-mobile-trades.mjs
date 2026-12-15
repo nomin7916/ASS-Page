@@ -246,6 +246,51 @@ if (M) {
   }
 }
 
+console.log('\n── 파트⑥ 계좌 화면 「매매내역」(사용자 요청 2026-12-15 — 계좌에서도 그 계좌의 매도·매수 내역) ──');
+if (M) {
+  // 국내 계좌: KODEX 200 = 과표 계산기 행(ROW) · 삼성전자 = 계산기 없는 종목(깃발 KRW) · 달러 깃발은 고르지 않음
+  const PFK = { name: '종합', accountType: 'portfolio', portfolio: [
+    { id: 'd', type: 'deposit' },
+    { id: 'a', type: 'stock', code: '005930', name: '삼성전자', quantity: 5, currentPrice: 71000 },
+    { id: 'b', type: 'stock', code: '069500', name: 'KODEX 200 표', quantity: 65, currentPrice: 7150 },
+  ], holdingSnapshots: [] };
+  const taxRow = { ...ROW, stock: { code: '069500', name: 'KODEX 200' } };
+  const marks = {
+    '069500': [{ d: '2026-11-18', side: 'b', qty: 999, px: 1, cur: 'KRW' }],   // 계산기 행이 있으면 깃발은 쓰지 않음
+    '005930': [{ d: '2026-11-01', side: 'b', qty: 10, px: 70000, cur: 'KRW' }, { d: '2026-11-15', side: 's', qty: 5, px: 72000, cur: 'KRW' },
+      { d: '2026-11-16', side: 'b', qty: 3, px: 50, cur: 'USD' }],
+  };
+  const v = M.acctTradeView(PFK, [taxRow], marks, 'KRW');
+  const one = M.mobileTradeView(taxRow, marks['069500'], 7150, null, null);
+  ok('#MT52 종목 = 계산기 행 ∪ 깃발 · 표 차례 · 계산기 종목 이름은 계산기 행 · 종목마다 종목 차트와 같은 mobileTradeView',
+    v.stocks.map((x) => x.key).join() === '005930,069500' && v.stocks[1].name === 'KODEX 200' && v.stocks[0].name === '삼성전자'
+    && v.stocks[1].view.mode === 'tax' && v.stocks[0].view.mode === 'mark' && JSON.stringify(v.stocks[1].view.sum) === JSON.stringify(one.sum));
+  ok('#MT53 줄 = 계좌 전체 최근이 위(일자 없는 줄은 맨 아래) · 같은 날 매도 위 · uid = 종목|줄 · 달러 깃발 없음',
+    v.rows.map((r) => r.d).join() === '2026-12-05,2026-12-02,2026-11-20,2026-11-18,2026-11-15,2026-11-01,'
+    && v.rows.every((r) => r.uid === `${r.stock}|${r.key}`) && !v.rows.some((r) => r.qty === 3 || r.qty === 999)
+    && v.rows.length === v.stocks.reduce((a, x) => a + x.view.rows.length, 0));
+  const ms = v.rows.find((r) => r.stock === '005930' && r.side === 's');
+  ok('#MT54 달 묶음 = 그 달 실현손익 합(매도 줄 pnl) · 일자 없음 = 빈 달',
+    v.months.map((m) => m.ym).join() === '2026-12,2026-11,' && near(v.months[0].realized, 9000) && near(v.months[1].realized, ms.pnl) && v.months[2].realized === null);
+  ok('#MT55 요약 = 종목 요약 합(건수 · 실현손익 = 계산기 매도 요약 그대로 + 깃발 종목) · 수익률 분모 = 같은 매도 줄 매입원가',
+    v.sum.buyCount === v.stocks[0].view.sum.buyCount + one.sum.buyCount && v.sum.sellCount === v.stocks[0].view.sum.sellCount + one.sum.sellCount
+    && near(ms.pnl, 10000) && near(v.sum.realized, 9000 + 10000) && near(v.sum.realizedRate, 19000 / (210000 + 350000) * 100)
+    && near(v.sum.buyAmt, 427680 + 280000 + 700000) && near(v.sum.sellAmt, 219000 + 360000));
+  const ov = M.acctTradeView({ accountType: 'overseas', portfolio: [] }, [], marks, 'USD');
+  ok('#MT56 해외 = 달러 깃발만 · 매매 없으면 빈 화면 · 계좌 없으면 빈 화면',
+    ov.stocks.length === 1 && ov.rows.length === 1 && ov.rows[0].qty === 3 && M.acctTradeView(PFK, [], {}, 'KRW').rows.length === 0
+    && M.acctTradeView(null, [taxRow], marks, 'KRW').rows.length === 0 && M.acctTradeView(PFK, [], {}, 'KRW').sum.realized === null);
+  // 계산기 행은 있는데 매매가 0건(국내 일반 주식 — 계산기 종목 목록에 들지만 과표 매매가 없다) → 깃발 + markLedger(첫 보유를 넘긴다)
+  const PFS = { ...PFK, holdingSnapshots: [{ date: '2026-10-30', items: [{ type: 'stock', code: '005930', quantity: 0 }] }] };
+  const emptyRow = { stock: { code: '005930', name: '삼성전자' }, sortedEventsWithAvg: [], curPrice: 71000 };
+  const ve = M.acctTradeView(PFS, [taxRow, emptyRow], marks, 'KRW');
+  const se = ve.rows.find((r) => r.stock === '005930' && r.side === 's');
+  const ce = M.mobileTradeView(emptyRow, marks['005930'].filter((m) => m.cur === 'KRW'), 71000, null, M.markLedgerStart(PFS, '005930', marks['005930']));
+  ok('#MT56b 계산기 행에 매매가 0건이면 깃발 줄도 실현손익(이동평균) — (72,000 − 70,000) × 5 · 종목 차트 「매매 내역」과 같은 값',
+    ve.stocks[0].view.mode === 'mark' && se && se.kind === 'real' && near(se.pnl, 10000) && se.qtyAfter === 5 && near(se.avgAfter, 70000)
+    && near(ve.sum.realized, 19000) && JSON.stringify(ce.sum) === JSON.stringify(ve.stocks[0].view.sum));
+}
+
 console.log('\n── 파트④ 화면 배선 ──');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const MSC = strip(read('src/components/MobileStockChart.tsx')), SH = strip(read('src/components/MobileTradeSheet.tsx')), TM = strip(read('src/components/TradeMarks.tsx'));
@@ -253,7 +298,7 @@ ok('#MT21 종목 차트 = 이 계좌 과표 계산기(taxCalcStocks · buildTaxS
   /import \{ taxCalcStocks, buildTaxStockRows \} from '\.\/KrEtfTaxMatrix';/.test(MSC) && /import \{ mobileTradeView, tradeFocusKeys, markLedgerStart \} from '\.\.\/mobileTrades';/.test(MSC)
   && /const st = acct && market === 'kr' \? taxCalcStocks\(acct\)\.find\(\(s\) => String\(s\.code\) === String\(code\)\) : null;/.test(MSC)
   && /row = st \? buildTaxStockRows\(acct, \[st\], \[\]\)\[0\] \|\| null : null;/.test(MSC)
-  && /const mk = tradeMarksFor\(trades, code, market\);/.test(MSC) && /return mobileTradeView\(row, mk, price, daily, row \? null : markLedgerStart\(acct, code, mk\)\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
+  && /const mk = tradeMarksFor\(trades, code, market\);/.test(MSC) && /return mobileTradeView\(row, mk, price, daily, markLedgerStart\(acct, code, mk\)\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
 ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = 창 먼저(backRef)',
   /onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
   && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \} return false; \};/.test(MSC)
@@ -280,6 +325,24 @@ ok('#MT49 PC 해외 계좌 분배금 현황 「매매 계산」 탭 = OverseasTr
 ok('#MT50 PC 계좌 차트 — 해외 계좌도 비교 종목 매입가 점선·매수▲매도▼ = 달러(us)',
   /compAvgLines\(finalChartData, compStocks, compHoldings, isOverseas \? 'us' : 'kr', leftLevelKeys\)/.test(strip(read('src/components/PortfolioChart.tsx')))
   && /compTradeDots\(finalChartData, compStocks, compTrades, isOverseas \? 'us' : 'kr'\)/.test(strip(read('src/components/PortfolioChart.tsx'))));
+const MAT = strip(read('src/components/MobileAcctTrades.tsx')), MV = strip(read('src/components/MobileView.tsx'));
+const skipOf = (src, name) => { const m = src.match(new RegExp(`const ${name} = \\[([^\\]]*)\\];`)); return m ? m[1].replace(/\s/g, '') : null; };
+ok('#MT57 계좌 「매매내역」 단추를 두지 않는 계좌 = 깃발 기록을 만들지 않는 계좌(watchlistChart HOLD_SKIP_ACCOUNTS와 같은 목록)',
+  !!skipOf(read('src/mobileTrades.ts'), 'ACCT_TRADE_SKIP') && skipOf(read('src/mobileTrades.ts'), 'ACCT_TRADE_SKIP') === skipOf(read('src/watchlistChart.ts'), 'HOLD_SKIP_ACCOUNTS'));
+ok('#MT58 계좌 매매내역 화면 = 이 계좌 과표 계산기(PC와 같은 함수 · 해외는 []) → acctTradeView · 줄을 누르면 그 종목 「매매 내역」 창(같은 MobileTradeSheet) · 보여 주기만',
+  /import \{ taxCalcStocks, buildTaxStockRows \} from '\.\/KrEtfTaxMatrix';/.test(MAT)
+  && /const taxRows = us \? \[\] : buildTaxStockRows\(acct, taxCalcStocks\(acct\), \[\]\);/.test(MAT)
+  && /return acctTradeView\(acct, taxRows, trades \|\| \{\}, us \? 'USD' : 'KRW'\);/.test(MAT)
+  && /onClick=\{\(\) => setSel\(\{ key: r\.stock, focus: \[r\.key\] \}\)\}/.test(MAT) && /<MobileTradeSheet C=\{C\} name=\{selStock\.name\}/.test(MAT)
+  && /backRef\.current = \(\) => \{ if \(sel\) \{ setSel\(null\); return true; \} return false; \};/.test(MAT)
+  && !/fetch\(|localStorage|sessionStorage|saveDriveFile/.test(MAT) && /import \{ MASK \} from '\.\.\/mobileView';/.test(MAT) && /hideAmounts \? MASK/.test(MAT)
+  && !/(['"`])(?:[^'"`\n]*\s)?(?:bg|text|border)-\$\{/.test(MAT) && !/new Intl\.NumberFormat/.test(MAT.split('export default function')[1] || ''));
+ok('#MT59 휴대폰 계좌 화면 「매매내역」 단추(깃발 계좌만) → MobileAcctTrades(이 계좌 · App activeTrades) · 뒤로 가기 기록 한 칸',
+  /^import MobileAcctTrades from '\.\/MobileAcctTrades';$/m.test(read('src/components/MobileView.tsx')) && /^import \{ ACCT_TRADE_SKIP \} from '\.\.\/mobileTrades';$/m.test(read('src/components/MobileView.tsx'))
+  && /const canAcctTrade = !showDashboard && !ACCT_TRADE_SKIP\.includes\(activeAccountType\);/.test(MV)
+  && /data-acct-btn="trade" onClick=\{\(\) => openAcctView\('trade'\)\}/.test(MV)
+  && /<MobileAcctTrades C=\{C\} hideAmounts=\{hideAmounts\} acct=\{acctPf\} name=\{activeTitle\} trades=\{trades\} onClose=\{closeAcctView\} backRef=\{acctBackRef\} \/>/.test(MV)
+  && /const acctPf = !showDashboard && acctView \? \(\(portfolios \|\| \[\]\)\.find\(\(p\) => p && p\.id === activePortfolioId\) \|\| null\) : null;/.test(MV));
 if (W) {
   const PF2 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 10, investAmountUsd: 500 }],
     holdingSnapshots: [{ date: '2026-11-09', items: [{ type: 'stock', code: 'GPIQ', quantity: 10, purchasePrice: 50 }], trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 10, price: 50 }] }] };

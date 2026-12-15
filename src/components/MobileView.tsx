@@ -18,6 +18,8 @@ import { detectMarket } from '../watchlistQuote';
 import MobileStockChart from './MobileStockChart';
 import MobileReturnChart from './MobileReturnChart';
 import MobileDividend from './MobileDividend';
+import MobileAcctTrades from './MobileAcctTrades';
+import { ACCT_TRADE_SKIP } from '../mobileTrades';
 import ErrorBoundary from './ErrorBoundary';
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
@@ -65,6 +67,7 @@ export default function MobileView({
   const [retOpen, setRetOpen] = useState(false);   // 대시보드 「투자수익」 화면 — MobileReturnChart
   const [divOpen, setDivOpen] = useState(false);   // 대시보드 「분배금」 화면 — MobileDividend(관리자·feature3만 — App이 div를 넘길 때만)
   const [rebal, setRebal] = useState(false);
+  const [acctView, setAcctView] = useState('');   // 계좌 화면 「분배금」('div' — MobileDividend only) · 「매매내역」('trade' — MobileAcctTrades) — 사용자 요청 2026-12-15
   const scrollRef = useRef(null);
   const metaOrigRef = useRef(null);
 
@@ -100,6 +103,8 @@ export default function MobileView({
   const retPushedRef = useRef(false);     // 「투자수익」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 투자수익 → 대시보드
   const divPushedRef = useRef(false);     // 「분배금」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 계산기 → 분배금 → 대시보드
   const divBackRef = useRef(null);
+  const acctPushedRef = useRef(false);    // 계좌 화면 「분배금」·「매매내역」이 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 그 화면 → 계좌 화면
+  const acctBackRef = useRef(null);
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
@@ -109,6 +114,13 @@ export default function MobileView({
           return;
         }
         chartPushedRef.current = false; setChartId(''); return;
+      }
+      if (acctPushedRef.current) {
+        if (acctBackRef.current?.()) {
+          try { window.history.pushState(window.history.state, ''); } catch { acctPushedRef.current = false; }
+          return;
+        }
+        acctPushedRef.current = false; setAcctView(''); return;
       }
       if (retPushedRef.current) { retPushedRef.current = false; setRetOpen(false); return; }
       if (divPushedRef.current) {
@@ -187,6 +199,22 @@ export default function MobileView({
       try { window.history.back(); } catch { ignorePopRef.current = false; }
     }
   };
+  // 계좌 화면 「분배금」(그 계좌만 — MobileDividend only) · 「매매내역」(그 계좌 모든 종목 — MobileAcctTrades) — 사용자 요청 2026-12-15
+  const openAcctView = (k) => {
+    setAcctView(k);
+    if (!acctPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); acctPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  const closeAcctView = () => {
+    setAcctView('');
+    if (acctPushedRef.current) {
+      acctPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  };
+  useEffect(() => { if (showDashboard && acctView) { setAcctView(''); acctPushedRef.current = false; } }, [showDashboard]);
   const chartMarketOf = (r) => {
     if (!r || r.kind !== 'stock' || !r.code || activeAccountType === 'gold' || activeAccountType === 'crypto') return '';
     if (r.usd) return 'us';
@@ -236,6 +264,10 @@ export default function MobileView({
 
   // 리밸런싱 표 — PC 리밸런싱 표와 같은 값(rebalanceData·추가 수량·rebalCashSummary). 금현물은 PC처럼 없음.
   const canRebal = !showDashboard && activeAccountType !== 'gold';
+  // 계좌 화면 단추 — 분배금 = PC 분배금 현황과 같은 조건(관리자·feature3 = App이 div를 넘김 · 금현물 제외) · 매매내역 = 깃발 기록을 만드는 계좌(ACCT_TRADE_SKIP 밖)
+  const canAcctDiv = !showDashboard && !!div && activeAccountType !== 'gold';
+  const canAcctTrade = !showDashboard && !ACCT_TRADE_SKIP.includes(activeAccountType);
+  const acctPf = !showDashboard && acctView ? ((portfolios || []).find((p) => p && p.id === activePortfolioId) || null) : null;
   const rebalOn = rebal && canRebal;
   const rebalUsd = activeAccountType === 'overseas';
   const rebalRows = useMemo(() => (rebalOn ? mobileRebalRows(rebalanceData, rebalExtraQty, activeAccountType) : []), [rebalOn, rebalanceData, rebalExtraQty, activeAccountType]);
@@ -529,6 +561,26 @@ export default function MobileView({
                   </div>
                 ))}
               </div>
+              {(canAcctDiv || canAcctTrade) && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '16px 0 0' }}>
+                  {canAcctDiv && (
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="div" onClick={() => openAcctView('div')} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                      <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><circle cx="9" cy="9" r="5.5" /><path d="M15.6 9.6a5.5 5.5 0 1 1-6 6" /><path d="M9 6.8v4.4M7.4 9h3.2" /></svg>
+                      </span>
+                      <span style={{ fontSize: 15, fontWeight: 500 }}>분배금</span>
+                    </button>
+                  )}
+                  {canAcctTrade && (
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="trade" onClick={() => openAcctView('trade')} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                      <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M8 20V4M4.5 7.5L8 4l3.5 3.5M16 4v16M12.5 16.5L16 20l3.5-3.5" /></svg>
+                      </span>
+                      <span style={{ fontSize: 15, fontWeight: 500 }}>매매내역</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -607,6 +659,20 @@ export default function MobileView({
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
           trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} />
+      )}
+      {div && acctView === 'div' && canAcctDiv && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text, overflowY: 'auto' }}>
+          <ErrorBoundary label="분배금">
+            <MobileDividend C={C} hideAmounts={hideAmounts} div={div} only={activePortfolioId} onClose={closeAcctView} onPhoto={(pid) => startPhoto(pid)} backRef={acctBackRef} />
+          </ErrorBoundary>
+        </div>
+      )}
+      {acctView === 'trade' && canAcctTrade && acctPf && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text }}>
+          <ErrorBoundary label="매매내역">
+            <MobileAcctTrades C={C} hideAmounts={hideAmounts} acct={acctPf} name={activeTitle} trades={trades} onClose={closeAcctView} backRef={acctBackRef} />
+          </ErrorBoundary>
+        </div>
       )}
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}

@@ -153,7 +153,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       row = st ? buildTaxStockRows(acct, [st], [])[0] || null : null;
     } catch { row = null; }
     const mk = tradeMarksFor(trades, code, market);
-    return mobileTradeView(row, mk, price, daily, row ? null : markLedgerStart(acct, code, mk));
+    return mobileTradeView(row, mk, price, daily, markLedgerStart(acct, code, mk));   // 계산기 행에 매매가 없으면 깃발 + markLedger — 첫 보유는 늘 넘긴다(행만 있고 매매 0이면 손익이 빠졌다, 2026-12-15)
   }, [trade, acct, code, market, trades, price, daily]);
   const tradeFocus = useMemo(() => (tradeView ? tradeFocusKeys(tradeView.rows, trade.m) : []), [tradeView, trade]);
   // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)

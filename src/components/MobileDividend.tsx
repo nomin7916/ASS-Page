@@ -3,6 +3,7 @@
 // ⚠️ 관리자·분배금 허용 사용자(feature3)만 — App이 `div` 묶음을 넘길 때만 MobileView가 단추를 보인다(PC 분배금 현황과 같은 조건).
 // ⚠️ 숫자 = PC 분배금 현황·과표 계산기의 같은 함수(src/mobileDividend.ts 머리말) · 저장 = PC와 같은 App 핸들러.
 // ⚠️ 지난 해는 보기만(PC는 확인 창을 거쳐 연다 — 휴대폰은 넣기 단추를 두지 않는다).
+// only = 계좌 화면 「분배금」(사용자 요청 2026-12-15 — 계좌에서도 그 계좌의 분배금) — 그 계좌만 · 계좌 목록 없음 · 뒤로 = 계좌 화면(onClose).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check, RotateCcw, RotateCw, Pencil } from 'lucide-react';
 import {
@@ -102,7 +103,7 @@ function MonthBars({ C, values, colorOf, sel, onPick, height = 56 }) {
   );
 }
 
-export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, backRef }) {
+export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, backRef, only = '' }) {
   const DC = divColors(C.scheme);
   const portfolios = div?.portfolios || [];
   const usdkrw = div?.usdkrw || 1300;
@@ -113,7 +114,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const todayKST = getTodayKST();
   const curMi = Number(todayKST.slice(5, 7)) - 1;
   const [tab, setTab] = useState('expected');
-  const [acct, setAcct] = useState('all');
+  const [acct, setAcct] = useState(only || 'all');
   const [selYear, setSelYear] = useState(null);
   const viewYear = resolveDividendViewYear(selYear, currentYear);
   const isPastYear = viewYear < currentYear;
@@ -144,12 +145,12 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
 
   useEffect(() => { setMi(isPastYear ? 11 : curMi); setOpenMonths(null); }, [viewYear]);
   useEffect(() => {
-    const key = (e) => { if (e.key !== 'Escape') return; if (sheet) setSheet(null); else if (calcCode) setCalcCode(''); else if (acct !== 'all') setAcct('all'); else onClose(); };
+    const key = (e) => { if (e.key !== 'Escape') return; if (sheet) setSheet(null); else if (calcCode) setCalcCode(''); else if (!only && acct !== 'all') setAcct('all'); else onClose(); };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [sheet, calcCode, acct, onClose]);
+  }, [sheet, calcCode, acct, only, onClose]);
   // 휴대폰 뒤로 가기 — 창(시트) → 계산기 → 계좌 화면 → 분배금(전체) 순서로 닫는다(MobileView가 부른다)
-  if (backRef) backRef.current = () => { if (sheet) { setSheet(null); return true; } if (calcCode) { setCalcCode(''); return true; } if (acct !== 'all') { setAcct('all'); return true; } return false; };
+  if (backRef) backRef.current = () => { if (sheet) { setSheet(null); return true; } if (calcCode) { setCalcCode(''); return true; } if (!only && acct !== 'all') { setAcct('all'); return true; } return false; };
 
   const W = (n) => (hideAmounts ? MASK : fmtWon(n));
   const Q = (n) => (hideAmounts ? '••••' : fmtQty(n));
@@ -160,7 +161,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
 
   // ── 분배금 행(PC 분배금 현황과 같은 함수) ──
   const pfsAll = useMemo(() => divPortfolios(portfolios, viewYear, isPastYear), [portfolios, viewYear, isPastYear]);
-  const acctId = acct !== 'all' && pfsAll.some(p => p.id === acct) ? acct : 'all';
+  const acctId = only ? only : acct !== 'all' && pfsAll.some(p => p.id === acct) ? acct : 'all';
   const many = pfsAll.length > 1;
   const pfs = useMemo(() => (acctId === 'all' ? pfsAll : pfsAll.filter(p => p.id === acctId)), [pfsAll, acctId]);
   const expectedRows = useMemo(() => buildExpectedDivRows(pfs, { holidays, usdkrw, viewYear, isPastYear, todayKST }), [pfs, holidays, usdkrw, viewYear, isPastYear, todayKST]);
@@ -194,7 +195,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   // 「전체」(계좌 여럿) = 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로, 계좌마다 그 달 예상·입금) · 누르면 그 계좌 화면(예상·입금·과표)
   // 계좌 줄 숫자 = 그 계좌의 행으로 PC 계좌 머리와 같은 divTabTotals(계좌 화면을 열었을 때와 같은 값)
   const overview = acctId === 'all' && many;
-  const inAcct = acctId !== 'all' && many;
+  const inAcct = acctId !== 'all' && (many || !!only);
   const acctTotals = useMemo(() => {
     if (!overview) return null;
     const out = {};
@@ -859,8 +860,8 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   return (
     <div role="dialog" aria-modal="true" aria-label="분배금" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: C.bg, color: C.text }}>
       <div style={{ height: 56, flex: 'none', display: 'flex', alignItems: 'center', padding: '0 4px', borderBottom: `1px solid ${C.line}` }}>
-        <button type="button" aria-label="뒤로" title="뒤로" onClick={inAcct ? () => setAcct('all') : onClose} style={{ ...ICON_BTN, color: C.text }}><ChevronLeft size={26} /></button>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 19, fontWeight: 700, letterSpacing: '-0.4px', ...ELLIPSIS }}>{inAcct ? acctName(acctId) : '분배금'}</span>
+        <button type="button" aria-label="뒤로" title="뒤로" onClick={inAcct && !only ? () => setAcct('all') : onClose} style={{ ...ICON_BTN, color: C.text }}><ChevronLeft size={26} /></button>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 19, fontWeight: 700, letterSpacing: '-0.4px', ...ELLIPSIS }}>{inAcct ? acctName(acctId) || '분배금' : '분배금'}</span>
         {div?.onRefresh && (
           <button type="button" aria-label="분배금 새로고침" title="분배금 새로고침" aria-busy={refreshing} disabled={refreshing} onClick={refreshDiv}
             style={{ ...ICON_BTN, color: C.text, opacity: refreshing ? 0.5 : 1 }}><RotateCw size={21} className={refreshing ? 'animate-spin' : undefined} /></button>

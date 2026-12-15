@@ -219,7 +219,7 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     && /\{div && divOpen && showDashboard && \(/.test(mv) && /<ErrorBoundary label="분배금">/.test(mv));
   ok('#W4 휴대폰 뒤로 가기 = 창 → 계산기 → 계좌 화면 → 분배금(전체) → 대시보드',
     /if \(divBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState/.test(mv) && /divPushedRef\.current = false; setDivOpen\(false\); return;/.test(mv)
-    && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \} return false; \};/.test(md));
+    && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} if \(!only && acct !== 'all'\) \{ setAcct\('all'\); return true; \} return false; \};/.test(md));
   ok('#W5b 계산기 달 머리 줄 = PC와 같은 taxMonthSummary(휴대폰 evRows · PC g.rows)',
     /^import \{ taxMonthSummary \} from '\.\.\/taxCalcMonths';$/m.test(md) && /const sm = taxMonthSummary\(g\.evRows\);/.test(md)
     && /taxGroupSummary\(g, sm, qn\)/.test(md) && /const sm = taxMonthSummary\(g\.rows\);/.test(ktm));
@@ -242,7 +242,7 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   ok('#W12 금액 숨김 = 금액·수량 가림', /const W = \(n\) => \(hideAmounts \? MASK : fmtWon\(n\)\);/.test(md) && /const Q = \(n\) => \(hideAmounts \? '••••' : fmtQty\(n\)\);/.test(md));
   ok('#W13 mobileDividend.ts import 0', !/^import /m.test(lib));
   ok('#W14 「전체」(계좌 여럿) = 계좌 목록(칩 줄 없음) · 계좌마다 PC 계좌 머리와 같은 divTabTotals(그 계좌 행만) · 누르면 그 계좌 화면(예상·입금·과표)',
-    /const overview = acctId === 'all' && many;/.test(md) && /const inAcct = acctId !== 'all' && many;/.test(md)
+    /const overview = acctId === 'all' && many;/.test(md) && /const inAcct = acctId !== 'all' && \(many \|\| !!only\);/.test(md)
     && /out\[p\.id\] = divTabTotals\(\{ expectedRows: mine\(expectedRows\), actualRows: mine\(actualRows\), extraActualRows: mine\(extraRows\), getTaxRate: rateOf, dividendTaxHistory \}\);/.test(md)
     && /divAccountList\(pfsAll, acctTotals, mi, monthStocks, g \? g\.rows : \[\], isSep\)/.test(md)
     && /onClick=\{\(\) => goAcct\(a\.pid\)\}/.test(md) && /const goAcct = \(pid\) => \{ setAcct\(pid\);/.test(md)
@@ -250,8 +250,18 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   ok('#W15 계좌 화면 과표 = 그 계좌(과표 계산기가 있을 때만 탭) · 제목 = 계좌 이름 · 뒤로 = 계좌 목록',
     /const taxId = inAcct \? \(taxChips\.some\(c => c\.id === acctId\) \? acctId : ''\)/.test(md)
     && /const tabs = DIV_TABS\.filter\(\(\[k\]\) => k !== 'tax' \|\| !!taxId\);/.test(md)
-    && /\{inAcct \? acctName\(acctId\) : '분배금'\}/.test(md) && /onClick=\{inAcct \? \(\) => setAcct\('all'\) : onClose\}/.test(md)
-    && /if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \}/.test(md));
+    && /\{inAcct \? acctName\(acctId\) \|\| '분배금' : '분배금'\}/.test(md) && /onClick=\{inAcct && !only \? \(\) => setAcct\('all'\) : onClose\}/.test(md)
+    && /if \(!only && acct !== 'all'\) \{ setAcct\('all'\); return true; \}/.test(md));
+  // 사용자 요청 2026-12-15 — 휴대폰 계좌 화면에서도 그 계좌의 분배금(대시보드 「분배금」과 같은 화면을 그 계좌만으로)
+  ok('#W18 계좌 화면 「분배금」 = MobileDividend only(그 계좌만 · 계좌 목록 없음 · 뒤로 = 계좌 화면) · PC 분배금 현황과 같은 조건(div · 금현물 제외) · 뒤로 가기 기록 한 칸',
+    /export default function MobileDividend\(\{ C, hideAmounts, div, onClose, onPhoto, backRef, only = '' \}\)/.test(md)
+    && /const \[acct, setAcct\] = useState\(only \|\| 'all'\);/.test(md)
+    && /const acctId = only \? only : acct !== 'all' && pfsAll\.some\(p => p\.id === acct\) \? acct : 'all';/.test(md)
+    && /const canAcctDiv = !showDashboard && !!div && activeAccountType !== 'gold';/.test(mv)
+    && /\{div && acctView === 'div' && canAcctDiv && \(/.test(mv)
+    && /<MobileDividend C=\{C\} hideAmounts=\{hideAmounts\} div=\{div\} only=\{activePortfolioId\} onClose=\{closeAcctView\} onPhoto=\{\(pid\) => startPhoto\(pid\)\} backRef=\{acctBackRef\} \/>/.test(mv)
+    && /data-acct-btn="div" onClick=\{\(\) => openAcctView\('div'\)\}/.test(mv)
+    && /if \(acctBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState/.test(mv) && /acctPushedRef\.current = false; setAcctView\(''\); return;/.test(mv));
   // 사용자 신고 2026-12-15 — 휴대폰 12월에 TIGER 반도체TOP10커버드콜액티브(12/11 공시)가 없고 PC에는 있었다:
   //   새 공시는 PC 표 ↻(refreshDivHistory)로만 들어오는데 휴대폰엔 그 길이 없었다. 예상 줄 세후도 PC 칸(예상 세후)과 달랐다.
   ok('#W16 예상 줄 과세·세후 = PC 칸·연간 칸과 같은 divExpectedCellTax · 예상 줄에 입금 세후(net)를 세후 자리로 쓰지 않음',

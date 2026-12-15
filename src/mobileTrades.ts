@@ -300,12 +300,8 @@ const keyOf = (code: any): string => (typeof code === 'string' ? code.trim().toU
 
 export type MarkLedgerStock = { key: string; name: string; held: boolean; view: MobileTradeView };
 
-/**
- * 계좌 한 곳의 계산기 없는 종목 매매 계산(PC 해외 「매매 계산」 탭 — 휴대폰 「매매 내역」과 같은 mobileTradeView·markLedger).
- * marksMap = buildTradeMarks([계좌]) · cur = 그 계좌 통화만(해외 = USD) · 종목 = 매매 기록이 있는 것(지금 표 차례 → 표에 없는 종목은 이름순).
- */
-export function markLedgerStocks(acct: any, marksMap: any, cur: 'KRW' | 'USD'): MarkLedgerStock[] {
-  if (!acct || !marksMap || typeof marksMap !== 'object') return [];
+// 계좌 표의 종목 정보(이름·현재가·수량·표 차례) + 표에 없는 종목은 가장 최근 보유 기록의 이름
+function acctStockInfo(acct: any) {
   const info = new Map<string, { name: string; px: number; qty: number; ord: number }>();
   (Array.isArray(acct.portfolio) ? acct.portfolio : []).forEach((it: any, i: number) => {
     const k = it && it.type !== 'deposit' ? keyOf(it.code) : '';
@@ -320,6 +316,16 @@ export function markLedgerStocks(acct: any, marksMap: any, cur: 'KRW' | 'USD'): 
     }
     return '';
   };
+  return { info, snapName };
+}
+
+/**
+ * 계좌 한 곳의 계산기 없는 종목 매매 계산(PC 해외 「매매 계산」 탭 — 휴대폰 「매매 내역」과 같은 mobileTradeView·markLedger).
+ * marksMap = buildTradeMarks([계좌]) · cur = 그 계좌 통화만(해외 = USD) · 종목 = 매매 기록이 있는 것(지금 표 차례 → 표에 없는 종목은 이름순).
+ */
+export function markLedgerStocks(acct: any, marksMap: any, cur: 'KRW' | 'USD'): MarkLedgerStock[] {
+  if (!acct || !marksMap || typeof marksMap !== 'object') return [];
+  const { info, snapName } = acctStockInfo(acct);
   const out: (MarkLedgerStock & { ord: number })[] = [];
   for (const key of Object.keys(marksMap)) {
     const mk = (Array.isArray(marksMap[key]) ? marksMap[key] : []).filter((m: any) => m && m.cur === cur);
@@ -330,6 +336,75 @@ export function markLedgerStocks(acct: any, marksMap: any, cur: 'KRW' | 'USD'): 
   }
   out.sort((a, b) => a.ord - b.ord || a.name.localeCompare(b.name));
   return out.map(({ ord, ...s }) => s);
+}
+
+// ── 계좌 화면 「매매내역」(사용자 요청 2026-12-15 — 계좌에서도 그 계좌의 매수·매도 내역) ──
+// 깃발 기록을 만들지 않는 계좌(= watchlistChart HOLD_SKIP_ACCOUNTS — verify:mobile-trades 가 대조) — 단추를 두지 않는다
+export const ACCT_TRADE_SKIP = ['simple', 'matong', 'gold', 'crypto'];
+
+export type AcctTradeRow = MobileTradeRow & { stock: string; stockName: string; uid: string };
+export type AcctTradeStock = { key: string; name: string; held: boolean; view: MobileTradeView };
+export type AcctTradeMonth = { ym: string; rows: AcctTradeRow[]; realized: number | null };
+export type AcctTradeView = {
+  stocks: AcctTradeStock[];
+  rows: AcctTradeRow[];      // 계좌 전체 — 최근이 위
+  months: AcctTradeMonth[];
+  sum: { buyCount: number; sellCount: number; buyAmt: number; sellAmt: number; realized: number | null; realizedRate: number | null };
+};
+
+/**
+ * 계좌 한 곳의 매매 — 종목마다 mobileTradeView(종목 차트 「매매 내역」과 같은 호출: 과표 계산기 행이 있으면 그 행 · 없으면 깃발 + markLedger)를
+ * 모아 날짜순으로 잇는다. taxRows = buildTaxStockRows(계좌, taxCalcStocks(계좌), [])(해외 = []) · marksMap = buildTradeMarks([계좌]) · cur = 계좌 통화.
+ * 실현손익 = 종목마다 요약(sum.realized — 'tax' = PC 매도 요약 그대로)의 합 · 수익률 분모 = 같은 매도 줄의 매입원가 합.
+ * ⚠️ 줄 숫자를 새로 계산하지 않는다(고르고 더하기만).
+ */
+export function acctTradeView(acct: any, taxRows: any, marksMap: any, cur: 'KRW' | 'USD'): AcctTradeView {
+  const out: AcctTradeView = { stocks: [], rows: [], months: [], sum: { buyCount: 0, sellCount: 0, buyAmt: 0, sellAmt: 0, realized: null, realizedRate: null } };
+  if (!acct) return out;
+  const { info, snapName } = acctStockInfo(acct);
+  const taxBy = new Map<string, any>();
+  (Array.isArray(taxRows) ? taxRows : []).forEach((r: any) => {
+    const k = keyOf(String((r && r.stock && r.stock.code) ?? ''));
+    if (k && !taxBy.has(k)) taxBy.set(k, r);
+  });
+  const map = marksMap && typeof marksMap === 'object' ? marksMap : {};
+  const stocks: (AcctTradeStock & { ord: number })[] = [];
+  for (const key of [...new Set([...taxBy.keys(), ...Object.keys(map)])]) {
+    const row = taxBy.get(key) || null;
+    const mk = (Array.isArray(map[key]) ? map[key] : []).filter((m: any) => m && m.cur === cur);
+    const it = info.get(key);
+    const view = mobileTradeView(row, mk, it ? it.px : 0, null, markLedgerStart(acct, key, mk));   // 계산기 행에 매매가 0이면 깃발 + markLedger(첫 보유를 늘 넘긴다)
+    if (view.mode === 'none') continue;
+    stocks.push({ key, name: (row && row.stock && row.stock.name) || (it && it.name) || snapName(key) || key, held: !!it && it.qty > 0, view, ord: it ? it.ord : Number.MAX_SAFE_INTEGER });
+  }
+  stocks.sort((a, b) => a.ord - b.ord || a.name.localeCompare(b.name));
+  out.stocks = stocks.map(({ ord, ...s }) => s);
+
+  out.rows = out.stocks.flatMap((s) => s.view.rows.map((r) => ({ ...r, stock: s.key, stockName: s.name, uid: `${s.key}|${r.key}` })));
+  out.rows.sort(byRecent);
+  for (const r of out.rows) {
+    const ym = r.d ? r.d.slice(0, 7) : '';
+    let m = out.months[out.months.length - 1];
+    if (!m || m.ym !== ym) { m = { ym, rows: [], realized: null }; out.months.push(m); }
+    m.rows.push(r);
+    if (r.kind === 'real' && r.pnl !== null) m.realized = (m.realized || 0) + r.pnl;
+  }
+
+  let realized: number | null = null, cost = 0;
+  for (const s of out.stocks) {
+    out.sum.buyCount += s.view.sum.buyCount;
+    out.sum.sellCount += s.view.sum.sellCount;
+    if (s.view.sum.realized !== null) realized = (realized || 0) + s.view.sum.realized;
+  }
+  for (const r of out.rows) {
+    if (r.side === 'b' && r.amount !== null) out.sum.buyAmt += r.amount;
+    if (r.side === 's' && r.amount !== null) out.sum.sellAmt += r.amount;
+    // PC 매도 요약과 같은 줄(손익 있는 매도 · 계산기 줄은 일자 있는 것)의 매입원가
+    if (r.side === 's' && r.kind === 'real' && r.pnl !== null && r.cost !== null && (r.src === 'mark' || r.d)) cost += r.cost;
+  }
+  out.sum.realized = realized;
+  out.sum.realizedRate = realized !== null && cost > 0 ? (realized / cost) * 100 : null;
+  return out;
 }
 
 /**
