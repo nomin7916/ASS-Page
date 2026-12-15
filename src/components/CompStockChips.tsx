@@ -1,6 +1,10 @@
 // @ts-nocheck
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { RefreshCw, Plus, X, ExternalLink } from 'lucide-react';
+import StockSuggest from './StockSuggest';
+
+const COMP_MK = ['kr', 'us'];
+const HANGUL_RE = /[가-힣ㄱ-ㅎ]/;
 
 const getStockUrl = (code: string) => {
   if (!code) return null;
@@ -25,6 +29,23 @@ export default function CompStockChips({
   handleForceRefetchComp,
   handleRemoveCompStock,
 }) {
+  // 코드 칸 이름 찾기(사용자 요청 2026-12-15) — 「미국 배당」처럼 이름 몇 글자만 쳐도 비슷한 종목이 뜨고, 고르면 코드·이름을 넣고 이력을 부른다.
+  // edit = { idx, el, prev(들어올 때 코드) } · picked = 고른 뒤 칸을 나갈 때 같은 조회를 두 번 하지 않게
+  const [edit, setEdit] = useState(null);
+  const [suggOpen, setSuggOpen] = useState(false);
+  const navRef = useRef(null);
+  const pickedRef = useRef(null);
+  const pickComp = (h) => {
+    const cur = edit;
+    setSuggOpen(false);
+    if (!cur || !compStocks[cur.idx]) return;
+    const code = String(h.code || '').trim().toUpperCase();
+    const n = [...compStocks];
+    n[cur.idx] = { ...n[cur.idx], code, name: h.name || code };
+    setCompStocks(n);
+    pickedRef.current = { idx: cur.idx, code };
+    handleCompStockBlur(cur.idx, code);
+  };
   const CompStockDot = ({ code }) => {
     const st = stockFetchStatus?.[code];
     if (!st) return null;
@@ -61,11 +82,23 @@ export default function CompStockChips({
             <input
               type="text"
               className="bg-transparent text-[10px] px-2 py-1.5 outline-none text-center font-mono placeholder-gray-500 border-r transition-colors"
-              style={{ width: '50px', borderColor, color: comp.active ? textColor : '#93c5fd' }}
-              placeholder="코드"
+              style={{ width: edit?.idx === idx ? '120px' : '50px', borderColor, color: comp.active ? textColor : '#93c5fd' }}
+              placeholder="코드·이름"
+              title="종목 코드 또는 이름(예: 미국 배당)"
+              autoComplete="off"
               value={comp.code}
-              onChange={e => { const n = [...compStocks]; n[idx] = { ...n[idx], code: e.target.value.trim().toUpperCase() }; setCompStocks(n); }}
-              onBlur={e => handleCompStockBlur(idx, e.target.value)}
+              onFocus={e => { setEdit({ idx, el: e.target, prev: comp.code || '' }); setSuggOpen(false); }}
+              onChange={e => { const v = e.target.value; const n = [...compStocks]; n[idx] = { ...n[idx], code: HANGUL_RE.test(v) ? v : v.trim().toUpperCase() }; setCompStocks(n); setSuggOpen(true); }}
+              onKeyDown={e => { if (navRef.current && navRef.current.key(e)) return; if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) e.currentTarget.blur(); }}
+              onBlur={e => {
+                const cur = edit; setEdit(null); setSuggOpen(false);
+                const v = e.target.value.trim();
+                const picked = pickedRef.current; pickedRef.current = null;
+                if (picked && picked.idx === idx && picked.code === v.toUpperCase()) return;
+                // 이름을 쳐 놓고 고르지 않고 나가면 들어올 때 코드로 되돌린다(이름을 코드로 조회하지 않게)
+                if (HANGUL_RE.test(v)) { const n = [...compStocks]; n[idx] = { ...n[idx], code: cur && cur.idx === idx ? cur.prev : '' }; setCompStocks(n); return; }
+                handleCompStockBlur(idx, v);
+              }}
             />
             <button
               onClick={() => handleToggleComp(idx)}
@@ -105,6 +138,10 @@ export default function CompStockChips({
           </div>
         );
       })}
+      <StockSuggest
+        anchor={edit?.el} query={edit && compStocks[edit.idx] ? compStocks[edit.idx].code : ''} open={!!edit && suggOpen}
+        navRef={navRef} markets={COMP_MK} onPick={pickComp} onClose={() => setSuggOpen(false)}
+      />
       {compStocks.length < 8 && (
         <button
           onClick={handleAddCompStock}

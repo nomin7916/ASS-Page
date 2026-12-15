@@ -8,6 +8,7 @@ import { formatChangeRate, selectionDimBands } from '../utils';
 import { CHART_SELECTION } from '../design';
 import { AvgTag, stackAvgTags } from '../chartUtils';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import { useStockHits, StockHitTag } from './StockSuggest';
 import { detectMarket, fetchWatchQuote, fetchWatchDaily, fmtWatchPrice } from '../watchlistQuote';
 import {
   CHART_PERIODS, CHART_CUSTOM_PERIOD, CHART_SERIES_COLORS, MAX_CHART_COMPS,
@@ -86,6 +87,8 @@ const markHit = (str, hit) => (!hit ? str : (
  * catalog = opener가 답해 준 보유 종목 목록(매입가 없음 · 메모리 전용) · null = 아직 모름(앱 창이 없으면 코드로만 추가).
  * ⚠️ 한글 조합 중 Enter(isComposing)는 무시한다 — 브라우저에 따라 조합 끝 Enter가 한 번 더 와서 두 번 추가된다.
  */
+const FIND_MK = ['kr', 'us'];
+const FIND_NO_HELD = [];
 function CompPicker({ catalog, has, onPick, onCode, onMsg }) {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
@@ -99,10 +102,14 @@ function CompPicker({ catalog, has, onPick, onCode, onMsg }) {
   const results = useMemo(() => (q ? searchHoldingCatalog(catalog || [], q, 40) : []), [catalog, q]);
   const accts = useMemo(() => catalogAccounts(catalog || []), [catalog]);
   const code = normalizeChartCode(q);
-  // 코드처럼 보이는 입력은 맨 끝에 '코드로 추가' 줄 — 보유 종목에 같은 코드가 있으면 그 종목 줄이 대신한다.
+  // 보유하지 않은 종목도 이름으로(사용자 요청 2026-12-15 — 「미국 배당」 몇 글자만 쳐도 종목명·종목코드) — 국내 ETF 목록 + 네이버 자동완성
+  const { hits: found, loading: finding } = useStockHits(q, { enabled: open && !!q && !browse, markets: FIND_MK, held: FIND_NO_HELD, limit: 15 });
+  const finds = found.filter((h) => !results.some((r) => holdingKey(r.code) === holdingKey(h.code)));
+  // 코드처럼 보이는 입력은 맨 끝에 '코드로 추가' 줄 — 보유 종목·찾은 종목에 같은 코드가 있으면 그 종목 줄이 대신한다.
   const options = !q ? [] : [
     ...results.map((r) => ({ kind: 'hold', r })),
-    ...(code && !results.some((r) => holdingKey(r.code) === holdingKey(code)) ? [{ kind: 'code', code }] : []),
+    ...finds.map((h) => ({ kind: 'find', h })),
+    ...(code && !results.some((r) => holdingKey(r.code) === holdingKey(code)) && !finds.some((h) => holdingKey(h.code) === holdingKey(code)) ? [{ kind: 'code', code }] : []),
   ];
   const hiIdx = Math.max(0, Math.min(hi, options.length - 1));
   const showBrowse = browse || !q;
@@ -127,7 +134,7 @@ function CompPicker({ catalog, has, onPick, onCode, onMsg }) {
       onMsg(q ? '보유 종목에 맞는 이름이 없습니다 — 종목 코드를 입력하세요.' : '종목명·초성·코드를 입력하거나 [계좌]에서 고르세요.');
       return;
     }
-    const ok = opt.kind === 'code' ? onCode(opt.code) : onPick(opt.r);
+    const ok = opt.kind === 'code' ? onCode(opt.code) : opt.kind === 'find' ? onPick({ code: opt.h.code, mk: opt.h.mk, name: opt.h.name }) : onPick(opt.r);
     if (ok) { setText(''); close(); }
   };
 
@@ -230,11 +237,25 @@ function CompPicker({ catalog, has, onPick, onCode, onMsg }) {
             <div ref={listRef} className="w-[23rem] max-w-full max-h-[min(360px,60vh)] overflow-y-auto py-1">
               {options.length === 0 ? (
                 <div className="px-3 py-2 text-gray-500 leading-relaxed">
-                  {catalog == null
+                  {finding ? '찾는 중…' : catalog == null
                     ? '보유 종목 목록을 받지 못했습니다 — 종목 코드(예: 005930 · AAPL)를 입력하세요.'
                     : '보유 종목에 맞는 이름이 없습니다 — 종목 코드(예: 005930 · AAPL)를 입력하세요.'}
                 </div>
-              ) : options.map((o, i) => (o.kind === 'code' ? (
+              ) : options.map((o, i) => (o.kind === 'find' ? (
+                <button
+                  key={`find:${o.h.mk}:${o.h.code}`}
+                  data-hi={i === hiIdx ? '1' : undefined}
+                  onMouseEnter={() => setHi(i)}
+                  onClick={() => choose(o)}
+                  disabled={has(o.h.code)}
+                  title={has(o.h.code) ? '이미 차트에 있는 종목입니다' : `${o.h.name || o.h.code} — 비교 종목으로 추가`}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left transition-colors ${has(o.h.code) ? 'opacity-45 cursor-default' : i === hiIdx ? 'bg-green-900/30' : 'hover:bg-gray-800'}`}
+                >
+                  <span className={`font-mono w-[4.5rem] shrink-0 truncate ${o.h.score >= 700 ? 'text-amber-300' : 'text-gray-500'}`}>{o.h.code}</span>
+                  <span className="flex-1 min-w-0 truncate text-gray-200">{o.h.name ? markHit(o.h.name, o.h.hit) : o.h.code}</span>
+                  {has(o.h.code) ? <span className="shrink-0 text-[10px] text-gray-500">차트에 있음</span> : <StockHitTag h={o.h} />}
+                </button>
+              ) : o.kind === 'code' ? (
                 <button
                   key="code"
                   data-hi={i === hiIdx ? '1' : undefined}

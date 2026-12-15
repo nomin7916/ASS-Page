@@ -22,6 +22,7 @@ import {
   MAX_BT_NOTES, MAX_BT_NOTE_LEN, MAX_BT_NOTE_TITLE_LEN, MAX_BT_VERDICT_LEN,
 } from '../backtest';
 import { generateId, formatNumber, cleanNum } from '../utils';
+import StockSuggest from './StockSuggest';
 
 /**
  * 리밸런싱 백테스트 페이지.
@@ -1938,6 +1939,8 @@ function CompareView({ runs, okRuns, series, mode, onMode, capitalsDiffer, color
   );
 }
 
+const BT_FIND_MK = ['kr', 'us'];
+
 export default function BacktestPage({
   open = true,
   variant = 'overlay',
@@ -2227,6 +2230,10 @@ export default function BacktestPage({
   const [pasteText, setPasteText] = useState('');
   const [pasteMsg, setPasteMsg] = useState('');
 
+  // 종목 추가 칸 이름 찾기(사용자 요청 2026-12-15) — 「미국 배당」처럼 이름 몇 글자만 쳐도 비슷한 종목(종목명·코드)이 뜬다
+  const [addSugg, setAddSugg] = useState(false);
+  const addInputRef = useRef(null);
+  const addNavRef = useRef(null);
   const catalogByCode = useMemo(() => {
     const m = {};
     for (const c of catalog) m[c.code] = c;
@@ -2260,15 +2267,17 @@ export default function BacktestPage({
     });
   }, [catalogByCode, readOnly, setLocal]);
 
-  const addAsset = (code) => {
+  const addAsset = (code, pickedName = '') => {
+    setAddSugg(false);
     const c = String(code || '').trim().toUpperCase();
     if (!c || !active) return;
+    if (/[가-힣ㄱ-ㅎ]/.test(c)) { setAddSugg(true); return; }   // 이름은 목록에서 골라야 한다 — 이름을 코드로 넣지 않는다
     if (active.assets.length >= MAX_BT_ASSETS) return;
     if (active.assets.some((a) => a.code === c)) return;
     const meta = catalogByCode[c];
     const asset = makeBtAsset({
       code: c,
-      name: meta?.name || c,
+      name: meta?.name || String(pickedName || '').trim() || c,
       payCycle: 'eom',
       targetAmount: active.targetMode === 'amount' ? null : null,
       targetRatio: null,
@@ -4375,13 +4384,15 @@ export default function BacktestPage({
                 )}
               >
                 <div className="flex gap-1">
-                  <input className={INPUT} placeholder="종목코드 (예: 498400)" value={newCode} disabled={readOnly}
-                    list="bt-catalog"
-                    onChange={(e) => setNewCode(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') addAsset(newCode); }} />
-                  <datalist id="bt-catalog">
-                    {catalog.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-                  </datalist>
+                  <input ref={addInputRef} className={INPUT} placeholder="종목 이름·코드 (예: 미국 배당, 498400)" value={newCode} disabled={readOnly}
+                    autoComplete="off"
+                    onChange={(e) => { setNewCode(e.target.value); setAddSugg(true); }}
+                    onBlur={() => setAddSugg(false)}
+                    onKeyDown={(e) => { if (addNavRef.current && addNavRef.current.key(e)) return; if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) addAsset(newCode); }} />
+                  <StockSuggest
+                    anchor={addInputRef.current} query={newCode} open={addSugg && !readOnly} navRef={addNavRef}
+                    markets={BT_FIND_MK} extra={catalog} onPick={(h) => addAsset(h.code, h.name)} onClose={() => setAddSugg(false)}
+                  />
                   <button className={`${BTN} text-sky-300 border-sky-800 hover:bg-sky-900/30 shrink-0`}
                     disabled={readOnly || !newCode.trim()} onClick={() => addAsset(newCode)}>추가</button>
                 </div>

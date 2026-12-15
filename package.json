@@ -14,6 +14,7 @@
     "verify:holdings-photo": "node scripts/verify-holdings-photo.mjs",
     "verify:photo-trade-fix": "node scripts/verify-photo-trade-fix.mjs",
     "verify:etf-brand": "node scripts/verify-etf-brand.mjs",
+    "verify:stock-search": "node scripts/verify-stock-search.mjs",
     "verify:seminar": "node scripts/verify-seminar.mjs",
     "verify:ai-chat": "node scripts/verify-ai-chat.mjs",
     "verify:ai-search": "node scripts/verify-ai-search.mjs",

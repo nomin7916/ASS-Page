@@ -129,6 +129,8 @@ import {
 import { INT_CATEGORIES, ACCOUNT_TYPE_CONFIG, CATEGORY_DISPLAY_ORDER } from './constants';
 import { DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize } from './watchlistGroups';
 import { buildHoldings, buildTradeMarks } from './watchlistChart';
+import { holdingCatalog } from './watchlistChart';
+import { setStockSearchHeld } from './components/StockSuggest';
 import { groupCategoryOf, sharedCategoryOf } from './userCategory';
 import { registerApiAuth } from './apiAuth';
 import { SEMINAR_FOLDER_ID, seminarReportsOf, seminarAutoAdds, seminarNewLinks, htmlTitleOf, addSeminarLink, linkedFileIds, visibleNotebookLinks, type SeminarReport } from './seminarReports';
@@ -3839,6 +3841,8 @@ export default function App() {
     [portfolios, ledgerDataState],
   );
   const watchHoldings = useMemo(() => (watchHoldingsJson ? JSON.parse(watchHoldingsJson) : null), [watchHoldingsJson]);
+  // 종목 이름 찾기 목록(StockSuggest)의 「보유」 후보 — 모든 계좌의 보유 종목(메모리만 · 사용자 요청 2026-12-15)
+  useEffect(() => { setStockSearchHeld(watchHoldings ? holdingCatalog(watchHoldings) : []); }, [watchHoldings]);
   // 보유 종목 매수·매도 표시(사용자 요청 2026-12-02 — 종목 차트 창의 ▲ 매수 · ▼ 매도). 매입가와 같은 길·같은 규칙(로드 전 null · 문자열로 거름).
   const watchTradesJson = useMemo(
     () => (ledgerDataState === 'ready' ? JSON.stringify(buildTradeMarks(portfolios)) : ''),
@@ -5647,6 +5651,7 @@ export default function App() {
             onCategoryViewChange={setCategoryViewTable}
             onCodeChanged={(id) => inheritSharedCategoryFor(activePortfolioId, id)}
             onPhotoSync={() => setHoldPhotoPid(activePortfolioId)}
+            suggestMarkets={activePortfolioAccountType === 'overseas' ? ['us'] : (activePortfolioAccountType === 'crypto' || activePortfolioAccountType === 'simple') ? null : ['kr']}
           />
         )}
 

@@ -1,5 +1,6 @@
 import { codeCandsFrom, jsonFromBytes, rankCodeSuggestions, mergeCodeSuggestions, suggestQueries, type CodeCand, type CodeSugg } from './holdingsPhoto';
 import { fundFeedCode, fundFeedRows, fundFeedWant, feedSlice, feedLatest } from './fundFeed';
+import { stockSearchQueries, stockCandsFromAc, plainStockCands, type StockCand } from './stockSearch';
 
 // ── 해외주식 히스토리: 서버사이드 Edge Function 경유 (Naver worldstock → Yahoo Finance) ──
 export const fetchUsStockHistory = async (
@@ -222,6 +223,31 @@ export const suggestKrStockCodes = async (photo: string): Promise<{ reached: boo
   const etf = await etfListJson();
   if (etf != null) { reached = true; lists.push(rankCodeSuggestions(photo, codeCandsFrom(etf, undefined, 3000), 'search', 8, 0.3)); }
   return { reached, list: mergeCodeSuggestions(lists, 8) };
+};
+
+// 종목 이름 찾기(사용자 요청 2026-12-15 — 「미국 배당」처럼 몇 글자만 쳐도 이름이 비슷한 종목 목록) — 화면은 components/StockSuggest.
+// ① 국내 ETF 전체 목록(한 번 받아 메모리에 — 기기 저장소 금지) ② 네이버 증권 자동완성(국내 + 미국, 친 그대로·띄어쓰기 없이·상표 영문으로 많아야 3번).
+// 순위는 stockSearch.rankStockHits 한 곳. /api/proxy 만 쓴다(로그인 토큰은 apiAuth 가 싣는다).
+let _etfCands: Promise<StockCand[] | null> | null = null;
+export const krEtfCandidates = (): Promise<StockCand[] | null> => {
+  if (!_etfCands) {
+    _etfCands = etfListJson().then(j => (j == null ? null : plainStockCands(codeCandsFrom(j, undefined, 4000), 'ETF')));
+    _etfCands.then(x => { if (!x || !x.length) _etfCands = null; });
+  }
+  return _etfCands;
+};
+export const searchStockSuggest = async (query: string): Promise<{ reached: boolean; cands: StockCand[] }> => {
+  const qs = stockSearchQueries(query);
+  if (!qs.length) return { reached: true, cands: [] };
+  const answers = await Promise.all(qs.map(q => proxyJson(`https://ac.stock.naver.com/ac?q=${encodeURIComponent(q)}&target=stock,index,marketindicator`)));
+  let reached = false;
+  const cands: StockCand[] = [];
+  for (const json of answers) {
+    if (json == null) continue;
+    reached = true;
+    cands.push(...stockCandsFromAc(json));
+  }
+  return { reached, cands };
 };
 
 // 해외(미국) 주식/ETF 현재가 조회: 서버사이드 라우트 1순위 → 클라이언트 사이드 fallback

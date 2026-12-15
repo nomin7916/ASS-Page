@@ -19,6 +19,7 @@ import CategoryViewSwitch from './CategoryViewSwitch';
 import { normalizeUserCategory, userCategoryNames, userCategoryColor, normalizeCategoryView, effectiveUserCategory, USER_CATEGORY_MAX } from '../userCategory';
 import { photoCodeState, codeTypedNote, codeFoundNote } from '../holdingsPhoto';
 import CodeSuggestList from './CodeSuggestList';
+import StockSuggest from './StockSuggest';
 
 const formatUSD = (n) => {
   const v = cleanNum(n);
@@ -350,7 +351,7 @@ const UserCategoryCell = ({ item, fallback, list, shared, rowIds, onUpdate }) =>
 // 계좌 타입별 기능 게이팅 (혼동/회귀 방지 — CLAUDE.md "계좌 타입별 D/S·펀드 게이팅" 참조)
 //  · isRetirement   : 펀드 행 + "펀드 추가" 버튼 — 퇴직연금(DC/IRP) + 개인연금(pension)
 //  · showAssetClass : 위험/안전(D/S) 자산 구분 배지 — 퇴직연금(DC/IRP) 전용 (개인연금 제외)
-const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlur, onDelete, onTransfer = null, onTransferCash = null, onAddStock, onAddFund, onAddSavings = () => {}, onUpdateSavingsField = () => {}, onAddSavingsDeposit = () => {}, onRemoveSavingsDeposit = () => {}, showSavings = false, stockFetchStatus, onSingleRefresh, isOverseas = false, usdkrw = 1, isRetirement = false, showAssetClass = false, showRetirementStats = false, hiddenColumns = [], onToggleColumn = () => {}, markedPortfolioRows = {}, onToggleMarkedPortfolioRow = () => {}, onResetAllMarkedPortfolioRows = () => {}, accountName = '', categoryView = 'asset', onCategoryViewChange = null, onCodeChanged = null, onPhotoSync = null }) => {
+const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlur, onDelete, onTransfer = null, onTransferCash = null, onAddStock, onAddFund, onAddSavings = () => {}, onUpdateSavingsField = () => {}, onAddSavingsDeposit = () => {}, onRemoveSavingsDeposit = () => {}, showSavings = false, stockFetchStatus, onSingleRefresh, isOverseas = false, usdkrw = 1, isRetirement = false, showAssetClass = false, showRetirementStats = false, hiddenColumns = [], onToggleColumn = () => {}, markedPortfolioRows = {}, onToggleMarkedPortfolioRow = () => {}, onResetAllMarkedPortfolioRows = () => {}, accountName = '', categoryView = 'asset', onCategoryViewChange = null, onCodeChanged = null, suggestMarkets = ['kr'], onPhotoSync = null }) => {
   const td = "py-3 px-3 border-r border-gray-600 align-middle text-[13px] whitespace-nowrap";
   const inp = "w-full bg-transparent outline-none font-bold focus:bg-blue-900/30 transition-colors";
 
@@ -400,6 +401,28 @@ const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlu
     if (onCodeChanged) onCodeChanged(id);
     onUpdate(id, 'syncNote', codeFoundNote(getTodayKST(), s.code, s.name, 'pick'));
     setCodePop(null);
+  };
+  // 종목명·코드 칸 이름 찾기(사용자 요청 2026-12-15) — 「미국 배당」처럼 몇 글자만 쳐도 비슷한 종목이 뜨고, 고르면 이름·코드를 같이 넣고 현재가를 부른다.
+  // sugg = { id, col: 'name'|'code', el, q } · 코드 칸에서 고른 뒤 그 칸을 나갈 때 같은 조회를 두 번 하지 않게 pickedRef.
+  const [sugg, setSugg] = useState(null);
+  const suggNavRef = useRef(null);
+  const pickedRef = useRef(null);
+  const openSugg = (id, col, e) => { if (suggestMarkets) setSugg({ id, col, el: e.target, q: e.target.value }); };
+  const closeSugg = (id, col) => setSugg(p => (p && p.id === id && p.col === col ? null : p));
+  const suggKey = (e, col) => { if (suggNavRef.current && suggNavRef.current.key(e)) return; handleTableKeyDown(e, col); };
+  const pickStock = (h) => {
+    const cur = sugg;
+    if (!cur) return;
+    const item = (portfolio || []).find(x => x.id === cur.id);
+    setSugg(null);
+    if (!item) return;
+    const was = String((cur.col === 'code' && codeFocusRef.current?.id === item.id ? codeFocusRef.current.code : item.code) ?? '').trim();
+    onUpdate(item.id, 'code', h.code);
+    if (h.name) onUpdate(item.id, 'name', h.name);
+    onBlur(item.id, h.code);
+    if (onCodeChanged && was.toUpperCase() !== String(h.code).toUpperCase()) onCodeChanged(item.id);
+    if (!was && photoCodeState({ ...item, code: '' })) onUpdate(item.id, 'syncNote', codeFoundNote(getTodayKST(), h.code, h.name, 'pick'));
+    if (cur.col === 'code') { pickedRef.current = { id: item.id, code: String(h.code) }; codeFocusRef.current = { id: item.id, code: h.code }; }
   };
   const excelTimerRef = useRef(null);
   const tableWrapRef = useRef(null);
@@ -777,6 +800,11 @@ const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlu
         </div>
       </div>
     )}
+    <StockSuggest
+      anchor={sugg?.el} query={sugg?.q} open={!!sugg} navRef={suggNavRef}
+      markets={suggestMarkets || undefined} enter={sugg?.col === 'name' ? 'pointed' : 'pick'}
+      onPick={pickStock} onClose={() => setSugg(null)}
+    />
     {codePop && (
       <div className="fixed inset-0 z-[1000]" onClick={() => setCodePop(null)}>
         <div className="fixed w-[340px] max-w-[calc(100vw-16px)] rounded-lg border border-amber-500/40 bg-[#1e293b] shadow-2xl px-3 py-2 text-[12px] text-gray-200 space-y-1.5" style={{ left: codePop.x, top: codePop.y }} onClick={e => e.stopPropagation()}>
@@ -976,7 +1004,7 @@ const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlu
                   {!H('name') && (
                     <td className={`p-0 border-r border-gray-600 sticky left-0 z-10 ${stickyMarkClass} [box-shadow:2px_0_6px_rgba(0,0,0,0.6)] ${CELL_FOCUS}`} style={hlStickyStyle(hl)}>
                       <div className="flex items-center gap-1 px-1">
-                        <input type="text" data-col="name" className={`${inp} text-center flex-1 px-2 text-gray-300 caret-blue-400`} value={item.name} onFocus={e => e.target.select()} onChange={e => onUpdate(item.id, 'name', e.target.value)} onKeyDown={e => handleTableKeyDown(e, 'name')} />
+                        <input type="text" data-col="name" className={`${inp} text-center flex-1 px-2 text-gray-300 caret-blue-400`} value={item.name} autoComplete="off" onFocus={e => e.target.select()} onChange={e => { onUpdate(item.id, 'name', e.target.value); openSugg(item.id, 'name', e); }} onBlur={() => closeSugg(item.id, 'name')} onKeyDown={e => suggKey(e, 'name')} />
                         {item.syncNote && (
                           <button type="button" tabIndex={-1} title={`${item.syncNote}\n(누르면 메모 보기·지우기)`} className="shrink-0 text-[11px] leading-none opacity-90 hover:opacity-100"
                             onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setNotePop(p => (p && p.id === item.id) ? null : { id: item.id, text: item.syncNote, x: Math.max(8, Math.min(r.left - 8, window.innerWidth - 298)), y: Math.min(r.bottom + 6, window.innerHeight - 140) }); }}>📝</button>
@@ -991,7 +1019,7 @@ const PortfolioTable = ({ portfolio, totals, sortConfig, onSort, onUpdate, onBlu
                   {/* 코드 */}
                   {!H('code') && (
                     <td className={`p-0 relative border-r border-gray-600 ${CELL_FOCUS} ${codeState === 'miss' ? 'bg-amber-500/20 ring-1 ring-inset ring-amber-400' : ''}`} title={codeState === 'miss' ? '종목코드를 찾지 못했습니다 — 6자리 종목코드를 넣으면 현재가를 불러옵니다' : codeState === 'wait' ? '종목코드를 찾는 중입니다' : undefined}>
-                      <input type="text" data-col="code" className={`${inp} text-center ${codeState === 'miss' ? 'text-amber-200 placeholder:text-amber-300' : 'text-gray-400 placeholder:text-gray-500'} text-xs font-mono caret-blue-400`} value={item.code} placeholder={codeState === 'miss' ? '코드 입력' : codeState === 'wait' ? '찾는 중…' : undefined} onFocus={e => { codeFocusRef.current = { id: item.id, code: item.code }; e.target.select(); }} onChange={e => onUpdate(item.id, 'code', e.target.value)} onBlur={e => { const was = codeFocusRef.current; codeFocusRef.current = null; onBlur(item.id, e.target.value); if (onCodeChanged && was?.id === item.id && String(was.code ?? '').trim().toUpperCase() !== e.target.value.trim().toUpperCase()) onCodeChanged(item.id); if (was?.id === item.id && !String(was.code ?? '').trim() && e.target.value.trim() && photoCodeState({ ...item, code: '' })) onUpdate(item.id, 'syncNote', codeTypedNote(getTodayKST())); }} onKeyDown={e => handleTableKeyDown(e, 'code')} />
+                      <input type="text" data-col="code" className={`${inp} text-center ${codeState === 'miss' ? 'text-amber-200 placeholder:text-amber-300' : 'text-gray-400 placeholder:text-gray-500'} text-xs font-mono caret-blue-400`} value={item.code} placeholder={codeState === 'miss' ? '코드 입력' : codeState === 'wait' ? '찾는 중…' : undefined} onFocus={e => { codeFocusRef.current = { id: item.id, code: item.code }; e.target.select(); }} autoComplete="off" onChange={e => { onUpdate(item.id, 'code', e.target.value); openSugg(item.id, 'code', e); }} onBlur={e => { closeSugg(item.id, 'code'); const picked = pickedRef.current; pickedRef.current = null; if (picked && picked.id === item.id && picked.code.toUpperCase() === e.target.value.trim().toUpperCase()) { codeFocusRef.current = null; return; } if (/[가-힣ㄱ-ㅎ]/.test(e.target.value)) { const w = codeFocusRef.current; codeFocusRef.current = null; if (w?.id === item.id) onUpdate(item.id, 'code', w.code ?? ''); return; } const was = codeFocusRef.current; codeFocusRef.current = null; onBlur(item.id, e.target.value); if (onCodeChanged && was?.id === item.id && String(was.code ?? '').trim().toUpperCase() !== e.target.value.trim().toUpperCase()) onCodeChanged(item.id); if (was?.id === item.id && !String(was.code ?? '').trim() && e.target.value.trim() && photoCodeState({ ...item, code: '' })) onUpdate(item.id, 'syncNote', codeTypedNote(getTodayKST())); }} onKeyDown={e => suggKey(e, 'code')} />
                       {codeState === 'miss' && (
                         <button type="button" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setCodePop(p => (p && p.id === item.id) ? null : { id: item.id, name: item.name, x: Math.max(8, Math.min(r.left - 160, window.innerWidth - 348)), y: Math.min(r.bottom + 6, window.innerHeight - 280) }); }}
                           title="이름이 비슷한 종목의 종목코드 추천 보기" aria-label="종목코드 추천" className="absolute right-0.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-amber-300 hover:text-amber-100 hover:bg-amber-500/20"><Search size={12} /></button>

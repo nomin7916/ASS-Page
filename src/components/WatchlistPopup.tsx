@@ -10,6 +10,7 @@ import {
   tradeMarksFor, sparkTradeMarks,
 } from '../watchlistChart';
 import { MARK_COLOR } from './TradeMarks';
+import StockSuggest from './StockSuggest';
 import { WATCH_RECENT_ID, WATCH_HOLD_ID, isAutoWatchGroup, manualWatchGroupIds, reorderManualWatchGroups, WATCH_CUSTOM_PERIOD, DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize, resizeWatchRect, watchSizeAfterResize, watchHighlightOf, nextWatchHighlight, toggleWatchHighlight, clearWatchHighlights } from '../watchlistGroups';
 
 // FloatingCalculator와 동일 규칙의 비차단·이동 가능 플로팅 패널.
@@ -205,6 +206,10 @@ export default function WatchlistPopup({
   const [quotes, setQuotes] = useState({});   // { [code]: { name, price, changeRate } }
   const [status, setStatus] = useState({});   // { [code]: 'loading'|'success'|'fail' }
   const [codeInput, setCodeInput] = useState('');
+  // 종목 추가 칸 이름 찾기(사용자 요청 2026-12-15) — 「미국 배당」처럼 이름 몇 글자만 쳐도 비슷한 종목이 뜨고, 고르면 그 종목(이름·코드)을 넣는다
+  const [addSugg, setAddSugg] = useState(false);
+  const addInputRef = useRef(null);
+  const addNavRef = useRef(null);
   const [dailyMap, setDailyMap] = useState({});       // { [code]: [date, close][] } 일별 종가(팝업 로컬 — Drive 저장 안 함)
   const [intradayMap, setIntradayMap] = useState({}); // { [code]: number[] } 오늘 인트라데이(1일)
   // 최근 분배금 — { [code]: 결과 | null(조회 실패) }. 팝업 로컬(메모리 전용 — Drive·계좌 dividendHistory에 쓰지 않는다).
@@ -358,6 +363,7 @@ export default function WatchlistPopup({
   // ⚠️ 보유종목은 **화면에만** 끼우는 가상 그룹이다 — 쓰기(updateGroups)는 저장된 그룹(prev)만 보므로 그 안에 들어갈 수 없다.
   //    자리 = 앞쪽 자동 그룹(최근조회) 바로 뒤 · 수동 그룹 앞. 보유 종목이 없거나 아직 모르면(null) 그룹을 띄우지 않는다.
   const holdStocks = useMemo(() => holdingWatchStocks(holdings), [holdings]);
+  const heldCatalog = useMemo(() => holdingCatalog(holdings), [holdings]);
   const shownGroups = useMemo(() => {
     const real = list.filter((g) => g && g.id !== HOLD_ID);
     if (!holdStocks.length) return real;
@@ -594,8 +600,10 @@ export default function WatchlistPopup({
   };
 
   // ───────── 종목 CRUD ─────────
-  const addStock = () => {
-    const raw = codeInput.trim();
+  const addStock = (picked = null) => {
+    setAddSugg(false);
+    const raw = picked ? String(picked.code || '').trim() : codeInput.trim();
+    if (!picked && /[가-힣ㄱ-ㅎ]/.test(raw)) { setAddSugg(true); return; }   // 이름은 목록에서 골라야 한다 — 이름을 코드로 넣지 않는다
     // 국내 코드는 대문자가 정본이다(0241d0으로 조회하면 네이버가 0건 — api.normalizeKrCode와 같은 규칙).
     const code = detectMarket(raw) === 'kr' ? raw.toUpperCase() : raw;
     if (!code || !activeGroup) return;
@@ -604,7 +612,7 @@ export default function WatchlistPopup({
       setCodeInput('');
       return; // 같은 그룹 내 중복 방지
     }
-    const stock = { id: generateId(), code, market: detectMarket(code), name: '', addedAt: Date.now() };
+    const stock = { id: generateId(), code, market: (picked && (picked.mk === 'kr' || picked.mk === 'us' || picked.mk === 'fund')) ? picked.mk : detectMarket(code), name: picked && picked.name ? String(picked.name) : '', addedAt: Date.now() };
     updateGroups((prev) => (Array.isArray(prev) ? prev : []).map((g) =>
       (g.id === activeGroup.id ? { ...g, stocks: [...(g.stocks || []), stock] } : g)));
     setCodeInput('');
@@ -1225,14 +1233,21 @@ export default function WatchlistPopup({
             ) : (
               <div className="flex items-center gap-1.5 mb-2">
                 <input
+                  ref={addInputRef}
                   value={codeInput}
-                  onChange={(e) => setCodeInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') addStock(); }}
-                  placeholder="종목 코드 (예: 005930, AAPL, MA:...)"
+                  autoComplete="off"
+                  onChange={(e) => { setCodeInput(e.target.value); setAddSugg(true); }}
+                  onBlur={() => setAddSugg(false)}
+                  onKeyDown={(e) => { if (addNavRef.current && addNavRef.current.key(e)) return; if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) addStock(); }}
+                  placeholder="종목 이름·코드 (예: 미국 배당, 005930, AAPL)"
                   className="flex-1 bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500/50 placeholder:text-gray-600"
                 />
+                <StockSuggest
+                  anchor={addInputRef.current} query={codeInput} open={addSugg} navRef={addNavRef}
+                  held={heldCatalog} onPick={(h) => addStock(h)} onClose={() => setAddSugg(false)}
+                />
                 <button
-                  onClick={addStock}
+                  onClick={() => addStock()}
                   className="shrink-0 rounded px-3 py-1.5 text-xs font-medium bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition-colors"
                 >
                   추가
