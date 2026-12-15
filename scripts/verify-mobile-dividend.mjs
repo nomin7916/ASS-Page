@@ -259,6 +259,11 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     // 선언 1 + PC 해외 칸·국내 칸·국내 연간 칸 3
     && (dst.match(/divExpectedCellTax\(row, d, taxRate, dividendTaxHistory, usdkrw\)/g) || []).length === 4
     && !/perShareTaxableBase \* d\.qty/.test(dst.slice(dst.indexOf('export default function DividendSummaryTable(')))
+    // PC 칸이 보이는 숫자 = 그 함수 값 그대로(국내 과세·세후 · 해외 세후 $·원 · 국내 연간 과세)
+    && /const \{ tax: taxAmt, after \} = divExpectedCellTax\(row, d, taxRate, dividendTaxHistory, usdkrw\);\s*return \(<>\s*<span className="text-orange-300\/55 text-\[9px\]">\{formatCurrency\(taxAmt\)\}<\/span>\s*<span className="text-green-400\/60 text-\[9px\]">\{formatCurrency\(after\)\}<\/span>/.test(dst)
+    && /const \{ afterUsd: afterTaxUsd, after: afterTaxKrw \} = divExpectedCellTax\(row, d, taxRate, dividendTaxHistory, usdkrw\);/.test(dst)
+    && /<span>\{afterTaxUsd > 0 \? formatUsd\(afterTaxUsd\) : '-'\}<\/span>\s*\{afterTaxKrw > 0 && <span className="text-gray-500 text-\[9px\]">\{formatCurrency\(afterTaxKrw\)\}<\/span>\}/.test(dst)
+    && /const tax = row\.monthData\.reduce\(\(s, d\) => s \+ \(divExpectedCellTax\(row, d, taxRate, dividendTaxHistory, usdkrw\)\.tax \|\| 0\), 0\);\s*return \(<>\s*<span className="text-orange-300\/55 text-\[9px\] font-normal">\{formatCurrency\(tax\)\}<\/span>\s*<span className="text-green-400\/70 text-\[9px\] font-normal">\{formatCurrency\(row\.annual - tax\)\}<\/span>/.test(dst)
     && /divMonthStocks\(expectedRows, actualRows, mi, \(row, d\) => divExpectedCellTax\(row, d, rateOf\(row\.portfolioId\), dividendTaxHistory, usdkrw\)\)/.test(md)
     && /^import \{[^}]*\bdivExpectedCellTax\b[^}]*\} from '\.\/DividendSummaryTable';$/m.test(md)
     && /\{s\.amount > 0 && !s\.overseas && s\.tax != null && \(/.test(md) && /\{!\(s\.amount > 0\) && s\.net != null && /.test(md));
