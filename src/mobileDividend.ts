@@ -81,8 +81,10 @@ export function divMonthTone(expectedRows: any[], actualRows: any[], mi: number,
 
 const keyOf = (r: any) => `${r.portfolioId}|${r.code}`;
 
-// 「예상」 그 달 종목 줄 — 예상 세전(월 예상 분배금 칸) + 입금했으면 세후(월 입금 내역 칸). 지급일 순.
-export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: number) {
+// 「예상」 그 달 종목 줄 — 월 예상 분배금 칸 그대로(세전 · 과세 · 세후 = PC 칸과 같은 값). 지급일 순.
+// cellTax(row, d) = PC 칸의 과세·세후(DividendSummaryTable divExpectedCellTax — 화면이 넘긴다 · 여기서 세율을 곱하지 않는다).
+// net = 입금했으면 월 입금 내역 칸의 세후(입금 탭·상태 표시용 — ⚠️ 「예상」 줄의 세후 자리에 쓰지 말 것: PC 예상 칸은 예상 세후다 · 사용자 신고 2026-12-15).
+export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: number, cellTax?: (row: any, d: any) => any) {
   const act = new Map((actualRows || []).map(r => [keyOf(r), r]));
   const out: any[] = [];
   const seen = new Set<string>();
@@ -92,12 +94,14 @@ export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: numbe
     const a = act.get(keyOf(r));
     const ad = a?.monthData?.[mi];
     const paid = !!ad?.hasManual;
+    const ct = typeof cellTax === 'function' ? (cellTax(r, d) || {}) : {};
     seen.add(keyOf(r));
     out.push({
       key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
       overseas: !!r.isOverseas, amount: d.amount, amountUsd: d.amountUsd || 0, qty: d.qty, perShare: d.perShare,
-      exMD: d.exMD || '', payMD: d.payMD || '', srcCount: d.srcCount || 0,
+      exMD: d.exMD || '', payMD: d.payMD || '', exPredicted: !!d.exPredicted, srcCount: d.srcCount || 0,
       tone: paid ? 'paid' : d.isActual ? 'sure' : 'plan',
+      tax: ct.tax == null ? null : num(ct.tax), after: ct.after == null ? null : num(ct.after), afterUsd: num(ct.afterUsd),
       net: paid ? (r.isOverseas ? ad.afterTaxKrw : ad.amount) : null,
     });
   }
@@ -108,7 +112,8 @@ export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: numbe
     out.push({
       key: keyOf(a), pid: a.portfolioId, code: a.code, name: a.name || a.code, acct: a.portfolioTitle || '',
       overseas: !!a.isOverseas, amount: 0, amountUsd: 0, qty: 0, perShare: ad.perShare || 0,
-      exMD: '', payMD: '', srcCount: 0, tone: 'paid', net: a.isOverseas ? ad.afterTaxKrw : ad.amount,
+      exMD: '', payMD: '', exPredicted: false, srcCount: 0, tone: 'paid', tax: null, after: null, afterUsd: 0,
+      net: a.isOverseas ? ad.afterTaxKrw : ad.amount,
     });
   }
   return out.sort((x, y) => (x.payMD || '99').localeCompare(y.payMD || '99') || num(y.amount) - num(x.amount));
@@ -149,7 +154,7 @@ export function divActualMonths(actualRows: any[], extraRows: any[], months: num
           key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
           overseas: true, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
           net: d.hasManual ? d.afterTaxKrw : null, netUsd: d.hasManual ? d.afterTaxUsd : null,
-          tax: d.hasManual ? d.effectiveTaxKrw : null,
+          tax: d.hasManual ? d.effectiveTaxKrw : null, gross: null, grossUsd: d.hasManual ? d.grossUsd : null,
           predicted: d.hasManual ? null : d.grossKrw, predictedUsd: d.hasManual ? null : d.grossUsd,
           cur: {
             usd: d.hasManualAfterTax ? Number(num(d.afterTaxUsd).toFixed(4)) : null,
@@ -164,6 +169,8 @@ export function divActualMonths(actualRows: any[], extraRows: any[], months: num
           overseas: false, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
           net: d.hasManual ? d.amount : null, netUsd: null,
           tax: d.hasManual ? (d.taxAmount ?? null) : null,
+          // 세전 = 세후 + 과세(PC 월 입금 칸 beforeTax · divTabTotals 입금 세전과 같은 식) — 과세가 있을 때만 PC 칸에 보인다
+          gross: d.hasManual && num(d.taxAmount) > 0 ? num(d.amount) + num(d.taxAmount) : null, grossUsd: null,
           predicted: d.hasManual ? null : d.predicted, predictedUsd: null,
           cur: { amt: d.hasManual ? d.amount : null, tax: d.taxAmount ?? null },
         });

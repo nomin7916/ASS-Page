@@ -6123,6 +6123,7 @@ export default function App() {
               onAfterUsd: updatePortfolioActualAfterTaxUsd, onAfterKrw: updatePortfolioActualAfterTaxKrw,
               onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,
               onTaxAvg: updateTaxBaseAvgPrice, onTaxAdj: updateTaxBaseAvgAdj,
+              onRefresh: updatePortfolioDividendHistory, autoRefresh: !ADMIN_VIEW_EMAIL && !adminViewingAs,
             } : null}
           />
         </ErrorBoundary>

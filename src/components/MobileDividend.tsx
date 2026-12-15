@@ -4,10 +4,11 @@
 // ⚠️ 숫자 = PC 분배금 현황·과표 계산기의 같은 함수(src/mobileDividend.ts 머리말) · 저장 = PC와 같은 App 핸들러.
 // ⚠️ 지난 해는 보기만(PC는 확인 창을 거쳐 연다 — 휴대폰은 넣기 단추를 두지 않는다).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check, RotateCcw, Pencil } from 'lucide-react';
+import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check, RotateCcw, RotateCw, Pencil } from 'lucide-react';
 import {
   divPortfolios, buildExpectedDivRows, buildActualDivRows, buildExtraActualDivRows,
   buildCompactExpectedDivRows, buildCompactActualDivRows, divTabTotals, compactDivSums,
+  divExpectedCellTax, refreshDivHistory,
 } from './DividendSummaryTable';
 import { taxCalcStocks, buildTaxStockRows, taxPrevQty, taxExpectedTotals, fmtTaxBase } from './KrEtfTaxMatrix';
 import { avgAdjPayloadOf } from '../krEtfTaxHelpers';
@@ -29,6 +30,10 @@ const ICON_BTN = { ...RESET, flex: 'none', width: 44, height: 44, display: 'flex
 const ELLIPSIS = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 const INPUT = { font: 'inherit', fontSize: 18, fontWeight: 600, background: 'transparent', border: 0, outline: 'none', margin: 0, padding: 0, minWidth: 0, width: '100%', color: 'inherit' };
 const NO_HOL = { kr: [], us: [] };
+// 분배금 공시 새로고침 — 화면을 열 때 스스로(이 페이지에서 30분에 한 번) + ↻. PC 분배금 현황 ↻ 와 같은 refreshDivHistory.
+// ⚠️ 빼지 말 것 — 새 공시는 이 길로만 들어온다. 없으면 휴대폰만 그 달이 빠져 PC와 갈린다(사용자 신고 2026-12-15).
+const AUTO_REFRESH_MS = 30 * 60 * 1000;
+let lastAutoRefreshAt = 0;
 
 function Sheet({ C, title, sub, onClose, children }) {
   return (
@@ -120,6 +125,22 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const [delArm, setDelArm] = useState(false);
   const [calcCode, setCalcCode] = useState('');
   const [calcOpen, setCalcOpen] = useState({});
+  const [refreshing, setRefreshing] = useState(false);
+  const liveRef = useRef(true);
+  useEffect(() => () => { liveRef.current = false; }, []);
+  // ↻ 분배금 공시 새로고침 — PC 분배금 현황 ↻ 와 같은 함수 · 같은 저장(App updatePortfolioDividendHistory) · 분배금 계좌 전부(PC 통합 ↻ 와 같은 범위)
+  const refreshDiv = async () => {
+    if (!div?.onRefresh || refreshing) return;
+    setRefreshing(true);
+    try { await refreshDivHistory(divPortfolios(portfolios, currentYear, false), div.onRefresh); }
+    finally { if (liveRef.current) setRefreshing(false); }
+  };
+  useEffect(() => {
+    if (!div?.autoRefresh || !div?.onRefresh) return;
+    if (Date.now() - lastAutoRefreshAt < AUTO_REFRESH_MS) return;
+    lastAutoRefreshAt = Date.now();
+    refreshDiv();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setMi(isPastYear ? 11 : curMi); setOpenMonths(null); }, [viewYear]);
   useEffect(() => {
@@ -165,7 +186,10 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
     };
   }, [acctId, pfsAll, expectedRows, actualRows, extraRows, dividendTaxHistory, holidays, usdkrw, viewYear, isPastYear, todayKST]);
   const tones = useMemo(() => Array.from({ length: 12 }, (_, i) => divMonthTone(expectedRows, actualRows, i, extraRows)), [expectedRows, actualRows, extraRows]);
-  const monthStocks = useMemo(() => divMonthStocks(expectedRows, actualRows, mi), [expectedRows, actualRows, mi]);
+  // 「예상」 종목 줄의 과세·세후 = PC 월 예상 분배금 칸과 같은 함수(divExpectedCellTax)
+  const monthStocks = useMemo(
+    () => divMonthStocks(expectedRows, actualRows, mi, (row, d) => divExpectedCellTax(row, d, rateOf(row.portfolioId), dividendTaxHistory, usdkrw)),
+    [expectedRows, actualRows, mi, pfsAll, dividendTaxHistory, usdkrw]);
   const actGroups = useMemo(() => divActualMonths(actualRows, extraRows, divShowMonths(viewYear, currentYear, curMi)), [actualRows, extraRows, viewYear, currentYear, curMi]);
   // 「전체」(계좌 여럿) = 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로, 계좌마다 그 달 예상·입금) · 누르면 그 계좌 화면(예상·입금·과표)
   // 계좌 줄 숫자 = 그 계좌의 행으로 PC 계좌 머리와 같은 divTabTotals(계좌 화면을 열었을 때와 같은 값)
@@ -345,22 +369,28 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const bigBtn = (on) => ({ ...RESET, flex: 1, height: 54, borderRadius: 16, background: on ? C.text : C.pill, color: on ? C.bg : C.sub, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 17, fontWeight: 700, textAlign: 'center' });
   const camBtn = { ...RESET, width: 54, height: 54, flex: 'none', borderRadius: 16, border: `1px solid ${C.line2}`, background: C.card, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.text };
 
-  // 예상 줄 — 종목 하나
+  // 예상 줄 — 종목 하나 · 숫자 = PC 월 예상 분배금 칸(세전 · 과세 · 세후 — 해외는 $ 세전 · 세후 $ · 세후 원)
   const stockRow = (s) => (
     <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', borderTop: `1px solid ${C.line}` }}>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontSize: 15.5, fontWeight: 600, ...ELLIPSIS }}>{s.name}</span>
         <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>
-          {s.qty > 0 ? `${Q(s.qty)}주 × ${s.overseas ? fmtUsd(s.perShare) : fmtWon(s.perShare)}` : ''}
+          {s.qty > 0 ? `${Q(s.qty)}주 × ${s.overseas ? fmtUsd(s.perShare) : fmtWon(s.perShare)}${s.srcCount > 1 ? ` 외 ${s.srcCount - 1}건` : ''}` : ''}
         </span>
         {(s.exMD || s.payMD) && (
-          <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{s.exMD ? `배당락 ${s.exMD}` : ''}{s.exMD && s.payMD ? ' · ' : ''}{s.payMD ? `지급 ${s.payMD}` : ''}</span>
+          <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{s.exMD ? `배당락 ${s.exPredicted ? '~' : ''}${s.exMD}` : ''}{s.exMD && s.payMD ? ' · ' : ''}{s.payMD ? `지급 ${s.payMD}` : ''}</span>
         )}
       </span>
       <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
         {tag(s.tone, DIV_TONE_LABEL[s.tone])}
         {s.amount > 0 && <span style={{ fontSize: 15.5, fontWeight: 600 }}>{W(s.amount)}원</span>}
-        {s.net != null && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(s.net)}</span>}
+        {s.amount > 0 && !s.overseas && s.tax != null && (
+          <span style={{ fontSize: 12.5, color: C.sub }}>과세 <span style={{ color: DC.tax }}>{W(s.tax)}</span> · 세후 <span style={{ color: DC.paid }}>{W(s.after)}</span></span>
+        )}
+        {s.amount > 0 && s.overseas && (
+          <span style={{ fontSize: 12.5, color: C.sub }}>{U(s.amountUsd)} · 세후 <span style={{ color: DC.paid }}>{U(s.afterUsd)} · {W(s.after)}</span></span>
+        )}
+        {!(s.amount > 0) && s.net != null && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(s.net)}</span>}
       </span>
     </div>
   );
@@ -420,7 +450,9 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
             <>
               <span style={{ fontSize: 15, fontWeight: 600, color: DC.paid }}>{W(r.net)}원</span>
               <span style={{ fontSize: 12, color: C.sub }}>
-                {r.netUsd != null && r.netUsd > 0 ? `${U(r.netUsd)} · ` : ''}과세 <span style={{ color: DC.tax }}>{r.tax != null ? W(r.tax) : '-'}</span>
+                {r.gross != null ? `세전 ${W(r.gross)} · ` : ''}
+                {r.grossUsd != null && r.grossUsd > 0 ? `세전 ${U(r.grossUsd)} · ` : ''}
+                {r.netUsd != null && r.netUsd > 0 ? `세후 ${U(r.netUsd)} · ` : ''}과세 <span style={{ color: DC.tax }}>{r.tax != null ? W(r.tax) : '-'}</span>
               </span>
             </>
           ) : (
@@ -829,6 +861,10 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
       <div style={{ height: 56, flex: 'none', display: 'flex', alignItems: 'center', padding: '0 4px', borderBottom: `1px solid ${C.line}` }}>
         <button type="button" aria-label="뒤로" title="뒤로" onClick={inAcct ? () => setAcct('all') : onClose} style={{ ...ICON_BTN, color: C.text }}><ChevronLeft size={26} /></button>
         <span style={{ flex: 1, minWidth: 0, fontSize: 19, fontWeight: 700, letterSpacing: '-0.4px', ...ELLIPSIS }}>{inAcct ? acctName(acctId) : '분배금'}</span>
+        {div?.onRefresh && (
+          <button type="button" aria-label="분배금 새로고침" title="분배금 새로고침" aria-busy={refreshing} disabled={refreshing} onClick={refreshDiv}
+            style={{ ...ICON_BTN, color: C.text, opacity: refreshing ? 0.5 : 1 }}><RotateCw size={21} className={refreshing ? 'animate-spin' : undefined} /></button>
+        )}
         <button type="button" aria-label="사진으로 넣기" title="사진으로 넣기" onClick={photo} style={{ ...ICON_BTN, color: C.text }}><Camera size={23} /></button>
         <button type="button" aria-haspopup="dialog" onClick={() => setSheet({ kind: 'year' })}
           style={{ ...RESET, height: 34, display: 'flex', alignItems: 'center', gap: 4, padding: '0 10px 0 14px', marginRight: 10, borderRadius: 999, background: C.pill, fontSize: 15, fontWeight: 600 }}>

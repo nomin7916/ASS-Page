@@ -58,6 +58,70 @@ if (M) {
   ok('#D12 종목 수 · 입력 k/n = 그 계좌 줄만 · 분리과세 표시',
     al[2].count === 2 && al[2].entered === 1 && al[2].total === 2 && al[0].entered === 1 && al[0].total === 1 && al[1].total === 1 && al[0].sep && !al[2].sep);
   ok('#D12b 그 달 입금 줄이 없으면(앞으로 올 달) 입력 0/0', M.divAccountList(accs, totals, 11, stocks).every(a => a.total === 0));
+
+  // 「예상」 줄 = PC 월 예상 분배금 칸(사용자 신고 2026-12-15 — 휴대폰 세후 60,060(입금 실제) vs PC 50,191(예상 세후))
+  const seen = [];
+  const ms2 = M.divMonthStocks(exp, act, 2, (row, d) => { seen.push(`${row.code}:${d.amount}`); return { tax: d.amount * 0.1, after: d.amount * 0.9, afterUsd: 0 }; });
+  ok('#D2b 예상 줄의 과세·세후 = 화면이 넘긴 PC 칸 함수 값 그대로(입금한 종목도 예상 세후 · 입금 세후는 net 따로)',
+    seen.sort().join() === '1:1000,2:500' && ms2[1].tax === 100 && ms2[1].after === 900 && ms2[1].net === 846 && ms2[0].tax === 50 && ms2[0].after === 450);
+  ok('#D2c 함수가 없으면 과세·세후 = null(지어내지 않음) · 예측 배당락(~)·합친 건수가 따라온다',
+    ms[0].tax === null && ms[0].after === null
+    && M.divMonthStocks([{ ...exp[0], monthData: exp[0].monthData.map((d, i) => (i === 2 ? { ...d, exPredicted: true, srcCount: 2 } : d)) }], [], 2)[0].exPredicted === true
+    && M.divMonthStocks([{ ...exp[0], monthData: exp[0].monthData.map((d, i) => (i === 2 ? { ...d, srcCount: 2 } : d)) }], [], 2)[0].srcCount === 2);
+  ok('#D3b 입금 줄 세전 = 세후 + 과세(PC 월 입금 칸 beforeTax) · 과세가 없으면 세전 없음',
+    g[1].rows[0].gross === 1000 && M.divActualMonths([{ ...act[0], monthData: act[0].monthData.map((d, i) => (i === 2 ? { ...d, taxAmount: 0 } : d)) }], [], [2])[0].rows[0].gross === null);
+}
+
+console.log('\n── 파트①b PC 예상 칸 과세·세후(DividendSummaryTable divExpectedCellTax — 원본 함수 그대로 실행) ──');
+{
+  const dst = read('src/components/DividendSummaryTable.tsx');
+  const m = dst.match(/^export function divExpectedCellTax\([\s\S]*?\n\}\n/m);
+  let f = null;
+  try { f = m ? new Function(`${m[0].replace(/^export /, '')}\nreturn divExpectedCellTax;`)() : null; } catch { f = null; }
+  ok('#C0 divExpectedCellTax 를 원본 그대로 읽었다', typeof f === 'function');
+  if (f) {
+    // 사용자 화면(2026-12-15 · AI일반 증권 12월) — PC 칸: 과세 9,137 · 세후 50,191 / 87,335 · 479,777 / 196,075 · 1,077,141
+    const kr = (code, amount, qty) => f({ code, isOverseas: false }, { amount, qty, yearMonth: '2026-11' }, 15.4, {}, 1400);
+    const a = kr('0043B0', 59328, 24), b = kr('0190G0', 567112, 10127), c = kr('0177R0', 1273216, 10976);
+    ok('#C1 국내 = 세전 × 세율(반올림) · 세후 = 세전 − 과세(사용자 화면 숫자 그대로)',
+      a.tax === 9137 && a.after === 50191 && b.tax === 87335 && b.after === 479777 && c.tax === 196075 && c.after === 1077141);
+    const hist = { '0190G0': { records: { '2026-11': { perShareTaxableBase: 10 } } } };
+    const t = f({ code: '0190G0', isOverseas: false }, { amount: 567112, qty: 10127, yearMonth: '2026-11' }, 15.4, hist, 1400);
+    ok('#C2 주당 과세표준이 있으면 과표 × 수량 × 세율', t.tax === Math.round(10 * 10127 * 15.4 / 100) && t.after === 567112 - t.tax);
+    ok('#C3 세율 0·금액 0이면 과세 없음(PC 칸에 과세 줄 없음)',
+      f({ code: 'x' }, { amount: 1000, qty: 1 }, 0, {}, 1).tax === null && f({ code: 'x' }, { amount: 0, qty: 1 }, 15.4, {}, 1).tax === null);
+    const o = f({ code: 'SCHD', isOverseas: true }, { amount: 140000, amountUsd: 100, qty: 10 }, 15, {}, 1400);
+    ok('#C4 해외 = 세후 $ = 세전 $ × (1 − 세율) · 세후 원 = 세후 $ × 환율 · 과세 원은 없음(PC 칸에 없다)', o.afterUsd === 85 && o.after === 119000 && o.tax === null);
+  }
+
+  // 분배금 공시 새로고침(PC ↻ · 휴대폰 ↻·열 때) — 원본 함수에 가짜 조회만 넣어 실행
+  const rm = dst.match(/^export async function refreshDivHistory\([\s\S]*?\n\}\n/m);
+  let mk = null;
+  try { mk = rm ? new Function('fetchDividendHistory', 'fetchYahooDividendHistory', 'parseDividendApiResult', 'getCodeType', `${rm[0].replace(/^export /, '')}\nreturn refreshDivHistory;`) : null; } catch { mk = null; }
+  ok('#C5 refreshDivHistory 를 원본 그대로 읽었다', typeof mk === 'function');
+  if (mk) {
+    const calls = [];
+    const fakeKr = async (code) => { calls.push(code); return code === 'FAIL' ? null : { result: [{ code }] }; };
+    const fakeUs = async (t) => { calls.push(t); return { amounts: { '2026-12': 0.5 }, exDates: { '2026-12': '2026-12-10' } }; };
+    const parse = (res) => ({ amounts: { '2026-11': 118, '2026-12': 116 }, exDates: { '2026-11': '2026-11-12', '2026-12': '2026-12-14' }, _c: res[0].code });
+    const codeType = (code) => (/^[A-Z]{1,5}$/.test(String(code)) && code !== 'FAIL' ? 'us' : 'kr');
+    const refresh = mk(fakeKr, fakeUs, parse, codeType);
+    const pfs = [
+      { id: 'ai', portfolio: [{ code: '0177R0' }, { code: '0190G0' }], dividendHistory: { '0177R0': { '2026-11': 118 } } },
+      { id: 'isa', portfolio: [{ code: '0177R0' }, { code: 'FAIL' }] },
+      { id: 'old', deletedAt: '2026-01-01', portfolio: [{ code: '0177R0' }] },
+      { id: 'same', portfolio: [{ code: '0190G0' }], dividendHistory: { '0190G0': { '2026-11': 118, '2026-12': 116 } }, dividendExDate: { '0190G0': { '2026-11': '2026-11-12', '2026-12': '2026-12-14' } } },
+      { id: 'us', portfolio: [{ code: 'SCHD' }] },
+    ];
+    const ups = [];
+    await refresh(pfs, (pid, mm, ex) => ups.push({ pid, mm, ex }));
+    const up = (pid) => ups.find(u => u.pid === pid);
+    ok('#C6 새 공시(12월 116원·12/14 배당락)가 계좌마다 들어간다 · 같은 종목은 한 번만 받는다',
+      up('ai') && up('ai').mm['0177R0']['2026-12'] === 116 && up('ai').ex['0177R0']['2026-12'] === '2026-12-14' && up('isa') && up('isa').mm['0177R0']
+      && calls.filter(c => c === '0177R0').length === 1 && calls.filter(c => c === '0190G0').length === 1 && up('us') && up('us').mm.SCHD['2026-12'] === 0.5);
+    ok('#C7 삭제 계좌·이미 같은 공시·못 받은 종목은 넣지 않는다(빈 저장 없음)',
+      !up('old') && !up('same') && !('FAIL' in (up('isa') || { mm: {} }).mm) && ups.length === 3);
+  }
 }
 
 console.log('\n── 파트② 과표 계산기 행 ──');
@@ -188,6 +252,25 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     && /const tabs = DIV_TABS\.filter\(\(\[k\]\) => k !== 'tax' \|\| !!taxId\);/.test(md)
     && /\{inAcct \? acctName\(acctId\) : '분배금'\}/.test(md) && /onClick=\{inAcct \? \(\) => setAcct\('all'\) : onClose\}/.test(md)
     && /if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \}/.test(md));
+  // 사용자 신고 2026-12-15 — 휴대폰 12월에 TIGER 반도체TOP10커버드콜액티브(12/11 공시)가 없고 PC에는 있었다:
+  //   새 공시는 PC 표 ↻(refreshDivHistory)로만 들어오는데 휴대폰엔 그 길이 없었다. 예상 줄 세후도 PC 칸(예상 세후)과 달랐다.
+  ok('#W16 예상 줄 과세·세후 = PC 칸·연간 칸과 같은 divExpectedCellTax · 예상 줄에 입금 세후(net)를 세후 자리로 쓰지 않음',
+    /^export function divExpectedCellTax\(/m.test(dst)
+    // 선언 1 + PC 해외 칸·국내 칸·국내 연간 칸 3
+    && (dst.match(/divExpectedCellTax\(row, d, taxRate, dividendTaxHistory, usdkrw\)/g) || []).length === 4
+    && !/perShareTaxableBase \* d\.qty/.test(dst.slice(dst.indexOf('export default function DividendSummaryTable(')))
+    && /divMonthStocks\(expectedRows, actualRows, mi, \(row, d\) => divExpectedCellTax\(row, d, rateOf\(row\.portfolioId\), dividendTaxHistory, usdkrw\)\)/.test(md)
+    && /^import \{[^}]*\bdivExpectedCellTax\b[^}]*\} from '\.\/DividendSummaryTable';$/m.test(md)
+    && /\{s\.amount > 0 && !s\.overseas && s\.tax != null && \(/.test(md) && /\{!\(s\.amount > 0\) && s\.net != null && /.test(md));
+  ok('#W17 분배금 공시 새로고침 = PC ↻ 와 휴대폰(↻ · 열 때 30분에 한 번)이 같은 refreshDivHistory · 같은 저장(updatePortfolioDividendHistory) · 관리자 접속 중엔 스스로 안 함',
+    /^export async function refreshDivHistory\(/m.test(dst)
+    && /try \{ await refreshDivHistory\(nonGoldPortfolios, updatePortfolioDividendHistory\); \} finally \{ setLoading\(false\); \}/.test(dst)
+    && (dst.match(/fetchDividendHistory\(/g) || []).length === 1 && (dst.match(/fetchYahooDividendHistory\(/g) || []).length === 1
+    && /try \{ await refreshDivHistory\(divPortfolios\(portfolios, currentYear, false\), div\.onRefresh\); \}/.test(md)
+    && /^import \{[^}]*\brefreshDivHistory\b[^}]*\} from '\.\/DividendSummaryTable';$/m.test(md)
+    && /if \(!div\?\.autoRefresh \|\| !div\?\.onRefresh\) return;\s*if \(Date\.now\(\) - lastAutoRefreshAt < AUTO_REFRESH_MS\) return;\s*lastAutoRefreshAt = Date\.now\(\);\s*refreshDiv\(\);/.test(md)
+    && /onClick=\{refreshDiv\}/.test(md) && /<RotateCw size=/.test(md) && /^import \{[^}]*\bRotateCw\b[^}]*\} from 'lucide-react';$/m.test(md)
+    && /onRefresh: updatePortfolioDividendHistory, autoRefresh: !ADMIN_VIEW_EMAIL && !adminViewingAs,/.test(app));
 }
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-dividend — ${pass} 통과 / ${fail} 실패`);

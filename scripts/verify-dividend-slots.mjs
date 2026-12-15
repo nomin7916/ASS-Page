@@ -329,7 +329,9 @@ console.log('\n[9] 소스 가드 — 연도 보기·잠금 배선');
   });
   it('지난 연도 보기: 그 해 말일 뒤 삭제 계좌 포함 · 새로고침은 삭제 계좌 제외', () => {
     expectEq(/!p\.deletedAt \|\| \(isPastYear && String\(p\.deletedAt\) > `\$\{viewYear\}-12-31`\)/.test(SRC), true, '삭제 계좌 연도 판정');
-    expectEq(/nonGoldPortfolios\.filter\(pf => !pf\.deletedAt\)\.map\(async pf =>/.test(SRC), true, '새로고침 삭제 계좌 제외');
+    // 새로고침 = refreshDivHistory(PC ↻ · 휴대폰 분배금 공용 — 실행 검사는 verify:mobile-dividend #C7)
+    expectEq(/\(nonGoldPortfolios \|\| \[\]\)\.filter\(pf => !pf\.deletedAt\)\.map\(async pf =>/.test(SRC), true, '새로고침 삭제 계좌 제외');
+    expectEq(/await refreshDivHistory\(nonGoldPortfolios, updatePortfolioDividendHistory\)/.test(SRC), true, 'PC ↻ = refreshDivHistory');
   });
   it('과표 계산 탭에 연도·가드된 쓰기 전달', () => {
     expectEq(/year=\{viewYear\}/.test(SRC), true, 'year prop');

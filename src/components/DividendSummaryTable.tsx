@@ -904,6 +904,61 @@ export function compactDivSums(rows, isSeparate) {
   };
 }
 
+// 월 예상 분배금 칸 하나의 과세·세후 — PC 표 칸·연간 칸과 휴대폰 「예상」 종목 줄이 같은 값(⚠️ 휴대폰에서 따로 계산하지 말 것 — 사용자 신고 2026-12-15:
+// 휴대폰은 입금한 실제 세후 60,060, PC 칸은 예상 세후 50,191이라 같은 달 「세후」가 갈려 보였다).
+// 국내 = 주당 과세표준이 있으면 과표 × 그 칸 수량 × 세율, 없으면 세전 × 세율(세율 0·금액 0이면 과세 없음 — PC 칸에 과세 줄이 없다).
+// 해외 = 세후 $ = 세전 $ × (1 − 세율) · 세후 원 = 세후 $ × 환율(PC 칸은 과세 원을 보이지 않는다 → tax null).
+export function divExpectedCellTax(row, d, taxRate, dividendTaxHistory, usdkrw) {
+  if (row?.isOverseas) {
+    const afterUsd = (d?.amountUsd || 0) * (1 - taxRate / 100);
+    return { tax: null, after: Math.round(afterUsd * usdkrw), afterUsd };
+  }
+  const amount = d?.amount || 0;
+  if (!(taxRate > 0) || !(amount > 0)) return { tax: null, after: amount, afterUsd: 0 };
+  const taxRec = dividendTaxHistory?.[row.code]?.records?.[d.yearMonth];
+  const tax = taxRec && d.qty > 0
+    ? Math.round(taxRec.perShareTaxableBase * d.qty * taxRate / 100)
+    : Math.round(amount * taxRate / 100);
+  return { tax, after: amount - tax, afterUsd: 0 };
+}
+
+// 분배금 공시 새로고침 — PC 분배금 현황 ↻ 와 휴대폰 분배금 ↻·처음 열 때가 같은 함수.
+// 공시된 주당 분배금·배당락일을 받아 계좌마다 update(계좌 id, 분배금, 배당락일)로 넣는다(저장은 그 핸들러가 — App updatePortfolioDividendHistory).
+// ⚠️ 새 공시(예: 월중 ETF 12/11 공시 12/14 배당락분)는 이 함수로만 들어온다 — 휴대폰에서 부르지 못하면 휴대폰은 그 달이 통째로 빠져
+//    PC와 갈린다(사용자 신고 2026-12-15 · TIGER 반도체TOP10커버드콜액티브 12월). 올해 상장한 종목은 작년 같은 달 기록이 없어 예측으로도 채워지지 않는다.
+// 같은 종목은 계좌가 여럿이어도 한 번만 받는다(받은 값은 같다). 이미 같은 공시인 종목은 넣지 않는다(휴대폰이 열 때마다 Drive 저장을 일으키지 않게).
+export async function refreshDivHistory(nonGoldPortfolios, update) {
+  if (typeof update !== 'function') return;
+  const sameAs = (cur, inc) => Object.entries(inc || {}).every(([k, v]) => (cur || {})[k] === v);
+  const once = new Map();
+  const fetchOnce = (codeType, code) => {
+    const key = `${codeType}|${code}`;
+    if (!once.has(key)) {
+      once.set(key, (async () => {
+        if (codeType === 'us') return await fetchYahooDividendHistory(code);
+        const data = await fetchDividendHistory(code);
+        return data?.result?.length ? parseDividendApiResult(data.result) : null;
+      })().catch(() => null));
+    }
+    return once.get(key);
+  };
+  await Promise.all((nonGoldPortfolios || []).filter(pf => !pf.deletedAt).map(async pf => {
+    const stocks = (pf.portfolio || []).filter(item => getCodeType(item.code, pf) !== null);
+    if (!stocks.length) return;
+    const mergeMap = {};
+    const exDateMap = {};
+    await Promise.all(stocks.map(async item => {
+      const parsed = await fetchOnce(getCodeType(item.code, pf), String(item.code));
+      if (parsed?.amounts && Object.keys(parsed.amounts).length) {
+        if (sameAs(pf.dividendHistory?.[item.code], parsed.amounts) && sameAs(pf.dividendExDate?.[item.code], parsed.exDates)) return;
+        mergeMap[item.code] = parsed.amounts;
+        if (parsed.exDates && Object.keys(parsed.exDates).length) exDateMap[item.code] = parsed.exDates;
+      }
+    }));
+    if (Object.keys(mergeMap).length) update(pf.id, mergeMap, exDateMap);
+  }));
+}
+
 export default function DividendSummaryTable({ portfolios, updatePortfolioDividendHistory, updatePortfolioActualDividend, updatePortfolioActualDividendUsd, updatePortfolioActualDividendQty, updatePortfolioDividendTaxRate, updatePortfolioDividendSeparateTax, updatePortfolioDividendTaxAmount, updatePortfolioActualAfterTaxUsd, updatePortfolioActualAfterTaxKrw, addPortfolioExtraRow, updatePortfolioExtraRowCode, deletePortfolioExtraRow, updatePortfolioExtraRowMonth, updateTaxBaseEvents, updateTaxBasePurchases, updateTaxBaseSales, updateTaxBaseExPrice, updateTaxBaseAvgPrice, updateTaxBaseAvgAdj, onToggleTaxMonth, hiddenMonths = { expected: [], actual: [] }, onToggleHiddenMonth, deletePortfolioDividendData, deletePortfolioTaxData, confirmDialog, notify, compact = false, usdkrw = 1300, dividendTaxHistory = {}, onDividendTaxHistoryUpdate, holidays = { kr: [], us: [] }, dividendLinks = [], setDividendLinks, dividendLinksNote = null, onExpand, cardWindowOpen, aiPhoto = false }) {
   const [activeTab, setActiveTab] = useState('expected');
   const [loading, setLoading] = useState(false);
@@ -962,32 +1017,10 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     }
   }, [editingCellKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ↻ 분배금 공시 새로고침 — 휴대폰 분배금과 같은 함수(refreshDivHistory)
   const handleRefreshAll = useCallback(async () => {
     setLoading(true);
-    await Promise.all(
-      nonGoldPortfolios.filter(pf => !pf.deletedAt).map(async pf => {
-        const stocks = (pf.portfolio || []).filter(item => getCodeType(item.code, pf) !== null);
-        if (!stocks.length) return;
-        const mergeMap = {};
-        const exDateMap = {};
-        await Promise.all(stocks.map(async item => {
-          const codeType = getCodeType(item.code, pf);
-          let parsed;
-          if (codeType === 'us') {
-            parsed = await fetchYahooDividendHistory(String(item.code));
-          } else {
-            const data = await fetchDividendHistory(String(item.code));
-            if (data?.result?.length) parsed = parseDividendApiResult(data.result);
-          }
-          if (parsed?.amounts && Object.keys(parsed.amounts).length) {
-            mergeMap[item.code] = parsed.amounts;
-            if (parsed.exDates && Object.keys(parsed.exDates).length) exDateMap[item.code] = parsed.exDates;
-          }
-        }));
-        if (Object.keys(mergeMap).length) updatePortfolioDividendHistory(pf.id, mergeMap, exDateMap);
-      })
-    );
-    setLoading(false);
+    try { await refreshDivHistory(nonGoldPortfolios, updatePortfolioDividendHistory); } finally { setLoading(false); }
   }, [nonGoldPortfolios, updatePortfolioDividendHistory]);
 
   // 월 예상 분배금 rows
@@ -2091,8 +2124,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
                         {row.isOverseas && expectedHasOverseas ? (
                           row.monthData.map((d, i) => {
                             if (isMonthHidden(i)) return null;
-                            const afterTaxUsd = d.amountUsd * (1 - taxRate / 100);
-                            const afterTaxKrw = Math.round(afterTaxUsd * usdkrw);
+                            const { afterUsd: afterTaxUsd, after: afterTaxKrw } = divExpectedCellTax(row, d, taxRate, dividendTaxHistory, usdkrw);
                             const isLastCol = i === lastVisibleMonth;
                             return (
                               <React.Fragment key={i}>
@@ -2131,13 +2163,10 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
                                 <DivMeta d={d} isOverseas={false} />
                                 <span>{d.amount > 0 ? formatCurrency(d.amount) : loading && !row.hasDivData ? '...' : '-'}</span>
                                 {taxRate > 0 && d.amount > 0 && (() => {
-                                  const taxRec = dividendTaxHistory?.[row.code]?.records?.[d.yearMonth];
-                                  const taxAmt = taxRec && d.qty > 0
-                                    ? Math.round(taxRec.perShareTaxableBase * d.qty * taxRate / 100)
-                                    : Math.round(d.amount * taxRate / 100);
+                                  const { tax: taxAmt, after } = divExpectedCellTax(row, d, taxRate, dividendTaxHistory, usdkrw);
                                   return (<>
                                     <span className="text-orange-300/55 text-[9px]">{formatCurrency(taxAmt)}</span>
-                                    <span className="text-green-400/60 text-[9px]">{formatCurrency(d.amount - taxAmt)}</span>
+                                    <span className="text-green-400/60 text-[9px]">{formatCurrency(after)}</span>
                                   </>);
                                 })()}
                               </div>
@@ -2168,12 +2197,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
                             <div className="flex flex-col items-center gap-0">
                               <span>{row.annual > 0 ? formatCurrency(row.annual) : loading && !row.hasDivData ? '...' : '-'}</span>
                               {taxRate > 0 && row.annual > 0 && (() => {
-                                const tax = row.monthData.reduce((s, d) => {
-                                  const taxRec = dividendTaxHistory?.[row.code]?.records?.[d.yearMonth];
-                                  return s + (taxRec && d.qty > 0
-                                    ? Math.round(taxRec.perShareTaxableBase * d.qty * taxRate / 100)
-                                    : Math.round(d.amount * taxRate / 100));
-                                }, 0);
+                                const tax = row.monthData.reduce((s, d) => s + (divExpectedCellTax(row, d, taxRate, dividendTaxHistory, usdkrw).tax || 0), 0);
                                 return (<>
                                   <span className="text-orange-300/55 text-[9px] font-normal">{formatCurrency(tax)}</span>
                                   <span className="text-green-400/70 text-[9px] font-normal">{formatCurrency(row.annual - tax)}</span>
