@@ -1,7 +1,8 @@
 // @ts-nocheck
 // 휴대폰 종목 차트 「매매 내역」 창(사용자 요청 2026-12-14 — PC 과표 계산기의 매수·매도 수량·매도 실현손익을 휴대폰에 맞게).
 // 깃발 창의 수량을 누르면 아래에서 올라온다 · 누른 깃발의 매매 줄이 빛나고 그 자리로 · 매수 = 평가손익 · 매도 = 실현손익(최저가 우선 기준단가).
-// 보여 주기·고르기만 — 숫자는 src/mobileTrades.ts(= PC 과표 계산기 행) · 저장·fetch 0 · 금액 숨김이면 금액·수량 가림(가격·% 는 그대로).
+// 보여 주기·고르기만 — 숫자는 src/mobileTrades.ts(= PC 과표 계산기 행 · 계산기 없는 종목(해외 등)은 markLedger 이동평균) · 저장·fetch 0 · 금액 숨김이면 금액·수량 가림(가격·% 는 그대로).
+// 줄마다 매매 뒤 평균단가(avgAfter) — 사용자 요청 2026-12-15 「날짜별 평균 매수가격」.
 import React, { useEffect, useRef, useState } from 'react';
 import { X, ChevronDown } from 'lucide-react';
 import { TRADE_BASIS_SHORT, tradeDayLabel, tradeMonthLabel } from '../mobileTrades';
@@ -49,9 +50,10 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
   const { sum, months, mode } = view;
   const rowsOf = (m) => (filter === 'all' ? m.rows : m.rows.filter((r) => r.side === filter));
   const count = (side) => view.rows.filter((r) => r.side === side).length;
-  const top = mode === 'tax' && sum.realized != null
+  // 'mark'(해외 등)도 이동평균(markLedger)으로 낸 실현·평가손익이 있으면 같은 자리에
+  const top = sum.realized != null
     ? { label: '실현손익', v: sum.realized, r: sum.realizedRate }
-    : mode === 'tax' && sum.buyPnl != null ? { label: '평가손익', v: sum.buyPnl, r: sum.buyRate } : null;
+    : sum.buyPnl != null ? { label: '평가손익', v: sum.buyPnl, r: sum.buyRate } : null;
 
   const stat = (label, main, subs) => (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -110,7 +112,7 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
                     sum.sellEst > 0 && { t: `종가 평균 ${sum.sellEst}건` },
                     sum.sellExcluded > 0 && { t: `손익 제외 ${sum.sellExcluded}건` },
                   ])}
-                  {sum.holdQty != null && stat('보유', qty(sum.holdQty), [sum.now > 0 && { t: `현재가 ${price(sum.now)}` }])}
+                  {sum.holdQty != null && stat('보유', qty(sum.holdQty), [sum.avgNow != null && { t: `평균 ${price(sum.avgNow)}` }, sum.now > 0 && { t: `현재가 ${price(sum.now)}` }])}
                 </div>
               </div>
 
@@ -157,6 +159,9 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
                               <span style={{ fontSize: 13, color: C.sub, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                 {qty(r.qty)}{r.px > 0 ? ` · ${price(r.px)}` : ''}
                               </span>
+                              {r.avgAfter != null && (
+                                <span style={{ fontSize: 12, color: C.sub, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>평균단가 {price(r.avgAfter)}</span>
+                              )}
                             </div>
                             <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, maxWidth: '50%' }}>
                               {r.pnl != null ? (
@@ -191,6 +196,8 @@ export default function MobileTradeSheet({ C, name, acctName, market, view, focu
                                   r.pnl != null && detail('실현손익', `${signed(r.pnl)} ${pct(r.rate)}`, pnlColor),
                                   r.shortfall > 0 && detail('매수 이력 부족', qty(r.shortfall)),
                                 ]}
+                                {r.qtyAfter != null && detail('매매 뒤 보유', qty(r.qtyAfter))}
+                                {r.avgAfter != null && detail('매매 뒤 평균단가', price(r.avgAfter))}
                                 {!buy && r.lots.length > 0 && (
                                   <div style={{ marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.line2}` }}>
                                     <div style={{ fontSize: 12, color: C.sub, lineHeight: '20px' }}>배정된 매수분</div>

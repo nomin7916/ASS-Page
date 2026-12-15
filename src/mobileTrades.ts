@@ -9,7 +9,9 @@
 //   가격 없는 매도(수량 변화 · 단가 없는 기록 — 계산기 없는 종목의 'mark' 줄) = 그 사이 거래일(앞 기록일 다음 날 ~ 기록일)마다
 //   나눠 팔았다고 보고 그날들 종가의 평균(closeAvgPx · pxSrc 'close' — 차트 일봉 daily · 사용자 요청 2026-12-15 「나눠 팔았다고 가정하면 평균」)
 //   'mark' 모드 요약의 평균 매도단가 = 매도금액 합 ÷ 수량 합(나눠 판 매도의 가중평균).
-// ⚠️ 실현손익을 여기서 새로 계산하지 말 것 — 기준단가(최저가 우선 · 러닝 평균 · 폴백)는 PC 행 한 곳에서만 정한다.
+// ⚠️ 'tax' 줄의 실현손익을 여기서 새로 계산하지 말 것 — 기준단가(최저가 우선 · 러닝 평균 · 폴백)는 PC 행 한 곳에서만 정한다.
+// 과표 계산기가 없는 종목(해외 등)만 markLedger(이동평균 — 계좌 표·backdatedTrade와 같은 규칙)로 날짜별 평균 매입단가·매도 실현손익을 낸다
+//   (사용자 요청 2026-12-15 — PC 해외 계좌 「매매 계산」 표 OverseasTradeLedger도 이 함수 하나 · 첫 보유 = markLedgerStart).
 // ⚠️ import 0 — verify:mobile-trades 가 직접 import.
 
 export type MobileTradeRow = {
@@ -34,6 +36,8 @@ export type MobileTradeRow = {
   est: boolean;              // 기록 사이 수량 변화로 잡은 깃발
   pxSrc: 'close' | '';       // 'close' = 가격 없는 매도 — 그 사이 거래일 종가 평균(closeAvgPx)
   pxDays: number;            // 그 평균에 든 거래일 수
+  avgAfter: number | null;   // 그 매매 뒤 평균 매입단가(이동평균 — 'tax' = 계산기 러닝 평균 · 'mark' = markLedger) · 모르면 null
+  qtyAfter: number | null;   // 그 매매 뒤 보유 수량
 };
 
 export type MobileTradeMonth = { ym: string; rows: MobileTradeRow[]; realized: number | null; buyQty: number; sellQty: number };
@@ -48,6 +52,7 @@ export type MobileTradeView = {
     sellCount: number; sellQty: number; sellAvg: number; sellExcluded: number; sellEst: number;
     realized: number | null; realizedRate: number | null; sellAvgBasis: number;
     holdQty: number | null; now: number;
+    avgNow: number | null;   // 마지막 매매 뒤 평균 매입단가(이동평균) · 모르면 null
   };
 };
 
@@ -94,6 +99,9 @@ function buyPnl(qty: number, px: number, now: number) {
   return { amount: amount > 0 ? amount : null, evalAmt: now > 0 ? evalAmt : null, pnl, rate: pnl !== null ? (pnl / amount) * 100 : null };
 }
 
+// 계산기 행의 러닝 평균 매입단가(PC 계산기 runningBuyAvg — 그 시점까지 매입단가 빈 매수가 없을 때만 믿는다 · 다 팔아 0주면 없음)
+const runAvgOf = (row: any): number | null => (row && row.buyAvgTrusted && num(row.runningBuyAvg) > 0 && num(row.runningQty) > 0 ? num(row.runningBuyAvg) : null);
+
 /** 과표 계산기 종목 행(buildTaxStockRows 한 줄) → 매매 줄(매매수량 0 인 과표만 행은 뺀다 · 계산기 차례 그대로). */
 export function taxTradeRows(stockRow: any): MobileTradeRow[] {
   const list = stockRow && Array.isArray(stockRow.sortedEventsWithAvg) ? stockRow.sortedEventsWithAvg : [];
@@ -111,7 +119,8 @@ export function taxTradeRows(stockRow: any): MobileTradeRow[] {
       const px = num(evt.purchasePrice);
       const b = buyPnl(change, px, now);
       out.push({ key, d, side: 'b', qty: change, px: px > 0 ? px : 0, amount: b.amount, evalAmt: b.evalAmt, cost: null, basis: null, basisSrc: '', lots: [], shortfall: 0,
-        perShare: null, pnl: b.pnl, rate: b.rate, kind: b.pnl !== null ? 'eval' : '', reason: b.pnl !== null ? '' : px > 0 ? '' : '매입단가 미입력', src: 'tax', est: false, pxSrc: '', pxDays: 0 });
+        perShare: null, pnl: b.pnl, rate: b.rate, kind: b.pnl !== null ? 'eval' : '', reason: b.pnl !== null ? '' : px > 0 ? '' : '매입단가 미입력', src: 'tax', est: false, pxSrc: '', pxDays: 0,
+        avgAfter: runAvgOf(row), qtyAfter: fin(row.runningQty) });
       return;
     }
     const rz = row.realized || {};
@@ -126,6 +135,7 @@ export function taxTradeRows(stockRow: any): MobileTradeRow[] {
       shortfall: num(basis.shortfallQty), perShare: fin(rz.perShare), pnl: profit, rate: fin(rz.rate), kind: profit !== null ? 'real' : '',
       reason: profit !== null ? '' : bv > 0 ? '매도단가 미입력' : avgSrc === 'unreliable' ? '기준단가 불확실' : '기준단가 없음',
       src: 'tax', est: false, pxSrc: '', pxDays: 0,
+      avgAfter: runAvgOf(row), qtyAfter: fin(row.runningQty),
     });
   });
   return out;
@@ -144,15 +154,73 @@ export function markTradeRows(marks: any, now: any, daily?: any): MobileTradeRow
     if (m.side === 'b') {
       const b = buyPnl(qty, px, c);
       out.push({ key, d: m.d, side: 'b', qty, px, amount: b.amount, evalAmt: b.evalAmt, cost: null, basis: null, basisSrc: '', lots: [], shortfall: 0,
-        perShare: null, pnl: b.pnl, rate: b.rate, kind: b.pnl !== null ? 'eval' : '', reason: '', src: 'mark', est: !!m.est, pxSrc: '', pxDays: 0 });
+        perShare: null, pnl: b.pnl, rate: b.rate, kind: b.pnl !== null ? 'eval' : '', reason: '', src: 'mark', est: !!m.est, pxSrc: '', pxDays: 0, avgAfter: null, qtyAfter: null });
     } else {
       const ca = px > 0 ? null : closeAvgPx(daily, m.est ? m.p : '', m.d);
       const sp = px > 0 ? px : ca ? ca.px : 0;
       out.push({ key, d: m.d, side: 's', qty, px: sp, amount: sp > 0 ? qty * sp : null, evalAmt: null, cost: null, basis: null, basisSrc: '', lots: [], shortfall: 0,
-        perShare: null, pnl: null, rate: null, kind: '', reason: '', src: 'mark', est: !!m.est, pxSrc: ca ? 'close' : '', pxDays: ca ? ca.days : 0 });
+        perShare: null, pnl: null, rate: null, kind: '', reason: '', src: 'mark', est: !!m.est, pxSrc: ca ? 'close' : '', pxDays: ca ? ca.days : 0, avgAfter: null, qtyAfter: null });
     }
   });
   return out;
+}
+
+// ── 과표 계산기가 없는 종목(해외 등 — 사용자 요청 2026-12-15 「해외 계좌도 일반 계좌처럼 날짜별 평균 매수가·매도 계산」) ──
+// 이동평균(계좌 표·지난 날짜 매매 backdatedTrade와 같은 규칙): 매수 = 원가 += 수량 × 단가 · 매도 = 평균 그대로 수량만 줄임 ·
+// 매도 실현손익 = (매도단가 − 그때 평균) × 수량(기준단가 'running' = PC 계산기 러닝 평균과 같은 이름).
+export type MarkLedgerStart = { qty: number; cost: number; d: string };
+
+/** 첫 매매 전 보유 — 첫 깃발 날짜보다 앞선 마지막 보유 기록의 그 종목(수량·원가). 기록이 없으면 0(기록 = 매매가 전부). */
+export function markLedgerStart(acct: any, code: any, marks: any): MarkLedgerStart | null {
+  const ds = (Array.isArray(marks) ? marks : []).map((m: any) => String((m && m.d) || '')).filter((d: string) => ISO.test(d)).sort();
+  if (!acct || !ds.length) return null;
+  const first = ds[0];
+  const want = String(code || '').toUpperCase();
+  const snaps = (Array.isArray(acct.holdingSnapshots) ? acct.holdingSnapshots : [])
+    .filter((x: any) => x && ISO.test(String(x.date || '')) && String(x.date) < first && Array.isArray(x.items))
+    .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
+  const snap = snaps[0];
+  if (!snap) return { qty: 0, cost: 0, d: '' };
+  const it = snap.items.find((x: any) => x && x.type !== 'deposit' && String(x.code || '').toUpperCase() === want);
+  if (!it) return { qty: 0, cost: 0, d: String(snap.date) };
+  const q = Math.max(0, num(it.quantity));
+  const usdCost = it.investAmountUsd !== undefined && it.investAmountUsd !== null && it.investAmountUsd !== '' ? num(it.investAmountUsd) : null;
+  const cost = acct.accountType === 'overseas' || acct.accountType === 'gold'
+    ? (usdCost !== null ? usdCost : num(it.purchasePrice) * q)
+    : (num(it.investAmount) > 0 ? num(it.investAmount) : num(it.purchasePrice) * q);
+  return { qty: q, cost: q > 0 ? Math.max(0, cost) : 0, d: String(snap.date) };
+}
+
+/** 'mark' 줄에 이동평균을 매긴다(rows를 고친다 — 날짜 오름차순 · 같은 날은 매수 먼저). 반환 = 마지막 보유 수량·원가·평균을 아는가. */
+export function markLedger(rows: MobileTradeRow[], start: MarkLedgerStart): { qty: number; cost: number; ok: boolean } {
+  let q = Math.max(0, num(start && start.qty)), c = Math.max(0, num(start && start.cost));
+  let ok = !(q > 0 && !(c > 0));                         // 첫 보유가 있는데 원가를 모르면 평균을 모른다
+  const order = [...rows].sort((a, b) => (a.d !== b.d ? a.d.localeCompare(b.d) : a.side === b.side ? 0 : a.side === 'b' ? -1 : 1));
+  for (const r of order) {
+    if (r.side === 'b') {
+      if (r.px > 0) c += r.qty * r.px;
+      else if (q > 0 && ok) c += r.qty * (c / q);      // 단가 없는 매수(수량 변화) — 평균 그대로로 본다
+      else ok = false;
+      q += r.qty;
+    } else {
+      const avg = ok && q > 0 ? c / q : 0;
+      if (q + 1e-9 < r.qty) {
+        r.shortfall = r.qty - q;
+        r.reason = '매수 이력 부족';
+      } else if (avg > 0) {
+        r.basis = avg; r.basisSrc = 'running'; r.cost = avg * r.qty;
+        if (r.px > 0) {
+          r.perShare = r.px - avg; r.pnl = r.perShare * r.qty; r.rate = (r.pnl / r.cost) * 100; r.kind = 'real';
+        } else r.reason = '매도단가 미입력';
+      } else r.reason = '기준단가 없음';
+      c = Math.max(0, c - avg * Math.min(r.qty, q));
+      q = Math.max(0, q - r.qty);
+      if (q < 1e-9) { q = 0; c = 0; ok = true; }        // 다 팔면 새로 시작
+    }
+    r.qtyAfter = q;
+    r.avgAfter = ok && q > 0 && c > 0 ? c / q : null;
+  }
+  return { qty: q, cost: c, ok };
 }
 
 const byRecent = (a: MobileTradeRow, b: MobileTradeRow) => {
@@ -164,17 +232,19 @@ const byRecent = (a: MobileTradeRow, b: MobileTradeRow) => {
  * 매매 내역 한 화면 — stockRow = buildTaxStockRows(계좌, [그 종목], [])[0](없으면 null) · marks = 차트 깃발 기록 · now = 차트 현재가 · daily = 차트 일봉.
  * 과표 계산기 행이 있으면 'tax' = 계산기 줄만(요약 = PC 요약 그대로 · 깃발 기록은 덧붙이지 않는다) · 없으면 깃발만 'mark' · 둘 다 없으면 'none'.
  */
-export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any): MobileTradeView {
+export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any, start?: MarkLedgerStart | null): MobileTradeView {
   const tax = taxTradeRows(stockRow);
   const c = num(now);
   let rows: MobileTradeRow[];
   let mode: MobileTradeView['mode'];
+  let led: { qty: number; cost: number; ok: boolean } | null = null;
   if (tax.length) {
     rows = tax;
     mode = 'tax';
   } else {
     rows = markTradeRows(marks, c, daily);
     mode = rows.length ? 'mark' : 'none';
+    if (rows.length && start) led = markLedger(rows, start);
   }
   rows.sort(byRecent);
 
@@ -202,19 +272,64 @@ export function mobileTradeView(stockRow: any, marks: any, now: any, daily?: any
       sellAvg: num(ss.avgPrice), sellExcluded: num(ss.excluded), sellEst,
       realized: num(ss.count) > 0 ? num(ss.profitTotal) : null, realizedRate: fin(ss.profitRate), sellAvgBasis: num(ss.avgBasis),
       holdQty: num(stockRow.currentQty), now: cur > 0 ? cur : c,
+      avgNow: num(stockRow.avgBuy && stockRow.avgBuy.value) > 0 ? num(stockRow.avgBuy.value) : null,
     };
   } else {
     const buys = rows.filter((r) => r.side === 'b'), sells = rows.filter((r) => r.side === 's');
     const priced = buys.filter((r) => r.px > 0), pricedS = sells.filter((r) => r.px > 0);
     const bq = priced.reduce((a, r) => a + r.qty, 0), sq = pricedS.reduce((a, r) => a + r.qty, 0);
+    const real = sells.filter((r) => r.kind === 'real' && r.pnl !== null && r.cost !== null);
+    const rCost = real.reduce((a, r) => a + (r.cost || 0), 0), rQty = real.reduce((a, r) => a + r.qty, 0);
+    const realized = real.length ? real.reduce((a, r) => a + (r.pnl || 0), 0) : null;
+    const bAmt = priced.reduce((a, r) => a + r.qty * r.px, 0);
+    const bEval = c > 0 && priced.length ? priced.reduce((a, r) => a + r.qty * c, 0) : null;
     sum = {
-      buyCount: buys.length, buyQty: buys.reduce((a, r) => a + r.qty, 0), buyAvg: bq > 0 ? priced.reduce((a, r) => a + r.qty * r.px, 0) / bq : 0, buyNoPrice: buys.length - priced.length,
-      buyEval: null, buyPnl: null, buyRate: null,
-      sellCount: sells.length, sellQty: sells.reduce((a, r) => a + r.qty, 0), sellAvg: sq > 0 ? pricedS.reduce((a, r) => a + r.qty * r.px, 0) / sq : 0, sellExcluded: 0, sellEst,
-      realized: null, realizedRate: null, sellAvgBasis: 0, holdQty: null, now: c,
+      buyCount: buys.length, buyQty: buys.reduce((a, r) => a + r.qty, 0), buyAvg: bq > 0 ? bAmt / bq : 0, buyNoPrice: buys.length - priced.length,
+      buyEval: led ? bEval : null, buyPnl: led && bEval !== null && bAmt > 0 ? bEval - bAmt : null, buyRate: led && bEval !== null && bAmt > 0 ? ((bEval - bAmt) / bAmt) * 100 : null,
+      sellCount: sells.length, sellQty: sells.reduce((a, r) => a + r.qty, 0), sellAvg: sq > 0 ? pricedS.reduce((a, r) => a + r.qty * r.px, 0) / sq : 0,
+      sellExcluded: led ? sells.length - real.length : 0, sellEst,
+      realized, realizedRate: realized !== null && rCost > 0 ? (realized / rCost) * 100 : null, sellAvgBasis: rQty > 0 ? rCost / rQty : 0,
+      holdQty: led ? led.qty : null, now: c,
+      avgNow: led && led.ok && led.qty > 0 && led.cost > 0 ? led.cost / led.qty : null,
     };
   }
   return { mode, rows, months, sum };
+}
+
+const keyOf = (code: any): string => (typeof code === 'string' ? code.trim().toUpperCase().replace(/^MA:/, '') : '');   // = watchlistChart.holdingKey
+
+export type MarkLedgerStock = { key: string; name: string; held: boolean; view: MobileTradeView };
+
+/**
+ * 계좌 한 곳의 계산기 없는 종목 매매 계산(PC 해외 「매매 계산」 탭 — 휴대폰 「매매 내역」과 같은 mobileTradeView·markLedger).
+ * marksMap = buildTradeMarks([계좌]) · cur = 그 계좌 통화만(해외 = USD) · 종목 = 매매 기록이 있는 것(지금 표 차례 → 표에 없는 종목은 이름순).
+ */
+export function markLedgerStocks(acct: any, marksMap: any, cur: 'KRW' | 'USD'): MarkLedgerStock[] {
+  if (!acct || !marksMap || typeof marksMap !== 'object') return [];
+  const info = new Map<string, { name: string; px: number; qty: number; ord: number }>();
+  (Array.isArray(acct.portfolio) ? acct.portfolio : []).forEach((it: any, i: number) => {
+    const k = it && it.type !== 'deposit' ? keyOf(it.code) : '';
+    if (k && !info.has(k)) info.set(k, { name: String(it.name || ''), px: num(it.currentPrice), qty: num(it.quantity), ord: i });
+  });
+  const snapName = (k: string): string => {
+    const snaps = (Array.isArray(acct.holdingSnapshots) ? acct.holdingSnapshots : []).filter((s: any) => s && Array.isArray(s.items))
+      .sort((a: any, b: any) => String(b.date || '').localeCompare(String(a.date || '')));
+    for (const s of snaps) {
+      const it = s.items.find((x: any) => x && keyOf(x.code) === k && x.name);
+      if (it) return String(it.name);
+    }
+    return '';
+  };
+  const out: (MarkLedgerStock & { ord: number })[] = [];
+  for (const key of Object.keys(marksMap)) {
+    const mk = (Array.isArray(marksMap[key]) ? marksMap[key] : []).filter((m: any) => m && m.cur === cur);
+    if (!mk.length) continue;
+    const it = info.get(key);
+    const view = mobileTradeView(null, mk, it ? it.px : 0, null, markLedgerStart(acct, key, mk));
+    out.push({ key, name: (it && it.name) || snapName(key) || key, held: !!it && it.qty > 0, view, ord: it ? it.ord : Number.MAX_SAFE_INTEGER });
+  }
+  out.sort((a, b) => a.ord - b.ord || a.name.localeCompare(b.name));
+  return out.map(({ ord, ...s }) => s);
 }
 
 /**

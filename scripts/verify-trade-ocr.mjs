@@ -172,6 +172,17 @@ if (O && P && HP && U) {
   const gu = O.guessOcrCodes(kt.trades, [...GP, { code: 'JEPQ', name: 'JEPQ' }], (c, d) => (cls[c] || {})[d] || 0);
   eq('#K10 가격으로 종목 찾기 — 그날(한국 날짜라 하루 앞 미국 종가까지) 종가 2% 안이 하나뿐이면 그 종목 · 둘이면(57: GPIQ 56.9·JEPQ 57.1) 안 함',
     gu.map(t => t.code || '-'), ['-', 'GPIQ', 'GPIQ', '-', '-', '-', '-', '-']);
+  // 조회 조건 줄의 종목(사용자 사진 2026-12-15 — 「종목 ▾ | 나스닥 100 … GPIQ」) — 고르기 칸이 「종목」이면 이름 없는 거래 = 그 종목
+  const kwF = (sel, nm) => FX3.kw_trades.map(r => (r[0] === '전체' ? [sel, ...r.slice(1)] : r[0] === '나스닥100GPIQ' ? [nm, ...r.slice(1)] : r)).map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 }));
+  const kf = O.parseOcrTrades(kwF('종목', '나스닥 100 … GPIQ'), GP, TODAY);
+  eq('#K10b 조회 조건 「종목」 + 「나스닥 100 … GPIQ」 → 8건 모두 GPIQ · 이름 없음 아님',
+    [kf.trades.length, kf.trades.every(t => t.code === 'GPIQ' && !t.flags.includes('noname')), kf.title], [8, true, GP[0].name]);
+  const kf2 = O.parseOcrTrades(kwF('종목v', '나스닥100…GPIQ'), [], TODAY);
+  eq('#K10c 이 계좌에 없는 종목이어도 티커를 코드로(해외 코드 = 티커) · 「종목v」(▾를 v로 읽음)', kf2.trades.map(t => t.code).join(), 'GPIQ,GPIQ,GPIQ,GPIQ,GPIQ,GPIQ,GPIQ,GPIQ');
+  ok('#K10d 고르기 칸이 「전체」면 옆 칸 종목을 쓰지 않음(지난번 고른 종목이 흐리게 남아 있을 뿐)', O.parseOcrTrades(kwF('전체', '나스닥 100 … GPIQ'), GP, TODAY).trades.every(t => t.code === '' && t.flags.includes('noname')));
+  const glF = FX3.kw_trades.filter(r => r[0] !== '전체' && r[0] !== '나스닥100GPIQ').concat([['종목 나스닥 100 커버드…GPIQ', 1, 0.035, 0.189, 0.442, 0.212]]).map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 }));
+  ok('#K10e 「종목」과 이름이 한 글줄로 붙어 읽혀도 GPIQ', O.parseOcrTrades(glF, GP, TODAY).trades.every(t => t.code === 'GPIQ'));
+  ok('#K10f 날짜 줄(「2026.10.27 ~2026.11.26」)은 종목이 아님 — ocrFilterStock 은 「종목」 줄만', O.ocrFilterStock([{ text: '2026.10.27 ~2026.11.26', conf: 1, x0: 0.4, y0: 0.19, x1: 0.8, y1: 0.21 }], GP) === null);
 
 
   const kc = O.parseOcrCash(L3('kw_cash'));

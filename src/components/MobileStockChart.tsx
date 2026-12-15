@@ -12,7 +12,7 @@
 // 매매 = 앱 탭 activeTrades(PC 계좌 차트와 같은 값) · 평균단가·현재가·등락률 = 잔고 표 값 그대로.
 // 깃발 창의 수량을 누르면 「매매 내역」 창(사용자 요청 2026-12-14 — MobileTradeSheet · 이 계좌 과표 계산기 행 = PC와 같은 값 · 뒤로 가기 = 창 먼저).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Plus, Minus, Flag, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
+import { ChevronLeft, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
 import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf } from '../mobileView';
@@ -20,7 +20,7 @@ import { useMobileChartMa } from '../hooks/useMobileView';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
 import MobileTradeSheet from './MobileTradeSheet';
 import { taxCalcStocks, buildTaxStockRows } from './KrEtfTaxMatrix';
-import { mobileTradeView, tradeFocusKeys } from '../mobileTrades';
+import { mobileTradeView, tradeFocusKeys, markLedgerStart } from '../mobileTrades';
 
 export const MOBILE_CHART_UNITS = [['day', '일'], ['week', '주'], ['month', '월']];
 const AVG_BG = '#1e40af';
@@ -142,7 +142,9 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const closeOnly = useMemo(() => !!daily && daily.length > 0 && daily.every(candleCloseOnly), [daily]);
   const mas = useMemo(() => ma.map((l) => (l.on ? candleMA(candles, l.n) : null)), [candles, ma]);
   const dots = useMemo(() => candleTradeDots(candles, tradeMarksFor(trades, code, market)), [candles, trades, code, market]);
-  // 매매 내역 = 이 계좌 과표 계산기 행만(buildTaxStockRows — PC 계산기와 같은 단일 소스) · 계산기가 없는 종목만 깃발 기록(src/mobileTrades.ts)
+  const marksAll = useMemo(() => tradeMarksFor(trades, code, market), [trades, code, market]);   // 「매매 내역」 단추(매매가 있을 때만)
+  // 매매 내역 = 이 계좌 과표 계산기 행만(buildTaxStockRows — PC 계산기와 같은 단일 소스) · 계산기가 없는 종목(해외 등)만 깃발 기록 +
+  // 이동평균 계산(markLedger — 첫 매매 전 보유 = markLedgerStart · PC 해외 「매매 계산」 표와 같은 함수 · 2026-12-15)(src/mobileTrades.ts)
   const tradeView = useMemo(() => {
     if (!trade) return null;
     let row = null;
@@ -150,7 +152,8 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       const st = acct && market === 'kr' ? taxCalcStocks(acct).find((s) => String(s.code) === String(code)) : null;
       row = st ? buildTaxStockRows(acct, [st], [])[0] || null : null;
     } catch { row = null; }
-    return mobileTradeView(row, tradeMarksFor(trades, code, market), price, daily);
+    const mk = tradeMarksFor(trades, code, market);
+    return mobileTradeView(row, mk, price, daily, row ? null : markLedgerStart(acct, code, mk));
   }, [trade, acct, code, market, trades, price, daily]);
   const tradeFocus = useMemo(() => (tradeView ? tradeFocusKeys(tradeView.rows, trade.m) : []), [tradeView, trade]);
   // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)
@@ -536,6 +539,9 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <button type="button" aria-label="축소" title="축소" onClick={() => zoom(1.5)} style={roundBtn}><Minus size={20} /></button>
               <button type="button" aria-label={showMarks ? '매수·매도 숨기기' : '매수·매도 보기'} title={showMarks ? '매수·매도 숨기기' : '매수·매도 보기'} aria-pressed={showMarks} onClick={() => { setShowMarks((v) => !v); setPop(null); }}
                 style={{ ...roundBtn, color: showMarks ? C.text : C.sub, opacity: showMarks ? 1 : 0.55 }}><Flag size={19} /></button>
+              {marksAll.length > 0 && (
+                <button type="button" aria-label="매매 내역" title="매매 내역" onClick={() => { setTrade({ m: null }); setPop(null); }} style={roundBtn}><List size={19} /></button>
+              )}
             </div>
           </>
         )}

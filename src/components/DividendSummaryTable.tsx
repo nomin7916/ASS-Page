@@ -3,6 +3,7 @@ import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { cleanNum, formatCurrency, dividendPayDate, buildHeldNameMap, parseDividendApiResult, overseasInvestAmount, resolveHoldings } from '../utils';
 import { fetchDividendHistory, fetchYahooDividendHistory, fetchStockInfo, fetchUsStockInfo } from '../api';
 import KrEtfTaxMatrix from './KrEtfTaxMatrix';
+import OverseasTradeLedger from './OverseasTradeLedger';
 import ErrorBoundary from './ErrorBoundary';
 import CardExpandButton from './CardExpandButton';
 import { resolveAvgAdjState, avgAdjTooltip } from '../krEtfTaxHelpers';
@@ -1004,6 +1005,9 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
   // 삭제 계좌는 분배금 현황(통합 compact)에서 제외 — 데이터는 계좌에 보존(복원 시 재노출).
   // 단 지난 연도 보기에서는 그 해 말일 뒤에 삭제된 계좌가 그 해엔 있었으므로 포함한다.
   const nonGoldPortfolios = useMemo(() => divPortfolios(portfolios, viewYear, isPastYear), [portfolios, viewYear, isPastYear]);
+  // 해외 계좌 한 곳(개별 보기) = 「매매 계산」 탭 — 과표 계산기가 없는 해외 종목의 날짜별 평균단가·매도 실현손익(사용자 요청 2026-12-15 · OverseasTradeLedger)
+  const tradeTabOn = !compact && nonGoldPortfolios.length === 1 && nonGoldPortfolios[0]?.accountType === 'overseas';
+  useEffect(() => { if (activeTab === 'trade' && !tradeTabOn) setActiveTab('expected'); }, [activeTab, tradeTabOn]);
 
   // Fix: 셀 identity(code+monthIdx+field)가 바뀔 때만 focus/select 실행
   const editingCellKey = editingCell
@@ -1479,7 +1483,7 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
     />
   ) : null;
   // 숨긴 월 복원 칩 — 과표 계산 툴바와 동일한 UI(Eye + 월 이름)
-  const hiddenMonthChips = () => (activeTab !== 'tax' && onToggleHiddenMonth && hiddenMonthList.length > 0) ? (
+  const hiddenMonthChips = () => (activeTab !== 'tax' && activeTab !== 'trade' && onToggleHiddenMonth && hiddenMonthList.length > 0) ? (
     <span className="flex items-center gap-1 flex-wrap self-center min-w-0">
       <span className="text-gray-600 text-[10px]">숨긴 월</span>
       {[...hiddenMonthList].sort((a, b) => a - b).map(i => (
@@ -1964,6 +1968,14 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
               className={`px-3 py-1 text-xs font-bold transition-colors border-l border-gray-700 ${activeTab === 'tax' ? 'bg-amber-700/80 text-white' : 'bg-transparent text-gray-400 hover:bg-gray-700/50'}`}
             >
               과표 계산
+            </button>
+          )}
+          {tradeTabOn && (
+            <button
+              onClick={() => setActiveTab('trade')}
+              className={`px-3 py-1 text-xs font-bold transition-colors border-l border-gray-700 ${activeTab === 'trade' ? 'bg-amber-700/80 text-white' : 'bg-transparent text-gray-400 hover:bg-gray-700/50'}`}
+            >
+              매매 계산
             </button>
           )}
         </div>
@@ -2865,6 +2877,11 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
             notify={notify || (() => {})}
             aiPhoto={aiPhoto}
           />
+        </ErrorBoundary>
+      )}
+      {activeTab === 'trade' && tradeTabOn && (
+        <ErrorBoundary label="매매 계산">
+          <OverseasTradeLedger portfolio={nonGoldPortfolios[0]} />
         </ErrorBoundary>
       )}
     </div>

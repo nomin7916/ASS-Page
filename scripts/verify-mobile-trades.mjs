@@ -161,14 +161,99 @@ ok('#MT19 PC 매수 행 식(매입금액·평가·손익·수익률)이 그대�
 ok('#MT20 PC 매도 행의 까닭 글이 그대로',
   /basis\.value > 0 \? '매도단가 미입력' : avgBuy\.source === 'unreliable' \? '기준단가 불확실' : '기준단가 없음'/.test(PC));
 
+console.log('\n── 파트⑤ 과표 계산기 없는 종목(해외 등) — 이동평균 · 날짜별 평균단가 ──');
+if (M) {
+  // 키움 해외 GPIQ 거래내역 사진(사용자 2026-12-15) — 11/09 매수 4건 · 11/10 매수 1건 · (가상) 11/11 매도 50주 @53
+  const GM = [
+    { d: '2026-11-09', side: 'b', qty: 1, px: 50.5, cur: 'USD' },
+    { d: '2026-11-09', side: 'b', qty: 30, px: 51.01, cur: 'USD' },
+    { d: '2026-11-09', side: 'b', qty: 30, px: 51.13, cur: 'USD' },
+    { d: '2026-11-09', side: 'b', qty: 89, px: 52.4, cur: 'USD' },
+    { d: '2026-11-10', side: 'b', qty: 100, px: 51.05, cur: 'USD' },
+    { d: '2026-11-11', side: 's', qty: 50, px: 53, cur: 'USD' },
+  ];
+  const OV = { accountType: 'overseas', holdingSnapshots: [
+    { date: '2026-11-01', items: [{ type: 'stock', code: 'GPIQ', quantity: 2000, purchasePrice: 50 }] },
+    { date: '2026-11-06', items: [{ type: 'deposit', code: '', quantity: 0 }, { type: 'stock', code: 'gpiq', quantity: 2500, purchasePrice: 51 }] },
+    { date: '2026-11-09', items: [{ type: 'stock', code: 'GPIQ', quantity: 2650, purchasePrice: 51.048 }] },
+  ] };
+  const st = M.markLedgerStart(OV, 'GPIQ', GM);
+  ok('#MT31 첫 보유 = 첫 매매 전 마지막 기록(같은 날 기록은 매매 뒤라 뺌 · 대소문자 무시) · 해외 원가 = 매입단가 × 수량',
+    st && st.qty === 2500 && near(st.cost, 127500) && st.d === '2026-11-06');
+  const usd = M.markLedgerStart({ accountType: 'overseas', holdingSnapshots: [{ date: '2026-11-06', items: [{ type: 'stock', code: 'GPIQ', quantity: 10, purchasePrice: 50, investAmountUsd: 480 }] }] }, 'GPIQ', GM);
+  const kr = M.markLedgerStart({ accountType: 'portfolio', holdingSnapshots: [{ date: '2026-11-06', items: [{ type: 'stock', code: '069500', quantity: 10, purchasePrice: 30000, investAmount: 0 }] }] }, '069500', GM);
+  ok('#MT32 원가 = 달러 원가(investAmountUsd)가 있으면 그것 · 국내 투자금액 0 이면 매입단가 × 수량',
+    usd.qty === 10 && near(usd.cost, 480) && kr.qty === 10 && near(kr.cost, 300000));
+  const noRec = M.markLedgerStart({ accountType: 'overseas', holdingSnapshots: [] }, 'GPIQ', GM);
+  const noItem = M.markLedgerStart(OV, 'QQQI', GM);
+  ok('#MT33 기록이 없거나 그 종목이 없으면 0주에서 시작 · 매매가 없으면 null',
+    noRec.qty === 0 && noRec.cost === 0 && noItem.qty === 0 && noItem.d === '2026-11-06' && M.markLedgerStart(OV, 'GPIQ', []) === null);
+
+  const v = M.mobileTradeView(null, GM, 54, null, st);
+  const byKey = (d, qty) => v.rows.find((r) => r.d === d && r.qty === qty);
+  const r9 = byKey('2026-11-09', 89), r10 = byKey('2026-11-10', 100), rs = byKey('2026-11-11', 50);
+  ok('#MT34 날짜별 평균단가 — 11/09 매수 뒤 2,650주·평균 = (127,500 + 7,778.3) ÷ 2,650 · 11/10 뒤 2,750주·51.0485',
+    v.mode === 'mark' && r9.qtyAfter === 2650 && near(r9.avgAfter, 135278.3 / 2650) && r10.qtyAfter === 2750 && near(r10.avgAfter, 140383.3 / 2750));
+  ok('#MT35 매도 = 그때 평균(러닝 평균)이 기준단가 · 실현손익 = (매도단가 − 평균) × 수량 · 매도 뒤 평균은 그대로',
+    rs.basisSrc === 'running' && near(rs.basis, 140383.3 / 2750) && near(rs.pnl, (53 - 140383.3 / 2750) * 50) && rs.kind === 'real'
+    && near(rs.cost, 140383.3 / 2750 * 50) && rs.qtyAfter === 2700 && near(rs.avgAfter, 140383.3 / 2750));
+  ok('#MT36 요약 — 실현손익·수익률 · 보유 2,700주 · 지금 평균단가 · 매수 평가손익(현재가 54)',
+    near(v.sum.realized, rs.pnl) && near(v.sum.realizedRate, rs.pnl / rs.cost * 100) && v.sum.holdQty === 2700 && near(v.sum.avgNow, 140383.3 / 2750)
+    && v.sum.sellExcluded === 0 && near(v.sum.buyPnl, 250 * 54 - (7778.3 + 5105)) && v.sum.buyQty === 250);
+  const short = M.mobileTradeView(null, [{ d: '2026-11-11', side: 's', qty: 10, px: 53 }], 54, null, { qty: 0, cost: 0, d: '' });
+  ok('#MT37 보유보다 많이 팔면 「매수 이력 부족」 · 실현손익 없음(지어내지 않음)',
+    short.rows[0].reason === '매수 이력 부족' && short.rows[0].shortfall === 10 && short.rows[0].pnl === null && short.sum.realized === null && short.sum.sellExcluded === 1);
+  const noCost = M.mobileTradeView(null, [{ d: '2026-11-09', side: 'b', qty: 10, px: 50 }, { d: '2026-11-11', side: 's', qty: 5, px: 53 }], 54, null, { qty: 100, cost: 0, d: '2026-11-06' });
+  ok('#MT38 첫 보유의 원가를 모르면 평균·실현손익을 내지 않음(기준단가 없음)',
+    noCost.rows.every((r) => r.avgAfter === null) && noCost.rows.find((r) => r.side === 's').reason === '기준단가 없음' && noCost.sum.avgNow === null);
+  const noPx = M.mobileTradeView(null, [{ d: '2026-11-09', side: 'b', qty: 10, est: 1 }], 54, null, { qty: 100, cost: 5000, d: '2026-11-06' });
+  ok('#MT39 단가 없는 매수(수량 변화 짐작)는 평균 그대로로 본다', noPx.rows[0].qtyAfter === 110 && near(noPx.rows[0].avgAfter, 50));
+  const plain = M.mobileTradeView(null, GM, 54, null, null);
+  ok('#MT40 첫 보유를 모르면(계좌 없음) 전처럼 깃발만 — 평균·실현손익 없음', plain.rows.every((r) => r.avgAfter === null && (r.side === 'b' || r.pnl === null)) && plain.sum.realized === null && plain.sum.holdQty === null);
+  const t = M.taxTradeRows({ ...ROW, sortedEventsWithAvg: ROW.sortedEventsWithAvg.map((x, i) => ({ ...x, runningQty: [60, 100, 100, 70, 60, 65][i], runningBuyAvg: i < 5 ? 7076.8 : 0, buyAvgTrusted: i < 5 })) });
+  ok('#MT41 과표 계산기 줄 = PC 계산기의 러닝 평균·누적 수량 그대로(믿을 수 없는 행은 null)',
+    t[0].qtyAfter === 60 && t[0].avgAfter === 7076.8 && t[2].qtyAfter === 70 && t[4].avgAfter === null && t[4].qtyAfter === 65);
+  const t0 = M.taxTradeRows({ ...ROW, sortedEventsWithAvg: ROW.sortedEventsWithAvg.map((x) => ({ ...x, runningQty: 0, runningBuyAvg: 7000, buyAvgTrusted: true })) });
+  ok('#MT42 다 팔아 0주면 평균단가 없음', t0.every((r) => r.avgAfter === null && r.qtyAfter === 0));
+
+  if (W) {
+    // PC 해외 「매매 계산」 = buildTradeMarks(이 계좌 — 주문내역 사진의 지난 날짜 매매 trades) → markLedgerStocks
+    const PF = { name: '해외', accountType: 'overseas', portfolio: [
+      { id: 'd', type: 'deposit' },
+      { id: 'a', type: 'stock', code: 'GPIQ', name: 'GP 나스닥100 커버드콜', quantity: 2750, currentPrice: 54, investAmountUsd: 140383.3 },
+      { id: 'b', type: 'stock', code: 'SCHD', name: 'SCHD', quantity: 10, currentPrice: 28 },
+    ], holdingSnapshots: [
+      { date: '2026-11-06', items: [{ type: 'stock', code: 'GPIQ', name: 'GP 나스닥100 커버드콜', quantity: 2500, purchasePrice: 51 },
+        { type: 'stock', code: 'QQQI', name: 'NEOS 나스닥100 인컴', quantity: 5, purchasePrice: 50 }] },
+      { date: '2026-11-09', items: [{ type: 'stock', code: 'GPIQ', quantity: 2650, purchasePrice: 135278.3 / 2650 }, { type: 'stock', code: 'QQQI', quantity: 5, purchasePrice: 50 }],
+        trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 150, price: 7778.3 / 150 }] },
+      { date: '2026-11-10', items: [{ type: 'stock', code: 'GPIQ', quantity: 2750, purchasePrice: 140383.3 / 2750 }, { type: 'stock', code: 'QQQI', quantity: 5, purchasePrice: 50 }],
+        trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 100, price: 51.05 }] },
+      { date: '2026-11-12', items: [{ type: 'stock', code: 'GPIQ', quantity: 2750, purchasePrice: 140383.3 / 2750 }],
+        trades: [{ k: 'stock|c:QQQI', side: 'sell', qty: 5, price: 52 }] },
+    ] };
+    const map = W.buildTradeMarks([PF]);
+    const list = M.markLedgerStocks(PF, map, 'USD');
+    const g = list.find((s) => s.key === 'GPIQ'), q = list.find((s) => s.key === 'QQQI');
+    ok('#MT43 PC 해외 매매 계산 — 매매 있는 종목만(표 차례 → 판 종목) · 판 종목 이름은 기록에서',
+      list.map((s) => s.key).join() === 'GPIQ,QQQI' && g.held && !q.held && q.name === 'NEOS 나스닥100 인컴' && g.name === 'GP 나스닥100 커버드콜');
+    const g10 = g.view.rows.find((r) => r.d === '2026-11-10');
+    ok('#MT44 같은 계산(markLedger) — 11/10 뒤 2,750주 · 평균 = 140,383.3 ÷ 2,750 · 지금 평균 · 현재가 = 표 현재가',
+      g.view.mode === 'mark' && g10.qtyAfter === 2750 && near(g10.avgAfter, 140383.3 / 2750) && near(g.view.sum.avgNow, 140383.3 / 2750) && g.view.sum.now === 54);
+    const qs = q.view.rows[0];
+    ok('#MT45 판 종목 실현손익 = (52 − 50) × 5 · 보유 0주', qs.kind === 'real' && near(qs.pnl, 10) && qs.qtyAfter === 0 && q.view.sum.holdQty === 0);
+    ok('#MT46 다른 통화 표시는 고르지 않음 · 계좌 없으면 빈 목록', M.markLedgerStocks(PF, map, 'KRW').length === 0 && M.markLedgerStocks(null, map, 'USD').length === 0);
+  }
+}
+
 console.log('\n── 파트④ 화면 배선 ──');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const MSC = strip(read('src/components/MobileStockChart.tsx')), SH = strip(read('src/components/MobileTradeSheet.tsx')), TM = strip(read('src/components/TradeMarks.tsx'));
 ok('#MT21 종목 차트 = 이 계좌 과표 계산기(taxCalcStocks · buildTaxStockRows — PC와 같은 함수) → mobileTradeView · 국내만',
-  /import \{ taxCalcStocks, buildTaxStockRows \} from '\.\/KrEtfTaxMatrix';/.test(MSC) && /import \{ mobileTradeView, tradeFocusKeys \} from '\.\.\/mobileTrades';/.test(MSC)
+  /import \{ taxCalcStocks, buildTaxStockRows \} from '\.\/KrEtfTaxMatrix';/.test(MSC) && /import \{ mobileTradeView, tradeFocusKeys, markLedgerStart \} from '\.\.\/mobileTrades';/.test(MSC)
   && /const st = acct && market === 'kr' \? taxCalcStocks\(acct\)\.find\(\(s\) => String\(s\.code\) === String\(code\)\) : null;/.test(MSC)
   && /row = st \? buildTaxStockRows\(acct, \[st\], \[\]\)\[0\] \|\| null : null;/.test(MSC)
-  && /return mobileTradeView\(row, tradeMarksFor\(trades, code, market\), price, daily\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
+  && /const mk = tradeMarksFor\(trades, code, market\);/.test(MSC) && /return mobileTradeView\(row, mk, price, daily, row \? null : markLedgerStart\(acct, code, mk\)\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
 ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = 창 먼저(backRef)',
   /onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
   && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \} return false; \};/.test(MSC)
@@ -176,6 +261,32 @@ ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = �
 ok('#MT23 매매 내역 창 = 보여 주기만(서버·저장 없음) · 금액 가리기는 MASK',
   !/fetch\(|localStorage|sessionStorage|saveDriveFile/.test(SH) && /hideAmounts/.test(SH) && /MASK/.test(SH) && /import \{ MASK \} from '\.\.\/mobileView';/.test(SH)
   && !/(['"`])(?:[^'"`\n]*\s)?(?:bg|text|border)-\$\{/.test(SH));
+
+const DST = strip(read('src/components/DividendSummaryTable.tsx')), OTL = strip(read('src/components/OverseasTradeLedger.tsx'));
+ok('#MT47 휴대폰 매매 내역 창 — 줄마다 평균단가(avgAfter) · 펼침 「매매 뒤 보유·평균단가」 · 보유 칸 평균(avgNow) · 계산기 없는 종목도 실현·평가손익 머리',
+  /r\.avgAfter != null && \(/.test(SH) && /평균단가 \{price\(r\.avgAfter\)\}/.test(SH) && /detail\('매매 뒤 평균단가', price\(r\.avgAfter\)\)/.test(SH)
+  && /detail\('매매 뒤 보유', qty\(r\.qtyAfter\)\)/.test(SH) && /sum\.avgNow != null && \{ t: `평균 \$\{price\(sum\.avgNow\)\}` \}/.test(SH)
+  && /const top = sum\.realized != null/.test(SH));
+ok('#MT48 휴대폰 종목 차트 — 매매가 있으면 「매매 내역」 단추(깃발 없이 바로 창)',
+  /const marksAll = useMemo\(\(\) => tradeMarksFor\(trades, code, market\), \[trades, code, market\]\);/.test(MSC)
+  && /marksAll\.length > 0 && \(/.test(MSC) && /aria-label="매매 내역"[^>]*onClick=\{\(\) => \{ setTrade\(\{ m: null \}\); setPop\(null\); \}\}/.test(MSC));
+ok('#MT49 PC 해외 계좌 분배금 현황 「매매 계산」 탭 = OverseasTradeLedger(markLedgerStocks · buildTradeMarks — 휴대폰과 같은 함수)',
+  /import OverseasTradeLedger from '\.\/OverseasTradeLedger';/.test(DST)
+  && /const tradeTabOn = !compact && nonGoldPortfolios\.length === 1 && nonGoldPortfolios\[0\]\?\.accountType === 'overseas';/.test(DST)
+  && /\{activeTab === 'trade' && tradeTabOn && \(/.test(DST) && /<OverseasTradeLedger portfolio=\{nonGoldPortfolios\[0\]\} \/>/.test(DST)
+  && /markLedgerStocks\(portfolio, buildTradeMarks\(\[\{ \.\.\.portfolio, isTest: false \}\]\), 'USD'\)/.test(OTL)
+  && /import \{ markLedgerStocks, TRADE_BASIS_SHORT \} from '\.\.\/mobileTrades';/.test(OTL)
+  && !/fetch\(|localStorage|sessionStorage|saveDriveFile/.test(OTL) && !/(['"`])(?:[^'"`\n]*\s)?(?:bg|text|border)-\$\{/.test(OTL));
+ok('#MT50 PC 계좌 차트 — 해외 계좌도 비교 종목 매입가 점선·매수▲매도▼ = 달러(us)',
+  /compAvgLines\(finalChartData, compStocks, compHoldings, isOverseas \? 'us' : 'kr', leftLevelKeys\)/.test(strip(read('src/components/PortfolioChart.tsx')))
+  && /compTradeDots\(finalChartData, compStocks, compTrades, isOverseas \? 'us' : 'kr'\)/.test(strip(read('src/components/PortfolioChart.tsx'))));
+if (W) {
+  const PF2 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 10, investAmountUsd: 500 }],
+    holdingSnapshots: [{ date: '2026-11-09', items: [{ type: 'stock', code: 'GPIQ', quantity: 10, purchasePrice: 50 }], trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 10, price: 50 }] }] };
+  const h = W.holdingsFor(W.buildHoldings([PF2]), 'GPIQ', 'us'), mk = W.tradeMarksFor(W.buildTradeMarks([PF2]), 'GPIQ', 'us');
+  ok('#MT51 해외 계좌 매입가·매매 표시 = USD(달러 차트에만)', h.length === 1 && near(h[0].avg, 50) && h[0].cur === 'USD' && mk.length === 1 && mk[0].cur === 'USD'
+    && W.tradeMarksFor(W.buildTradeMarks([PF2]), 'GPIQ', 'kr').length === 0);
+}
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-trades — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

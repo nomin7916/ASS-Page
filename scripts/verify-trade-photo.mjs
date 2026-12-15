@@ -147,6 +147,31 @@ if (T && U && S) {
     // 표 수량이 사진 순매매와 다르면 옮기지 않고 더한다
     const p1 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}], ['2026-11-26', 'auto', { tq: 11000 }]], { tq: 11000 });
     eq('#M5 표가 사진과 안 맞으면(11,000) 더하기 → 11,015', [run(p1).moved, live(run(p1).next).quantity], [[], 11015]);
+    // 기록은 아직 첫 수량인데 표만 매매 뒤 수량(오늘 표에서 고침·잔고 사진) → 표에서 멈춘다(2026-12-15 — 전에는 두 번 더해 10,915)
+    const p2 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}]], { tq: 10900 });
+    const o2 = run(p2);
+    eq('#M5b 기록 없이 표만 10,900 → 옮김 · 표 10,900 그대로 · 11/20 기록 10,945', [o2.moved, live(o2.next).quantity, itemAt(o2.next, '2026-11-20').quantity], [[NAME], 10900, 10945]);
+  }
+  // ── #M6 해외 계좌(사용자 사진 2026-12-15 — 키움 거래내역 GPIQ) — 잔고 사진으로 표를 먼저 맞췄으면 옮긴다(달러 원가는 잔고 사진 값 그대로) ──
+  {
+    const GQ = (q, o = {}) => [
+      { id: 'd', type: 'deposit', depositAmount: 9.97, depositAmountKrw: 10 },
+      { id: 'g', type: 'stock', code: 'GPIQ', name: '나스닥 100 코어 프리미엄 인컴', quantity: q, purchasePrice: o.pp ?? 51, currentPrice: 49.68, ...(o.usd !== undefined ? { investAmountUsd: o.usd } : {}) },
+    ];
+    const ov = (liveQ, liveUsd) => ({
+      id: 'o1', name: '해외 6225', accountType: 'overseas', baselineDate: '2026-10-28', preBaselineVerified: false,
+      holdingSnapshots: [['2026-10-28', 'baseline'], ['2026-11-06', 'auto']].map(([date, kind]) => ({ date, kind, items: U.snapshotItemsFromPortfolio(GQ(2500)) })),
+      portfolio: GQ(liveQ, { usd: liveUsd, pp: liveUsd / liveQ }),
+    });
+    const KW = ['매매 | 11-09 | GPIQ | GPIQ | 매수 | 1 | 50.50', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 30 | 51.01', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 30 | 51.13', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 89 | 52.40', '매매 | 11-10 | GPIQ | GPIQ | 매수 | 100 | 51.05'].join('\n');
+    const o6 = run(ov(2750, 141150.78), KW);
+    const g6 = o6.next.portfolio.find(i => i.code === 'GPIQ');
+    eq('#M6 해외 — 표가 이미 2,750(잔고 사진) → 옮김 · 표 수량 2,750 · 달러 원가 $141,150.78 그대로(두 번 더하지 않음)', [o6.applied, o6.moved.length, g6.quantity, g6.investAmountUsd], [2, 1, 2750, 141150.78]);
+    eq('#M7 해외 — 기록: 11/08 2,500 · 11/09 2,650 · 11/10 2,750 · 그날 매매 기록(달러 단가)', [itemAt(o6.next, '2026-11-08', 'GPIQ').quantity, itemAt(o6.next, '2026-11-09', 'GPIQ').quantity, itemAt(o6.next, '2026-11-10', 'GPIQ').quantity,
+      (o6.next.holdingSnapshots.find(s => s.date === '2026-11-10')?.trades || []).map(t => [t.side, t.qty, t.price])], [2500, 2650, 2750, [['buy', 100, 51.05]]]);
+    const o8 = run(ov(2500, 127500), KW);
+    const g8 = o8.next.portfolio.find(i => i.code === 'GPIQ');
+    eq('#M8 해외 — 표가 아직 2,500 이면 더하기 → 2,750 · 달러 원가 + 매수금액(127,500 + 12,914.3)', [o8.moved.length, g8.quantity, g8.investAmountUsd], [0, 2750, 127500 + 50.5 + 1530.3 + 1533.9 + 4663.6 + 5105]);
   }
   // ── #D 그날 표에서 이미 고친 날 ──
   {

@@ -131,14 +131,17 @@ export const planBackdatedTrade = (p: any, args: any): any => {
     if (r15(num(st.items[st.itemIdx].quantity)) === newQty) { stopAt = k; break; }
   }
   // ⚠️ 투자금액 칸에 값이 있을 때만(옛 행은 매입단가 × 수량이라 표에서 수량을 고친 순간 원가가 이미 따라 바뀌었다 → 또 빼면 두 번).
-  let moveAvailable = kind === 'invest' && num(baseItem.investAmount) > 0
+  // 해외(usd, 2026-12-15 — 잔고 사진으로 표를 먼저 맞춘 뒤 거래내역 사진을 넣으면 두 번 더해졌다): 옮기기 허용 ·
+  // 원가는 멈출 기록의 원가가 바로 앞 기록과 같을 때만 함께 옮긴다(costSame — 스냅샷은 매입단가 × 수량이라 수량을 고치면 원가도 이미 따라 바뀐다).
+  const movable = kind === 'usd' || (kind === 'invest' && num(baseItem.investAmount) > 0);
+  let moveAvailable = movable
     && !!liveItem && r15(num(liveItem.quantity)) === newQty && stopAt >= 0;
   // 여러 건을 한꺼번에 옮길 때(주문내역 사진 — src/tradePhoto.ts)는 멈출 기록 날짜를 호출부가 정해 준다
   // (그 종목의 매매 전부를 반영한 수량이 처음 나타난 기록). 그 기록부터는 수량을 안 바꾼다.
   if (args.stopDate) {
     const sd = String(args.stopDate);
     const sIdx = sd === 'live' ? chain.length - 1 : chain.findIndex((st: any) => st.at === 'snap' && st.date >= sd);
-    moveAvailable = kind === 'invest' && sIdx >= 0;
+    moveAvailable = (kind === 'invest' || kind === 'usd') && sIdx >= 0;
     stopAt = moveAvailable ? sIdx : -1;
   }
   const mode = args.mode === 'add' ? 'add' : args.mode === 'move' ? (moveAvailable ? 'move' : 'add') : (moveAvailable ? 'move' : 'add');
@@ -156,7 +159,9 @@ export const planBackdatedTrade = (p: any, args: any): any => {
     if (mode === 'move' && k === stopAt) {
       // 표에서 고친 그 기록부터: 수량은 이미 맞다. 투자금액·예수금은 그때 손대지 않았으면 함께 맞춘다.
       shiftItem = false;
-      shiftCost = !!it && !!prevItem && num(it.investAmount) === num(prevItem.investAmount);
+      shiftCost = !!it && !!prevItem && (kind === 'usd'
+        ? roundAmt(tradeCostOf(it, kind), usd) === roundAmt(tradeCostOf(prevItem, kind), usd)
+        : num(it.investAmount) === num(prevItem.investAmount));
       shiftCash = cash !== null && prevCash !== null && cash === prevCash;
     }
     const op: TradeOp = {

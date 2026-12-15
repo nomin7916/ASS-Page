@@ -1,8 +1,23 @@
 # ASS-Page 작업 로그
 
-> 마지막 작업일: 2026-12-14  
+> 마지막 작업일: 2026-12-15  
 > 브랜치: main  
 > 작업 PC: 집 PC(Windows · CRLF 체크아웃 · 이 worktree는 node_modules 없음 — build 실행 불가)
+
+---
+
+## 2026-12-15 — 해외 계좌 매매: 거래내역 사진의 「종목」 조건 · 날짜별 평균 매수가 · PC 「매매 계산」 탭
+
+- 사용자 요청(키움 해외 거래내역 사진 — 조회 조건 「종목 ▾ 나스닥 100 … GPIQ」, 줄에 종목명 없음): 해외 계좌도 일반 계좌처럼 매수·매도 화살표·
+  날짜별 평균 매수가·매도 계산 · 휴대폰과 PC 모두 · 계좌 차트에 평균 매입·매매 화살표.
+- 사진 읽기: `tradeOcr.ocrFilterStock` — 행에 종목명이 없으면 위 조회 조건의 종목(티커 → 계좌 코드 · 이름 비교 · 없으면 티커)을 모든 줄에.
+- 두 번 더하기 막기: 해외 계좌 사진 매매도 표가 이미 맞으면 「옮기기」(backdatedTrade usd 허용 · 기록 없이 표만 매매 뒤 수량이면 'live'에서 멈춤 — 국내도 같음).
+- 계산: `mobileTrades.markLedger`(이동평균 — 첫 보유 = 첫 매매 전 마지막 기록 `markLedgerStart` · 매도 실현손익 = (매도단가 − 그때 평균)×수량) ·
+  줄마다 `avgAfter`·`qtyAfter`(과표 계산기 종목은 PC runningBuyAvg 그대로).
+- 휴대폰: 「매매 내역」 창 줄마다 평균단가 · 펼침에 매매 뒤 보유·평균단가 · 보유 칸 평균 · 해외도 실현손익 머리 · 차트에 「매매 내역」 단추(목록 아이콘).
+- PC: 해외 계좌 분배금 현황 「매매 계산」 탭(`OverseasTradeLedger` — `markLedgerStocks`, 휴대폰과 같은 함수). 계좌 차트의 비교 종목 매입가 점선·▲▼는
+  이미 해외(USD)로 그리고 있었다(검사로 고정).
+- 검증: verify:trade-ocr #K10b~f · verify:trade-photo #M5b·#M6~#M8 · verify:mobile-trades #MT31~#MT51.
 
 ---
 

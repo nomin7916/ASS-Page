@@ -141,6 +141,26 @@ const head2Of = (t: string): TCol2 | null => {
   for (const [re, c] of HEAD2) if (re.test(w)) return c;
   return null;
 };
+// 머리줄 위 조회 조건 줄의 종목(키움 해외 거래내역 「종목 ▾ | 나스닥 100 … GPIQ」 — 사용자 사진 2026-12-15).
+// 왼쪽 고르기 칸이 「종목」일 때만(「전체」면 옆 칸은 지난번 고른 종목이 흐리게 남아 있을 뿐 — FX3). 끝의 티커(대문자 2~5자) → 이 계좌 종목 코드, 없으면 이름으로.
+// 티커가 이 계좌에 없어도 그 티커를 코드로(해외 종목 코드 = 티커) — 계좌에 없는 종목이면 넣기 단계가 알린다.
+export function ocrFilterStock(lines: OcrLineIn[], cands: { code: string; name: string }[]): { code: string; name: string } | null {
+  for (const row of ocrRows(lines || [])) {
+    const ws = row.flatMap(l => l.text.split(/\s+/).filter(Boolean));
+    const flat = ws.join('');
+    if (!/^종목(선택)?[▼▾vV∨]?/.test(flat) || /전체/.test(flat)) continue;
+    const name = ws.join(' ').replace(/^종목(선택)?[▼▾vV∨]?\s*/, '').split(/\s+/)
+      .filter(w => !DATE_RE.test(w) && !/~|^\d{4}[./-]\d{1,2}/.test(w)).join(' ').trim();
+    if (!/[가-힣A-Za-z]/.test(name)) continue;
+    const tick = ((name.replace(/[\s.…·]/g, '').match(/([A-Z]{2,5})$/) || [])[1]) || '';
+    const byCode = tick ? (cands || []).find(c => String(c.code || '').toUpperCase() === tick) : null;
+    if (byCode) return byCode;
+    const m = matchCand(name, cands || []);
+    if (m) return m;
+    if (tick) return { code: tick, name };
+  }
+  return null;
+}
 function parseOcrTrades2(lines: OcrLineIn[], cands: { code: string; name: string }[], today: string): OcrParsed | null {
   const ts = ptoks(lines || []);
   const heads = ts.filter(k => !k.lnum).map(k => ({ k, c: head2Of(k.t) })).filter(x => x.c) as { k: PTok; c: TCol2 }[];
@@ -154,6 +174,8 @@ function parseOcrTrades2(lines: OcrLineIn[], cands: { code: string; name: string
   const top = band.filter(x => x.k.yc < midY), bot = band.filter(x => x.k.yc >= midY);
   const hb = Math.max(...band.map(x => x.k.y1));
   const body = lines.filter(l => l.y0 > hb - 0.002);
+  const ht = Math.min(...band.map(x => x.k.y0));
+  const fstock = ocrFilterStock(lines.filter(l => l.y1 < ht + 0.002), cands);
   const trades: OcrTrade[] = [];
   const nearOf = (k: Tok, list: { k: PTok; c: TCol2 }[]) => list.reduce((b, x) => (Math.abs(x.k.xc - k.xc) < Math.abs(b.k.xc - k.xc) ? x : b)).c;
   // 날짜 줄 = 거래일자 칸에 있는 날짜만(「55.14」 같은 금액이 짧은 날짜 꼴로 읽혀도 거래를 나누지 않게)
@@ -186,11 +208,11 @@ function parseOcrTrades2(lines: OcrLineIn[], cands: { code: string; name: string
     const date = normTradeDate(dl.text.trim(), today);
     if (!date) flags.push('nodate');
     const nameText = (got.name || []).filter(k => isWordy(k.t)).map(k => k.t).join(' ');
-    const m = nameText ? matchCand(nameText, cands) : null;
+    const m = (nameText ? matchCand(nameText, cands) : null) || (nameText ? null : fstock);
     if (!m) flags.push('noname');
     trades.push({ rawDate: dl.text.trim(), date, code: m ? m.code : '', name: m ? m.name : nameText, side: (sideTok.t === '매수' ? 'buy' : 'sell'), qty, price, conf, flags, src: rows.map(r => r.map(l => l.text).join(' ')).join(' / ') });
   });
-  return { trades, header: true, title: '' };
+  return { trades, header: true, title: fstock ? fstock.name : '' };
 }
 
 // 이름 없는 체결 → 그날(또는 그 앞 4일 — 해외는 한국 날짜가 미국 거래일보다 하루 뒤) 종가와 체결가가 2% 안인 이 계좌 종목이 **하나뿐**이면 그 종목(guess).

@@ -303,13 +303,17 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     const d1 = list[0].date, dn = list[list.length - 1].date;
     const base1 = baseAt(p0, d1);
     const bi = base1.find((it: any) => tradeKeyOf(it) === k);
-    if (!bi || tradeCostKind(accountType, bi) !== 'invest' || !(num(bi.investAmount) > 0)) continue;
+    const ck = bi ? tradeCostKind(accountType, bi) : 'pp';
+    if (!bi || ck === 'pp' || (ck === 'invest' && !(num(bi.investAmount) > 0))) continue;
     const q0 = num(bi.quantity);
     const target = r15(q0 + list.reduce((s, r) => s + signed(r), 0));
     if (target === q0) continue;
     const s = snaps0.find((x: any) => x.date > d1 && r15(qtyOf(x.items, k)) !== r15(q0));
     const live = (p0?.portfolio || []).find((it: any) => tradeKeyOf(it) === k);
-    if (s && s.date > dn && r15(qtyOf(s.items, k)) === target && live && r15(num(live.quantity)) === target) stopFor.set(k, s.date);
+    const liveOk = !!live && r15(num(live.quantity)) === target;
+    if (s && s.date > dn && r15(qtyOf(s.items, k)) === target && liveOk) stopFor.set(k, s.date);
+    // 기록에는 아직 첫 수량 그대로인데 계좌 표만 이미 매매 뒤 수량(잔고 사진·표에서 오늘 고침) → 계좌 표에서 멈춘다(두 번 더하지 않게 — 2026-12-15)
+    else if (!s && liveOk) stopFor.set(k, 'live');
   }
   let p = p0;
   let applied = 0;
