@@ -235,8 +235,16 @@ export const TAX_KIND_LABEL: Record<string, string> = { buy: '매수', sell: '�
 
 // 계산기 줄 — 매매 행(러닝 평균 과표 · 매도 손익) + 그 해 배당 과표가 있는 달의 「배당」 줄. 달별로 묶어 최근 달이 먼저.
 // 일자 없는 행은 맨 위 묶음(ym '').
+// 묶음마다 evRows = 그 달 매매 행(계산기 정렬 그대로) — PC 달 머리 줄과 같은 taxMonthSummary(evRows)로 수량을 낸다
+// (사용자 요청 2026-12-15 「매수매도 수량도 핸드폰과 PC가 일치」).
 export function taxCalcGroups(stockRow: any) {
   const items: any[] = [];
+  const evByYm = new Map<string, any[]>();
+  for (const row of stockRow?.sortedEventsWithAvg || []) {
+    const ymE = ISO.test(String(row?.evt?.date || '')) ? String(row.evt.date).slice(0, 7) : '';
+    if (!evByYm.has(ymE)) evByYm.set(ymE, []);
+    evByYm.get(ymE)!.push(row);
+  }
   for (const row of stockRow?.sortedEventsWithAvg || []) {
     const e = row.evt || {};
     const kind = taxKindOf(e);
@@ -255,6 +263,7 @@ export function taxCalcGroups(stockRow: any) {
     items.push({
       id: `ex:${d.ym}`, kind: 'div', date, ym: d.ym, qty: num(d.monthQty), price: 0,
       ex: num(d.exNum), avg: num(d.avgNum), perShare: num(d.taxBasePerShare), expected: num(d.expected),
+      avgUnknown: !!d.avgUnknown, tbBlank: num(d.tbBlank),
     });
   }
   const map = new Map<string, any[]>();
@@ -272,7 +281,7 @@ export function taxCalcGroups(stockRow: any) {
     const buy = rows.filter(r => r.kind === 'buy').length;
     const sell = rows.filter(r => r.kind === 'sell').length;
     const div = rows.find(r => r.kind === 'div');
-    return { ym, rows, buy, sell, hasDiv: !!div, expected: div ? div.expected : 0 };
+    return { ym, rows, evRows: evByYm.get(ym) || [], buy, sell, hasDiv: !!div, expected: div ? div.expected : 0 };
   });
 }
 
@@ -281,12 +290,25 @@ export function taxGroupLabel(ym: string): string {
   return `${Number(ym.slice(0, 4))}.${ym.slice(5, 7)}`;
 }
 
-export function taxGroupSummary(g: any): string {
+// sm = taxMonthSummary(g.evRows) — 주면 PC 머리 줄과 같은 수량(매수 ○주 · 매도 ○주), 없으면 행 수. q = 수량 글(금액 가리기면 화면이 가린 글을 준다).
+const qtyText = (n: number) => `${Number(n || 0).toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주`;
+export function taxGroupSummary(g: any, sm?: any, q: (n: number) => string = qtyText): string {
   const parts: string[] = [];
-  if (g.buy) parts.push(`매수 ${g.buy}`);
-  if (g.sell) parts.push(`매도 ${g.sell}`);
+  if (sm) {
+    if (num(sm.buyQty) > 0) parts.push(`매수 ${q(num(sm.buyQty))}`);
+    if (num(sm.sellQty) > 0) parts.push(`매도 ${q(num(sm.sellQty))}`);
+  } else {
+    if (g.buy) parts.push(`매수 ${g.buy}`);
+    if (g.sell) parts.push(`매도 ${g.sell}`);
+  }
   if (g.hasDiv) parts.push('배당');
   return parts.join(' · ');
+}
+
+// 둘째 줄 — PC 머리 줄의 「N건 · 보유 ○주」(그 달 마지막 행까지의 누적 보유). 매매 행이 없거나 일자 없는 묶음은 ''.
+export function taxGroupHold(g: any, sm: any, q: (n: number) => string = qtyText): string {
+  if (!g?.ym || !sm || !(num(sm.count) > 0)) return '';
+  return `${num(sm.count)}건 · 보유 ${q(num(sm.endQty))}`;
 }
 
 // 행 넣기·고치기 칸 — 매매 행과 같은 모양(PC 「행 추가」·applyTaxCalcPaste: change 부호 · 매수 purchasePrice · 매도 sellPrice · taxBasePrice)

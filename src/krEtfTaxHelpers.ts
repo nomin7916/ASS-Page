@@ -79,6 +79,11 @@ export function computeRunningAvgPurchaseSnapshots(events) {
 // ⚠️ 같은 날짜면 앵커가 그날 매매보다 **먼저** 적용된다 — 앵커는 배당락 시점(그날 장 시작 전
 //    확정된 과표기준가) 기준이고 배당락일 매수는 그 배당의 권리가 없기 때문이다. 이 순서라야
 //    반환 배열의 날짜 오름차순이 유지되어, 호출부의 `else break` 스캔이 성립한다.
+// ⚠️ 과표기준가가 빈 매수(0 — 주문내역 사진·휴대폰 행 넣기는 과표를 비워 둔다)는 **평균에 넣지 않는다**
+//    (사용자 신고 2026-12-15: 빈 과표 9건이 0원으로 들어가 평균 과표 10,260 → 3,900, 예상 과세 70,171,676원이
+//    분배금보다 컸다). 수량(qty)은 늘리되 평균의 무게(known = 과표를 아는 수량)에는 넣지 않는다 —
+//    계산기 매수 평균이 매입단가 빈 행을 빼는 것과 같은 규칙. 매도는 known을 보유 비율대로 줄인다.
+//    과표를 모두 알면 known === qty라 결과가 종전과 같다. 앵커(실제 과세 역산)는 보유 전체의 값이라 known = qty.
 export function computeRunningAvgSnapshots(events, anchors?) {
   const valid = (events || [])
     .filter(e => /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && safeNum(e.change) !== 0)
@@ -89,6 +94,7 @@ export function computeRunningAvgSnapshots(events, anchors?) {
     .sort((a, b) => a.date.localeCompare(b.date));
   let qty = 0;
   let avg = 0;
+  let known = 0;
   let ai = 0;
   const out: any[] = [];
   // date === null 이면 남은 앵커를 전부 흘려보낸다(마지막 이벤트 이후 날짜의 앵커 — 실데이터의
@@ -96,6 +102,7 @@ export function computeRunningAvgSnapshots(events, anchors?) {
   const flushAnchorsTo = (date) => {
     while (ai < anchorList.length && (date == null || anchorList[ai].date <= date)) {
       avg = anchorList[ai].value;
+      known = qty;
       out.push({ id: `__anchor:${anchorList[ai].date}`, date: anchorList[ai].date, qty, avgPrice: avg, anchored: true });
       ai++;
     }
@@ -104,11 +111,17 @@ export function computeRunningAvgSnapshots(events, anchors?) {
     flushAnchorsTo(e.date);
     const change = safeNum(e.change);
     if (change > 0) {
-      const newQty = qty + change;
-      avg = newQty > 0 ? (qty * avg + change * safeNum(e.taxBasePrice)) / newQty : 0;
-      qty = newQty;
+      const tb = safeNum(e.taxBasePrice);
+      if (tb > 0) {
+        const nk = known + change;
+        avg = nk > 0 ? (known * avg + change * tb) / nk : 0;
+        known = nk;
+      }
+      qty = qty + change;
     } else {
-      qty = Math.max(0, qty + change);
+      const newQty = Math.max(0, qty + change);
+      known = known >= qty ? newQty : (qty > 0 ? (known * newQty) / qty : 0);
+      qty = newQty;
     }
     out.push({ id: e.id, date: e.date, qty, avgPrice: avg });
   }

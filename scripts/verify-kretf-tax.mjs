@@ -1087,11 +1087,15 @@ function computeRunningAvgSnapshotsA(events, anchors) {
     .filter(a => /^\d{4}-\d{2}-\d{2}$/.test(String(a?.date || '')) && safeNumH(a?.value) > 0)
     .map(a => ({ date: String(a.date), value: safeNumH(a.value) }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  let qty = 0, avg = 0, ai = 0;
+  let qty = 0;
+  let avg = 0;
+  let known = 0;
+  let ai = 0;
   const out = [];
   const flushAnchorsTo = (date) => {
     while (ai < anchorList.length && (date == null || anchorList[ai].date <= date)) {
       avg = anchorList[ai].value;
+      known = qty;
       out.push({ id: `__anchor:${anchorList[ai].date}`, date: anchorList[ai].date, qty, avgPrice: avg, anchored: true });
       ai++;
     }
@@ -1100,11 +1104,17 @@ function computeRunningAvgSnapshotsA(events, anchors) {
     flushAnchorsTo(e.date);
     const change = safeNumH(e.change);
     if (change > 0) {
-      const newQty = qty + change;
-      avg = newQty > 0 ? (qty * avg + change * safeNumH(e.taxBasePrice)) / newQty : 0;
-      qty = newQty;
+      const tb = safeNumH(e.taxBasePrice);
+      if (tb > 0) {
+        const nk = known + change;
+        avg = nk > 0 ? (known * avg + change * tb) / nk : 0;
+        known = nk;
+      }
+      qty = qty + change;
     } else {
-      qty = Math.max(0, qty + change);
+      const newQty = Math.max(0, qty + change);
+      known = known >= qty ? newQty : (qty > 0 ? (known * newQty) / qty : 0);
+      qty = newQty;
     }
     out.push({ id: e.id, date: e.date, qty, avgPrice: avg });
   }
@@ -1797,15 +1807,59 @@ it('#170c 배당락일 표가 있어도 그 달 앵커(실제 과세 역산 — 
   expectApprox(computeMonthlyAvgForGridA(evts, ['2026-09'], undefined, ex)['2026-09'], 9900, 0.001, '앵커 없으면 배당락 전날 평균');
 });
 
-it('#G25c 미러 드리프트 — exCutOf·computeMonthlyAvgForGrid·computeMonthlyQtyForGrid 본문이 src와 같다 · 두 호출부가 배당락일 표를 넘긴다', () => {
-  const pairs = [['exCutOf', 'exCutOf'], ['computeMonthlyAvgForGrid', 'computeMonthlyAvgForGridA'], ['computeMonthlyQtyForGrid', 'computeMonthlyQtyForGridA']];
+it('#G25c 미러 드리프트 — exCutOf·computeMonthlyAvgForGrid·computeMonthlyQtyForGrid·computeRunningAvgSnapshots 본문이 src와 같다 · 두 호출부가 배당락일 표를 넘긴다', () => {
+  const pairs = [['exCutOf', 'exCutOf'], ['computeMonthlyAvgForGrid', 'computeMonthlyAvgForGridA'], ['computeMonthlyQtyForGrid', 'computeMonthlyQtyForGridA'], ['computeRunningAvgSnapshots', 'computeRunningAvgSnapshotsA']];
   for (const [src, mir] of pairs) {
-    const a = normFn(sliceBlock(HL, `export function ${src}(`, '\n}')).replace(/^function \w+\(/, 'function F(').replace(/\?/g, '').replace(/: Record<string, number>/g, '').replace(/computeRunningAvgSnapshots\(/g, 'SNAP(');
-    const b = normFn(sliceBlock(SELF, `function ${mir}(`, '\n}')).replace(/^function \w+\(/, 'function F(').replace(/\?/g, '').replace(/computeRunningAvgSnapshotsA\(/g, 'SNAP(');
+    const a = normFn(sliceBlock(HL, `export function ${src}(`, '\n}')).replace(/^function \w+\(/, 'function F(').replace(/\?/g, '').replace(/: Record<string, number>/g, '').replace(/const out\[\] = /g, 'const out = ').replace(/computeRunningAvgSnapshots\(/g, 'SNAP(');
+    const b = normFn(sliceBlock(SELF, `function ${mir}(`, '\n}')).replace(/^function \w+\(/, 'function F(').replace(/\?/g, '').replace(/computeRunningAvgSnapshotsA\(/g, 'SNAP(').replace(/compareTaxEventsH\b/g, 'compareTaxEvents');
     expectEq(b, a, `${src} 드리프트`);
   }
   ok(/computeMonthlyQtyForGrid\(events, monthYms, exDateMap\)/.test(MX), '수량 그리드에 전달');
   ok(/computeMonthlyAvgForGrid\(events, \[ym\], anchors, portfolio\?\.dividendExDate\?\.\[code\]\)/.test(HL), '분배금 표(조정 제안)도 같은 기준');
+});
+
+it('#TB1 과표기준가가 빈 매수는 평균 과표에 넣지 않는다(사용자 신고 2026-12-15 — 빈 과표 9건이 0원으로 들어가 평균 10,260 → 3,900)', () => {
+  const evts = [
+    { id: 'a', date: '2026-07-01', change: 1000, taxBasePrice: 10000 },
+    { id: 'b', date: '2026-08-01', change: 1000, taxBasePrice: 0 },
+    { id: 'c', date: '2026-08-05', change: 500, taxBasePrice: '' },
+  ];
+  const s1 = computeRunningAvgSnapshotsA(evts);
+  expectApprox(s1[s1.length - 1].avgPrice, 10000, 1e-9, '빈 과표 매수 뒤에도 평균은 아는 값');
+  expectEq(s1[s1.length - 1].qty, 2500, '수량은 늘어난다');
+  const s2 = computeRunningAvgSnapshotsA([...evts, { id: 'd', date: '2026-09-01', change: 1000, taxBasePrice: 11000 }]);
+  expectApprox(s2[s2.length - 1].avgPrice, 10500, 1e-9, '다음 아는 과표는 아는 수량(1000)끼리만 가중');
+  // 과표를 모두 알면 종전 식과 같다
+  const all = [
+    { id: 'a', date: '2026-07-01', change: 1000, taxBasePrice: 10000 },
+    { id: 'b', date: '2026-07-10', change: -400, sellPrice: 10100 },
+    { id: 'c', date: '2026-08-01', change: 600, taxBasePrice: 10600 },
+  ];
+  const s3 = computeRunningAvgSnapshotsA(all);
+  expectApprox(s3[s3.length - 1].avgPrice, (600 * 10000 + 600 * 10600) / 1200, 1e-9, '모두 알면 종전과 같음');
+});
+
+it('#TB2 빈 과표가 섞인 보유를 팔면 아는 수량은 보유 비율대로 줄고, 앵커는 보유 전체를 아는 값으로 만든다', () => {
+  const evts = [
+    { id: 'a', date: '2026-07-01', change: 1000, taxBasePrice: 10000 },
+    { id: 'b', date: '2026-07-02', change: 1000, taxBasePrice: 0 },
+    { id: 'c', date: '2026-07-03', change: -1000, sellPrice: 10000 },
+    { id: 'd', date: '2026-07-04', change: 500, taxBasePrice: 11000 },
+  ];
+  // 팔고 나면 아는 수량 500(보유 1000 × 1/2) → (500×10000 + 500×11000)/1000
+  const s1 = computeRunningAvgSnapshotsA(evts);
+  expectApprox(s1[s1.length - 1].avgPrice, 10500, 1e-9, '아는 수량 비례 감소');
+  const s2 = computeRunningAvgSnapshotsA(evts, [{ date: '2026-07-03', value: 10200 }]);
+  // 앵커(07-03, 그날 매매보다 먼저) 뒤 보유 2000 전체를 앎 → 매도 1000 → 아는 1000 → (1000×10200 + 500×11000)/1500
+  expectApprox(s2[s2.length - 1].avgPrice, (1000 * 10200 + 500 * 11000) / 1500, 1e-9, '앵커 뒤엔 보유 전체가 아는 수량');
+});
+
+it('#TB3 계산기 행 러닝 평균·달 셀도 같은 규칙 — 빈 과표 매수 건수(tbBlank)와 평균을 모를 때(avgUnknown) 예상 과세 0', () => {
+  ok(/let runQty = 0, runAvg = 0, runKnown = 0;/.test(MX), 'buildSortedEventsWithAvg가 아는 수량(runKnown)으로 가중');
+  ok(/if \(tb > 0\) \{\s*const nk = runKnown \+ change;/.test(MX), '빈 과표 매수는 평균에 넣지 않음(계산기 행)');
+  ok(/const taxBasePerShare = avgUnknown \? 0 : exNum - avgNum;/.test(MX), '평균을 모르면 과세 과표 0');
+  ok(/avgUnknown, tbBlank,/.test(MX), '달 셀에 avgUnknown·tbBlank');
+  ok(/과표 빈칸 \{d\.tbBlank\}건/.test(MX) && /평균 과표 필요/.test(MX), 'PC 달 칸 표시');
 });
 
 // ─── 결과 출력 ────────────────────────────────────────────────────────────────

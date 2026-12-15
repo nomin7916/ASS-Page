@@ -11,6 +11,7 @@ import {
 } from './DividendSummaryTable';
 import { taxCalcStocks, buildTaxStockRows, taxPrevQty, taxExpectedTotals } from './KrEtfTaxMatrix';
 import { TAX_CALC_TYPES } from '../taxCalcPaste';
+import { taxMonthSummary } from '../taxCalcMonths';
 import { dividendPastYears, resolveDividendViewYear } from '../dividendYear';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { generateId } from '../utils';
@@ -18,7 +19,7 @@ import { MASK, fmtWon, fmtUsd, fmtQty } from '../mobileView';
 import {
   DIV_TABS, DIV_TONE_LABEL, TAX_KIND_LABEL, divColors, taxAccountChips, divShowMonths, barHeights, pctOf,
   divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, parseAmountInput, amountText,
-  taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxFormOf, taxFormOk, taxEventOf,
+  taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxGroupHold, taxFormOf, taxFormOk, taxEventOf,
   taxEventsWith, taxEventsWithout, taxMonthYms, parseExInput, mdOf,
 } from '../mobileDividend';
 
@@ -578,12 +579,18 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
             {groups.length === 0 && <div style={{ padding: '28px 20px', textAlign: 'center', color: C.sub, fontSize: 14 }}>매매 기록 없음</div>}
             {groups.map((g, gi) => {
               const open = calcOpen[g.ym] ?? gi < 2;
+              const sm = taxMonthSummary(g.evRows);
+              const qn = (n) => `${Q(n)}주`;
+              const hold = taxGroupHold(g, sm, qn);
               return (
                 <div key={g.ym || 'none'} style={{ borderBottom: `1px solid ${C.line}` }}>
                   <button type="button" aria-expanded={open} onClick={() => setCalcOpen(o => ({ ...o, [g.ym]: !open }))}
                     style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '0 20px', minHeight: 52, background: open ? C.head : 'transparent', textAlign: 'left' }}>
                     <span style={{ flex: 'none', minWidth: 64, fontSize: 15.5, fontWeight: 700 }}>{taxGroupLabel(g.ym)}</span>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: C.sub, ...ELLIPSIS }}>{taxGroupSummary(g)}</span>
+                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, padding: '7px 0' }}>
+                      <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{taxGroupSummary(g, sm, qn)}</span>
+                      {hold && <span style={{ fontSize: 12, color: C.sub, opacity: 0.8, ...ELLIPSIS }}>{hold}</span>}
+                    </span>
                     {g.expected > 0 && <span style={{ flex: 'none', fontSize: 13.5, fontWeight: 600, color: DC.tax }}>{W(g.expected)}원</span>}
                     <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: open ? 'rotate(180deg)' : 'none' }} />
                   </button>
@@ -599,12 +606,12 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
                             </span>
                             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                               <span style={{ fontSize: 14.5, ...ELLIPSIS }}>{isDiv ? `${Q(r.qty)}주` : `${Q(r.qty)}주 × ${P(r.price)}`}</span>
-                              <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{isDiv ? `배당 과표 ${P(r.ex)}` : `과표 ${P(r.taxBase)}`}</span>
+                              <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{isDiv ? `배당 과표 ${P(r.ex)}` : `과표 ${P(r.taxBase)}`}{isDiv && r.tbBlank > 0 && <span style={{ color: DC.plan }}>{` · 과표 빈칸 ${r.tbBlank}건`}</span>}</span>
                             </span>
                             <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
                               <span style={{ fontSize: 12, color: C.sub }}>{isDiv ? '예상 과세' : r.kind === 'sell' && r.profit != null ? '손익' : '평균 과표'}</span>
                               {isDiv
-                                ? <span style={{ fontSize: 14.5, fontWeight: 600, color: DC.tax }}>{r.expected > 0 ? `${W(r.expected)}원` : '-'}</span>
+                                ? <span style={{ fontSize: r.avgUnknown ? 12.5 : 14.5, fontWeight: 600, color: r.avgUnknown ? C.sub : DC.tax }}>{r.avgUnknown ? '평균 과표 필요' : r.expected > 0 ? `${W(r.expected)}원` : '-'}</span>
                                 : r.kind === 'sell' && r.profit != null
                                   ? <span style={{ fontSize: 14.5, fontWeight: 600, color: r.profit >= 0 ? C.up : C.down }}>{hideAmounts ? MASK : `${r.profit >= 0 ? '+' : ''}${fmtWon(r.profit)}`}</span>
                                   : <span style={{ fontSize: 14.5, fontWeight: 600 }}>{P(r.avgAfter)}</span>}

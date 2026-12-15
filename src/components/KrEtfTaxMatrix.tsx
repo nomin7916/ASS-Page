@@ -217,7 +217,8 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
     //    `buildLofoLotSeries`의 `undatedTrade`와 **같은 판정**이라야 두 경로가 함께 폴백한다 —
     //    한쪽만 고치면 LOFO는 막히는데 러닝 평균 폴백이 같은 오염값을 그대로 내보낸다.
     const undatedTrade = (events || []).some(e => safeNum(e.change) !== 0 && !ISO_DATE.test(String(e.date || '')));
-    let runQty = 0, runAvg = 0;
+    // runKnown = 과표를 아는 수량(평균 과표의 무게) — 과표 빈 매수는 평균에 넣지 않는다(krEtfTaxHelpers.computeRunningAvgSnapshots와 같은 규칙).
+    let runQty = 0, runAvg = 0, runKnown = 0;
     let buyQty = 0, buyAvg = 0;
     // ⚠️ 신뢰도는 **그 행 시점까지**로 판정한다. 전체 이벤트 기준(buyExcludedCount === 0)으로 재면
     //    매도보다 **뒤에 있는** 불완전 매수 행 1건이 그 매도의 완전한 러닝 평균을 폐기시켜
@@ -227,13 +228,18 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
     const withAvg = valid.map(evt => {
       while (anchorIdx < anchorList.length && anchorList[anchorIdx].date <= String(evt.date || '')) {
         runAvg = anchorList[anchorIdx].value;
+        runKnown = runQty;
         anchorIdx++;
       }
       const change = safeNum(evt.change);
       if (change > 0) {
-        const newQty = runQty + change;
-        runAvg = newQty > 0 ? (runQty * runAvg + change * safeNum(evt.taxBasePrice)) / newQty : 0;
-        runQty = newQty;
+        const tb = safeNum(evt.taxBasePrice);
+        if (tb > 0) {
+          const nk = runKnown + change;
+          runAvg = nk > 0 ? (runKnown * runAvg + change * tb) / nk : 0;
+          runKnown = nk;
+        }
+        runQty = runQty + change;
         // 매입단가가 빈 매수 행은 평균에 넣지 않는다(0원 매수로 평균이 무너진다). 그런 행이 있으면
         // 그 시점부터 러닝 평균은 '부분 평균'이라 excludedSeen을 세워 이후 행의 기준단가로 채택하지 않는다.
         const pp = safeNum(evt.purchasePrice);
@@ -245,7 +251,9 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
           excludedSeen = true;
         }
       } else if (change < 0) {
-        runQty = Math.max(0, runQty + change);
+        const newQty = Math.max(0, runQty + change);
+        runKnown = runKnown >= runQty ? newQty : (runQty > 0 ? (runKnown * newQty) / runQty : 0);
+        runQty = newQty;
         buyQty = Math.max(0, buyQty + change);
       }
       return { evt, runningAvg: runAvg, runningQty: runQty, runningBuyAvg: buyAvg, buyAvgTrusted: !excludedSeen };
@@ -407,6 +415,10 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
       shortfallRows: sellRowsAll.filter(r => r.basis.shortfallQty > 0).length,
     };
     const currentQty = cleanNum(stock.quantity || 0);
+    // 과표기준가가 빈 매수 행(평균 과표에 넣지 않는다 — computeRunningAvgSnapshots) — 달마다 그 달 평균에 빠진 건수를 센다.
+    const tbBlankDates = (events || [])
+      .filter(e => ISO_DATE.test(String(e.date || '')) && safeNum(e.change) > 0 && !(safeNum(e.taxBasePrice) > 0))
+      .map(e => String(e.date));
     const monthData = monthYms.map(ym => {
       const exVal = exTaxBase[ym];
       const manualAvgVal = avgTaxBase[ym] !== undefined ? avgTaxBase[ym] : undefined;
@@ -414,9 +426,18 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
       const avgVal = manualAvgVal !== undefined ? manualAvgVal : computedAvgVal;
       const exNum = safeNum(exVal);
       const avgNum = safeNum(avgVal);
-      const taxBasePerShare = exNum - avgNum;
+      // ⚠️ 평균 과표를 모르면(0) 예상 과세를 내지 않는다 — 배당 과표 전체(1만 원대) × 수량이 '과세'로 나와
+      //    분배금보다 큰 값이 된다(사용자 신고 2026-12-15).
+      const avgUnknown = exNum > 0 && !(avgNum > 0);
+      const taxBasePerShare = avgUnknown ? 0 : exNum - avgNum;
       const monthQty = hasQtyEvents ? (computedQtyMap[ym] ?? 0) : currentQty;
       const expected = Math.max(0, taxBasePerShare) * monthQty;
+      // 그 달 평균(배당락 전날 장 마감 · 마지막 앵커 뒤)에 들어갈 자리였던 과표 빈 매수 건수
+      const monthEnd = monthEndOfYm(ym);
+      const cut = exCutOf(exDateMap, ym);
+      const lastAnchor = anchors.filter(a => a.date <= monthEnd).reduce((m, a) => (a.date > m ? a.date : m), '');
+      const tbBlank = manualAvgVal !== undefined ? 0 : tbBlankDates
+        .filter(dt => dt <= monthEnd && (!cut || dt < cut) && (!lastAnchor || dt >= lastAnchor)).length;
       // ── 실제 과세금 관측 → 평균 과표 조정 ────────────────────────────────
       const adj = (avgTaxBaseAdj || {})[ym];
       const obs = resolveActualTaxObservation(portfolio, stock.code, ym);
@@ -437,7 +458,7 @@ export function buildTaxStockRows(portfolio, krStocks, monthYms) {
       const showSuggest = !!suggest && suggest.needed
         && !(adjApplied && Math.abs(safeNum(adj.value) - suggest.value) < 0.005);
       return {
-        ym, exVal, manualAvgVal, computedAvgVal, avgVal, exNum, avgNum, taxBasePerShare, expected, monthQty, exCut: exCutOf(exDateMap, ym),
+        ym, exVal, manualAvgVal, computedAvgVal, avgVal, exNum, avgNum, taxBasePerShare, expected, monthQty, exCut: cut, avgUnknown, tbBlank,
         adj, adjApplied, obs, suggest, showSuggest, anchorDate,
         // ⚠️ 수동 평균 과표는 자동값(앵커 반영)보다 우선하므로, 그대로 두면 조정을 적용해도
         //    화면 값이 1원도 바뀌지 않는데 배지만 '조정됨'이 된다 → 적용 시 함께 지운다.
@@ -1145,12 +1166,23 @@ export default function KrEtfTaxMatrix({
                             <br />→ {d.suggest.kind === 'lowerBound' ? '≥' : ''}{fmtTaxBase(d.suggest.value)} 적용
                           </button>
                         )}
-                        <div className="text-[9px] text-sky-300 tabular-nums text-right px-0.5" title="과세 과표 = 배당 과표 − 평균 과표 (1주당)">
-                          과세 {fmtTaxBase(d.taxBasePerShare)}
-                        </div>
-                        <div className="text-[10px] text-emerald-400 tabular-nums text-right px-0.5 font-medium" title="예상 과세 = max(0, 과세 과표) × 보유 주식수">
-                          예상 {formatCurrency(d.expected)}
-                        </div>
+                        {d.tbBlank > 0 && (
+                          <div className="text-[8px] text-amber-400/90 text-right px-0.5 leading-tight" title={'과표기준가가 빈 매수 ' + d.tbBlank + '건은 평균 과표에 넣지 않았습니다(0원으로 넣으면 평균이 무너집니다).\n매매 행의 과표 칸을 채우면 그 값으로 다시 계산합니다.'}>
+                            과표 빈칸 {d.tbBlank}건
+                          </div>
+                        )}
+                        {d.avgUnknown ? (
+                          <div className="text-[9px] text-gray-500 text-right px-0.5" title="평균 과표를 몰라 예상 과세를 계산하지 않았습니다">평균 과표 필요</div>
+                        ) : (
+                          <>
+                            <div className="text-[9px] text-sky-300 tabular-nums text-right px-0.5" title="과세 과표 = 배당 과표 − 평균 과표 (1주당)">
+                              과세 {fmtTaxBase(d.taxBasePerShare)}
+                            </div>
+                            <div className="text-[10px] text-emerald-400 tabular-nums text-right px-0.5 font-medium" title="예상 과세 = max(0, 과세 과표) × 보유 주식수">
+                              예상 {formatCurrency(d.expected)}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </td>
                   ))}

@@ -87,6 +87,28 @@ if (M) {
   ok('#X8 바꾸기 = 같은 id면 그 자리 · 아니면 끝에 · 지우기', M.taxEventsWith([{ id: 'a' }, { id: 'b' }], { id: 'a', x: 1 })[0].x === 1 && M.taxEventsWith([{ id: 'a' }], { id: 'c' }).length === 2 && M.taxEventsWithout([{ id: 'a' }, { id: 'b' }], 'a').length === 1);
   ok('#X9 행 넣기는 날짜·수량이 있어야', !M.taxFormOk({ side: 'buy', date: '', qty: '1' }) && !M.taxFormOk({ side: 'buy', date: '2026-01-01', qty: '0' }) && M.taxFormOk({ side: 'buy', date: '2026-01-01', qty: '1' }));
   ok('#X10 배당 과표 칸 = 0 이하·빈칸은 지움(null)', M.parseExInput('') === null && M.parseExInput('0') === null && M.parseExInput('10,250') === 10250);
+  // 사용자 요청 2026-12-15 「매수매도 수량도 핸드폰과 PC가 일치」 — 묶음의 evRows를 PC 머리 줄과 같은 taxMonthSummary로
+  let TM = null;
+  try { TM = await import(pathToFileURL(join(ROOT, 'src/taxCalcMonths.ts')).href); } catch { TM = null; }
+  const row2 = {
+    stock: { code: '0177R0', name: 'T' }, currentQty: 10976,
+    sortedEventsWithAvg: [
+      { evt: { id: 'a', date: '2026-11-02', change: 10, taxBasePrice: 0 }, runningAvg: 10259.78, runningQty: 4312 },
+      { evt: { id: 'b', date: '2026-11-05', change: 403, taxBasePrice: 0 }, runningAvg: 10259.78, runningQty: 4715 },
+      { evt: { id: 'c', date: '2026-11-24', change: -50, sellPrice: 10500 }, runningAvg: 10259.78, runningQty: 4665, realized: { profit: 1200 } },
+    ],
+    monthData: M.taxMonthYms(2026).map(ym => ({ ym, exNum: ym === '2026-11' ? 10266.37 : 0, avgNum: 10259.78, monthQty: 4715, taxBasePerShare: 6.59, expected: ym === '2026-11' ? 31072 : 0, anchorDate: ym === '2026-11' ? '2026-11-12' : '', tbBlank: ym === '2026-11' ? 2 : 0, avgUnknown: false })),
+  };
+  const g2 = M.taxCalcGroups(row2).find(g => g.ym === '2026-11');
+  ok('#X11 묶음 evRows = 그 달 매매 행(계산기 정렬 그대로 · 배당 줄 빼고)', g2 && g2.evRows.map(r => r.evt.id).join() === 'a,b,c');
+  if (TM) {
+    const sm = TM.taxMonthSummary(g2.evRows);
+    ok('#X12 휴대폰 머리 줄 = PC taxMonthSummary 수량(매수 413주 · 매도 50주 · 보유 4,665주)', sm.buyQty === 413 && sm.sellQty === 50 && sm.endQty === 4665 && sm.count === 3
+      && M.taxGroupSummary(g2, sm) === '매수 413주 · 매도 50주 · 배당' && M.taxGroupHold(g2, sm) === '3건 · 보유 4,665주');
+    ok('#X13 수량 글은 화면이 넘긴 글(금액 가리기)', M.taxGroupSummary(g2, sm, () => '••••주') === '매수 ••••주 · 매도 ••••주 · 배당' && M.taxGroupHold({ ym: '' }, sm) === '');
+  } else ok('#X12 taxCalcMonths.ts 를 불러오지 못함', false);
+  const dv = g2.rows.find(r => r.kind === 'div');
+  ok('#X14 배당 줄에 과표 빈칸 건수·평균 모름 표시가 따라온다(PC 달 셀 monthData 그대로)', dv.tbBlank === 2 && dv.avgUnknown === false);
 }
 
 console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ──');
@@ -110,6 +132,9 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   ok('#W4 휴대폰 뒤로 가기 = 창 → 계산기 → 계좌 화면 → 분배금(전체) → 대시보드',
     /if \(divBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState/.test(mv) && /divPushedRef\.current = false; setDivOpen\(false\); return;/.test(mv)
     && /if \(backRef\) backRef\.current = \(\) => \{ if \(sheet\) \{ setSheet\(null\); return true; \} if \(calcCode\) \{ setCalcCode\(''\); return true; \} if \(acct !== 'all'\) \{ setAcct\('all'\); return true; \} return false; \};/.test(md));
+  ok('#W5b 계산기 달 머리 줄 = PC와 같은 taxMonthSummary(휴대폰 evRows · PC g.rows)',
+    /^import \{ taxMonthSummary \} from '\.\.\/taxCalcMonths';$/m.test(md) && /const sm = taxMonthSummary\(g\.evRows\);/.test(md)
+    && /taxGroupSummary\(g, sm, qn\)/.test(md) && /const sm = taxMonthSummary\(g\.rows\);/.test(ktm));
   ok('#W5 import = MobileDividend·ErrorBoundary 선언이 MobileView에 있다',
     /^import MobileDividend from '\.\/MobileDividend';$/m.test(mv) && /^import ErrorBoundary from '\.\/ErrorBoundary';$/m.test(mv));
   ok('#W6 숫자 = PC 함수 그대로(분배금 현황 7 · 과표 계산기 4)',
