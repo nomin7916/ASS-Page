@@ -263,6 +263,16 @@ export function fmtUsd(n: unknown): string {
   return (v < 0 ? '-$' : '$') + FMT_USD.format(Math.abs(v));
 }
 
+// 달러 금액 눈금(K·M) — 해외 계좌 「수익률」 차트의 평가자산·투자원금 칸(억·만 눈금의 달러판).
+export function fmtUsdShort(n: unknown): string {
+  const v = num(n);
+  const a = Math.abs(v);
+  const s = v < 0 ? '-$' : '$';
+  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(a >= 1e8 ? 0 : a >= 1e7 ? 1 : 2)}M`;
+  if (a >= 1e3) return `${s}${(a / 1e3).toFixed(a >= 1e5 ? 0 : 1)}K`;
+  return `${s}${Math.round(a)}`;
+}
+
 export function fmtQty(n: unknown): string {
   return FMT_QTY.format(num(n));
 }

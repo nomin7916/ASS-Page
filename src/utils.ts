@@ -1818,6 +1818,55 @@ export const buildIndexRates = (rows, marketIndices) => {
   return out;
 };
 
+// 휴대폰 계좌 「수익률」 차트의 행(사용자 요청 2026-12-15) — 재료는 PC 계좌 차트와 **같은 행**(App buildAcctChart = finalChartData의 몸통)이고,
+// 여기서는 고른 기간으로 잘라 PC finalChartData와 같은 규칙으로 다시 0% 맞춤만 한다:
+//   나의 수익률 = 누적 TWR(twrByDate, 기록일이 아닌 날은 직전 기록일 값 이월)을 기간 안 첫 평가액>0 행 기준으로 재베이스(rebaseTwr) ·
+//   그 행의 principalReturnRate가 null이면 null(PC 라인 미표시 계약) · 비교 종목 = 기간 안 첫 양수 종가 기준(PC compBases · buildIntChartRows와 같다).
+// 반환 행 모양은 buildIntChartRows와 같다(evalAmount · costAmount · returnRate · cumProfit · compNRate) — 휴대폰 차트가 그대로 그린다.
+// ⚠️ 여기서 평가액·원금을 새로 계산하지 말 것(해외는 USD 그대로 — PC 계좌 차트와 같은 프레임).
+export const buildAcctChartRows = (acctRows, winStart, twrByDate, compStocks, stockHistoryMap) => {
+  const all = (Array.isArray(acctRows) ? acctRows : []).filter(r => r && r.date && (!winStart || r.date >= winStart));
+  if (all.length === 0) return [];
+  const twrEntries = twrByDate && typeof twrByDate.entries === 'function'
+    ? [...twrByDate.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)) : [];
+  const twrAt = new Map();
+  let tIdx = 0, curTwr = null;
+  for (const r of all) {
+    while (tIdx < twrEntries.length && twrEntries[tIdx][0] <= r.date) { curTwr = twrEntries[tIdx][1]; tIdx++; }
+    twrAt.set(r.date, curTwr);
+  }
+  const baseItem = all.find(r => r.evalAmount > 0) || all[0];
+  const baseTwr = twrAt.get(baseItem.date);
+  const comps = compStocks || [];
+  const compBases = comps.map(comp => {
+    if (!comp?.active || !comp?.code) return null;
+    const series = stockHistoryMap?.[comp.code];
+    if (!series) return null;
+    for (let i = 0; i < all.length; i++) {
+      const v = getClosestValue(series, all[i].date);
+      if (v != null && v > 0) return v;
+    }
+    return null;
+  });
+  return all.map(r => {
+    const row = {
+      date: r.date,
+      evalAmount: r.evalAmount,
+      costAmount: r.principalAmount,
+      returnRate: r.principalReturnRate != null ? rebaseTwr(twrAt.get(r.date), baseTwr) : null,
+      cumProfit: r.cumProfit ?? null,
+    };
+    comps.forEach((comp, ci) => {
+      const key = `comp${ci + 1}Rate`;
+      const base = compBases[ci];
+      if (!comp?.active || !comp?.code || base == null) { row[key] = null; return; }
+      const v = getClosestValue(stockHistoryMap?.[comp.code], r.date);
+      row[key] = (v != null && v > 0) ? ((v / base) - 1) * 100 : null;
+    });
+    return row;
+  });
+};
+
 // 평가액 추이 표의 행(일간 = intMonthlyHistory 그대로 · 주/월/년 = 대표일 압축 + 누적 차분).
 // ⚠️ 기간 값은 **일별 지표의 누적 차분**이다. 압축한 행을 computeDailyMetricsSeries에 다시
 //    넣지 말 것 — 그 함수의 상수와 bookDelta 관측이 전부 '하루치' 스케일 가정이라

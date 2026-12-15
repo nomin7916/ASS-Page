@@ -7,10 +7,10 @@
 // 보기 설정(보일 선 · 기간 · 표 단위 · 표 펼침) = 이 기기 저장소 한 칸(hooks/useMobileView useMobileReturnPrefs) — 앱을 다시 열어도 마지막 상태.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronUp, Plus, Minus, X } from 'lucide-react';
-import { calcPeriodStart, buildIntChartRows, buildIndexRates, buildIntPeriodRows, periodRangeLabel } from '../utils';
+import { calcPeriodStart, buildIntChartRows, buildAcctChartRows, buildIndexRates, buildIntPeriodRows, periodRangeLabel } from '../utils';
 import { niceTicks } from '../watchlistChart';
 import {
-  MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan,
+  MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan, fmtUsd, fmtUsdShort,
   MOBILE_RET_WINDOWS, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor,
 } from '../mobileView';
 import { useMobileReturnPrefs } from '../hooks/useMobileView';
@@ -65,7 +65,9 @@ const pathOf = (vals, xOf, yOf) => {
   return d;
 };
 
-export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCum, monthly, totalPrincipal, compStocks, stockHistoryMap, marketIndices, onClose }) {
+// acct = 계좌 화면 「수익률」(사용자 요청 2026-12-15) { title, rows: App buildAcctChart 행(PC 계좌 차트와 같은 행), twr: 계좌 누적 TWR Map, usd: 해외 계좌 } —
+//   있으면 그 계좌의 PC 계좌 차트(utils.buildAcctChartRows로 기간만 자름)만 그린다. 「평가액 추이」 표는 없다(PC 계좌 추이표는 다른 계산이라 같은 숫자를 보일 수 없다).
+export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCum, monthly, totalPrincipal, compStocks, stockHistoryMap, marketIndices, onClose, acct = null }) {
   const [prefs, patch] = useMobileReturnPrefs();
   const [cross, setCross] = useState(null);     // 차트 행 번호 | null
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -91,26 +93,27 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   }, [cross, onClose]);
 
   // ── 행(PC와 같은 함수) ──
-  const hist = Array.isArray(sortedHistory) ? sortedHistory : [];
+  const hist = acct ? (Array.isArray(acct.rows) ? acct.rows : []) : (Array.isArray(sortedHistory) ? sortedHistory : []);
   const latest = hist.length ? hist[hist.length - 1].date : '';
   const earliest = hist.length ? hist[0].date : '';
   const winStart = !hist.length ? '' : prefs.win === 'all' ? earliest : (calcPeriodStart(prefs.win, latest, earliest) || earliest);
   const comps = useMemo(() => (compStocks || []).filter((c) => c && c.code).map((c) => ({ ...c, active: retCompOn(prefs, c) })), [compStocks, prefs]);
   const compsKey = comps.map((c) => `${c.code}:${c.active ? 1 : 0}`).join(',');
   const rows = useMemo(() => {
+    if (acct) return buildAcctChartRows(hist, winStart, acct.twr, comps, stockHistoryMap);
     const all = hist.filter((h) => h.date >= winStart);
     return buildIntChartRows(all, twrCum, comps, stockHistoryMap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hist, winStart, twrCum, compsKey, stockHistoryMap]);
+  }, [hist, winStart, twrCum, compsKey, stockHistoryMap, acct]);
   const idxRates = useMemo(() => buildIndexRates(rows, marketIndices), [rows, marketIndices]);
-  const periodRows = useMemo(() => buildIntPeriodRows(monthly || [], twrCum, prefs.period, totalPrincipal), [monthly, twrCum, prefs.period, totalPrincipal]);
-  const dayByDate = useMemo(() => new Map((monthly || []).map((h) => [h.date, h])), [monthly]);
+  const periodRows = useMemo(() => (acct ? [] : buildIntPeriodRows(monthly || [], twrCum, prefs.period, totalPrincipal)), [acct, monthly, twrCum, prefs.period, totalPrincipal]);
+  const dayByDate = useMemo(() => new Map((acct ? [] : monthly || []).map((h) => [h.date, h])), [acct, monthly]);
   useEffect(() => { setCross(null); }, [prefs.win]);
   useEffect(() => { setShown(ROW_STEP); if (tableRef.current) tableRef.current.scrollTop = 0; }, [prefs.period]);
 
   const n = rows.length;
   const myVals = useMemo(() => rows.map((r) => r.returnRate), [rows]);
-  const myLast = n ? myVals[n - 1] : 0;
+  const myLast = (() => { for (let i = n - 1; i >= 0; i--) if (fin(myVals[i])) return myVals[i]; return 0; })();
   const myColor = myLast >= 0 ? C.up : C.down;
 
   // 켜 둔 수익률 선(나의 수익률 · 비교 지수 · 비교 종목)
@@ -123,7 +126,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const hasAmt = prefs.ev || prefs.pr;
 
   // ── 그림 좌표 ──
-  const sheetOpen = prefs.sheet;
+  const sheetOpen = !acct && prefs.sheet;   // 계좌 화면에는 표가 없다
   const W = size.w, H = size.h, plotW = Math.max(0, W - AX);
   const bodyBottom = H - X_ROW;
   let rateTop = LEGEND_H, rateBottom = bodyBottom - 6, amtTop = 0, amtBottom = 0;
@@ -174,6 +177,8 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   // ── 누름 · 끌기(십자선) · 위아래로 밀기(표 펼치기/접기) ──
   const geo = useRef({});
   geo.current = { n, plotW };
+  const noSheet = useRef(!!acct);
+  noSheet.current = !!acct;
   const gest = useRef(null);
   const handlers = useMemo(() => {
     const crossTo = (clientX) => {
@@ -192,7 +197,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
       if (s.mode === 'wait') {
         if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx) * 1.4) {
           s.mode = 'swipe';
-          patch({ sheet: dy < 0 });
+          if (!noSheet.current) patch({ sheet: dy < 0 });
           return;
         }
         if (Math.abs(dx) > 6) s.mode = 'cross';
@@ -240,9 +245,11 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const stepWin = (d) => patch({ win: MOBILE_RET_WINDOWS[Math.max(0, Math.min(MOBILE_RET_WINDOWS.length - 1, winIdx + d))][0] });
   const pd = MOBILE_RET_PERIODS.find(([k]) => k === prefs.period) || MOBILE_RET_PERIODS[0];
   const toneOfV = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
-  const Wn = (v) => (hideAmounts ? MASK : fmtWon(v));
+  const usd = !!(acct && acct.usd);   // 해외 계좌 = PC 계좌 차트처럼 달러 그대로
+  const Wn = (v) => (hideAmounts ? MASK : usd ? fmtUsd(v) : fmtWon(v));
   const Sn = (v) => (hideAmounts ? MASK : fmtSigned(v));
-  const Eok = (v) => (hideAmounts ? '••••' : fmtEokMan(v));
+  const Eok = (v) => (hideAmounts ? '••••' : usd ? fmtUsdShort(v) : fmtEokMan(v));
+  const unit = usd ? '' : '원';
 
   const g = geom;
   const ci = cross != null && cross < n ? cross : null;
@@ -277,9 +284,11 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     rateSeries.forEach((s) => { const v = s.vals[at]; popRows.push({ label: s.name, val: fin(v) ? `${fmtPct(v)}%` : '-', color: fin(v) ? toneOfV(v) : C.sub, dot: s.color, strong: s.key === 'my' }); });
     popRows.push({ line: true, label: '평가자산', val: Wn(row.evalAmount), color: C.text, strong: true });
     popRows.push({ label: '투자원금', val: Wn(row.costAmount), color: C.text });
-    const held = !day || day.dodAbsChange == null;
-    popRows.push({ label: '일간 수익', val: held ? '-' : `${fmtPct(day.dodChange)}%`, color: held ? C.sub : toneOfV(day.dodChange), strong: true });
-    popRows.push({ label: '수익금', val: held ? '-' : Sn(day.dodAbsChange), color: held ? C.sub : toneOfV(day.dodAbsChange) });
+    if (!acct) {
+      const held = !day || day.dodAbsChange == null;
+      popRows.push({ label: '일간 수익', val: held ? '-' : `${fmtPct(day.dodChange)}%`, color: held ? C.sub : toneOfV(day.dodChange), strong: true });
+      popRows.push({ label: '수익금', val: held ? '-' : Sn(day.dodAbsChange), color: held ? C.sub : toneOfV(day.dodAbsChange) });
+    }
   }
 
   // 오른쪽 가격표 — 수익률 선의 끝값(또는 십자선 자리 값) · 평가자산
@@ -318,14 +327,14 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="투자수익" style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column', background: C.bg, color: C.text }}>
+    <div role="dialog" aria-modal="true" aria-label={acct ? '계좌 수익률' : '투자수익'} style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column', background: C.bg, color: C.text }}>
       <div style={{ height: 56, flex: 'none', display: 'flex', alignItems: 'center', gap: 2, padding: '0 4px', borderBottom: `1px solid ${C.line}` }}>
         <button type="button" aria-label="뒤로" title="뒤로" onClick={onClose} style={{ ...RESET, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ChevronLeft size={26} /></button>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span style={{ fontSize: 16, fontWeight: 700, ...ELLIPSIS }}>투자수익 · 전체 계좌</span>
+          <span style={{ fontSize: 16, fontWeight: 700, ...ELLIPSIS }}>{acct ? `수익률 · ${acct.title || '계좌'}` : '투자수익 · 전체 계좌'}</span>
           {n > 0 && (
             <span style={{ fontSize: 13.5, fontWeight: 600, ...ELLIPSIS }}>
-              <span>{Wn(rows[n - 1].evalAmount)}원</span>{' '}
+              <span>{Wn(rows[n - 1].evalAmount)}{unit}</span>{' '}
               <span style={{ color: toneOfV(myLast) }}>{winLabel} {fmtPct(myLast)}%</span>
             </span>
           )}
@@ -390,7 +399,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
                 {g.amt.ticks.map((t) => (
                   <g key={`a${t.v}`}>
                     <line x1={0} x2={plotW} y1={t.y} y2={t.y} stroke={C.line} strokeWidth={1} />
-                    {!hideAmounts && <text x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={10.5}>{fmtEokMan(t.v)}</text>}
+                    {!hideAmounts && <text x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={10.5}>{usd ? fmtUsdShort(t.v) : fmtEokMan(t.v)}</text>}
                   </g>
                 ))}
                 {amtOn.pr && <path d={pathOf(rows.map((r) => (r.costAmount > 0 ? r.costAmount : null)), xOf, g.amt.yOf)} fill="none" stroke={retColor('pr', scheme)} strokeWidth={1.3} strokeDasharray="5 3" />}
@@ -527,11 +536,13 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
         </div>
       ) : (
         <>
+          {!acct && (
           <button type="button" aria-label="일·주·월·년 수익 펼치기" aria-expanded="false" onPointerDown={grabDown} onPointerMove={grabMove} onPointerUp={grabUp}
             style={{ ...RESET, height: 42, flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, borderTop: `1px solid ${C.line}`, color: C.sub, fontSize: 13, touchAction: 'none' }}>
             <span style={{ width: 36, height: 4, borderRadius: 2, background: C.line2 }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><ChevronUp size={15} />일·주·월·년 수익</span>
           </button>
+          )}
           <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '10px 14px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${C.line}` }}>
             <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 20, background: C.chip, maxWidth: '100%', overflowX: 'auto' }}>
               {MOBILE_RET_WINDOWS.map(([k, l]) => (

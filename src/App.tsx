@@ -1905,7 +1905,9 @@ export default function App() {
   const accountTwrByDate = accountDailySeries.twr;
   const accountCumProfitByDate = accountDailySeries.cumProfit;
 
-  const finalChartData = useMemo(() => {
+  // PC 계좌 차트 행 만들기 — 날짜 목록을 받는다. finalChartData(PC 차트 = 조회기간) · 휴대폰 계좌 「수익률」(계좌 시작부터 전부)이
+  //    **같은 함수**를 부른다(⚠️ 휴대폰에서 따로 계산하지 말 것 — 두 화면이 같은 날 같은 값이어야 한다).
+  const buildAcctChart = useCallback((dates) => {
     const localSortedHist = [...history].sort((a, b) => new Date(a.date) - new Date(b.date));
     const sortedDeposits = [...depositHistory].sort((a, b) => a.date < b.date ? -1 : 1);
     const sortedWithdrawals = [...depositHistory2].sort((a, b) => a.date < b.date ? -1 : 1);
@@ -1948,7 +1950,7 @@ export default function App() {
         if (!w.noPrincipal) finalPostStartDep -= w.principalDeducted != null ? cleanNum(w.principalDeducted) : cleanNum(w.amount);
       }
     }
-    const rawData = filteredDates.map(date => {
+    const rawData = dates.map(date => {
       let trueEvalAtDate = 0, retRate = 0;
       // hasReliableEval: trueEvalAtDate가 실제 주가 데이터(또는 사용자 기록)에서 나왔는지 여부.
       // false = hIdx.evalAmount 폴백만 사용 → 해당 날짜는 principalReturnRate를 null로 반환해 차트에서 제외.
@@ -2048,7 +2050,7 @@ export default function App() {
       // ⚠️ (V(t) ÷ V(시작) − 1)로 되돌리지 말 것 — 입금액이 분자에 통째로 들어가 +747%처럼 부풀고,
       //    실제 손익이 마이너스인 구간이 플러스로 뒤집힌다(이 모드를 고친 이유).
       // 기록일이 아닌 차트 날짜(주말·지수만 있는 날)는 직전 기록일 TWR을 이월(carry-forward).
-      // rawData는 filteredDates 순서(날짜 오름차순)라 포인터 1회 순회로 충분하다.
+      // rawData는 dates 순서(날짜 오름차순)라 포인터 1회 순회로 충분하다.
       const twrEntries = [...accountTwrByDate.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
       const twrByChartDate = new Map();
       let tIdx = 0, curTwr = null;
@@ -2108,7 +2110,16 @@ export default function App() {
       });
       return { ...item, ...scaled };
     });
-  }, [filteredDates, indexDataMap, stockHistoryMap, portfolio, activePortfolio, history, totals.totalEval, totals.totalInvest, principal, portfolioStartDate, indicatorScales, compStocks, depositHistory, depositHistory2, activePortfolioAccountType, avgExchangeRate, marketIndicators, indicatorHistoryMap, activeCloseEvalByDate, accountTwrByDate, accountCumProfitByDate]);
+  }, [indexDataMap, stockHistoryMap, portfolio, activePortfolio, history, totals.totalEval, totals.totalInvest, principal, portfolioStartDate, indicatorScales, compStocks, depositHistory, depositHistory2, activePortfolioAccountType, avgExchangeRate, marketIndicators, indicatorHistoryMap, activeCloseEvalByDate, accountTwrByDate, accountCumProfitByDate]);
+  const finalChartData = useMemo(() => buildAcctChart(filteredDates), [buildAcctChart, filteredDates]);
+  // 휴대폰 계좌 「수익률」 — PC 계좌 차트와 같은 행(buildAcctChart)을 계좌 시작일부터 끝까지. 화면을 열 때만 부른다(무겁다).
+  //    기간 자르기·재베이스는 utils.buildAcctChartRows(PC finalChartData와 같은 규칙).
+  const mobileAcctRet = useCallback(() => {
+    const first = history.reduce((m, h) => (h?.date && (!m || h.date < m) ? h.date : m), '');
+    const start = portfolioStartDate || first;
+    const dates = start ? unifiedDates.filter(d => d >= start) : unifiedDates;
+    return { rows: buildAcctChart(dates), twr: accountTwrByDate, usd: activePortfolioAccountType === 'overseas' };
+  }, [buildAcctChart, unifiedDates, history, portfolioStartDate, accountTwrByDate, activePortfolioAccountType]);
 
   // ── 통합 대시보드 계산 ──
   const {
@@ -6134,6 +6145,10 @@ export default function App() {
               onTaxAvg: updateTaxBaseAvgPrice, onTaxAdj: updateTaxBaseAvgAdj,
               onRefresh: updatePortfolioDividendHistory, autoRefresh: !ADMIN_VIEW_EMAIL && !adminViewingAs,
             } : null}
+            acctRet={mobileAcctRet}
+            watchOpen={showWatchlist}
+            onOpenWatchlist={() => setShowWatchlist(true)}
+            onCloseWatchlist={() => setShowWatchlist(false)}
           />
         </ErrorBoundary>
       )}
@@ -6222,7 +6237,10 @@ export default function App() {
         </Suspense>
         </KeepAfterOpen>}
       </ErrorBoundary>
+      {/* 휴대폰 화면에서는 화면 가득(variant page — 끌기·별도 창 단추 없음) + 휴대폰 덮개(MOBILE_Z) 위에. 둘러싼 칸은 늘 같은 div라 바꿔도 창이 새로 마운트되지 않는다. */}
+      <div style={mobile.active && showWatchlist ? { position: 'fixed', inset: 0, zIndex: 1050 } : undefined}>
       <WatchlistPopup
+        variant={mobile.active ? 'page' : 'popup'}
         open={showWatchlist}
         onClose={() => setShowWatchlist(false)}
         groups={watchlistGroups}
@@ -6242,6 +6260,7 @@ export default function App() {
             : watchlistWinBlocked ? '팝업이 차단돼 별도 탭을 열지 못했습니다. 주소창의 팝업 허용 후 다시 시도하세요(지금은 앱 안에서 표시 중).' : ''
         }
       />
+      </div>
       {/* 종목 계좌 간 이관 — '미리보기 후 적용'(undo 없음). 항목이 사라지면 transferItem이 null이 되어 자동 닫힘 */}
       {transferItem && (
         <StockTransferModal

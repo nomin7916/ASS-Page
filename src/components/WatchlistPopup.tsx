@@ -197,7 +197,8 @@ export default function WatchlistPopup({
   const [confirmDelId, setConfirmDelId] = useState(null);
   // 그룹 사이드바 접기 — 세션 로컬(뷰 선호도라 Drive 저장 지점 0곳).
   // 좁은 화면에서 사이드바가 종목명 폭을 잠식할 때의 탈출구다.
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // 화면 가득(page — 별도 창·휴대폰 화면)인데 폭이 좁으면 그룹 목록을 접은 채 연다(휴대폰 390px에서 종목 칸이 너무 좁아진다 — 사용자 요청 2026-12-15).
+  const [sidebarOpen, setSidebarOpen] = useState(() => !(isPage && typeof window !== 'undefined' && window.innerWidth < 600));
   const [gDragId, setGDragId] = useState(null);               // 순서 드래그 중인 그룹 id
   const [gDragOverIndex, setGDragOverIndex] = useState(null); // 삽입 슬롯(**수동 그룹 기준** 0..N)
   const sidebarListRef = useRef(null);                        // 그룹 목록 컨테이너(행 geometry 측정)

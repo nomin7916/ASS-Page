@@ -514,5 +514,52 @@ if (U) {
     && /!hideAmounts && <text/.test(rc));
 }
 
+// ── 계좌 화면 「수익률」·「관심종목」 단추(사용자 요청 2026-12-15) ──
+if (U) {
+  const near = (a, b) => a != null && b != null && Math.abs(a - b) < 1e-9;
+  const acctRows = [
+    { date: '2026-11-02', evalAmount: 0, principalAmount: 0, principalReturnRate: null, cumProfit: 0 },
+    { date: '2026-11-03', evalAmount: 100, principalAmount: 100, principalReturnRate: 0, cumProfit: 0 },
+    { date: '2026-11-04', evalAmount: 110, principalAmount: 100, principalReturnRate: 10, cumProfit: 10 },
+    { date: '2026-11-05', evalAmount: 121, principalAmount: 110, principalReturnRate: 21, cumProfit: 11 },
+  ];
+  const twr = new Map([['2026-11-03', 0], ['2026-11-04', 10], ['2026-11-05', 21]]);
+  const shm = { A: { '2026-11-03': 200, '2026-11-04': 220, '2026-11-05': 180 } };
+  const full = U.buildAcctChartRows(acctRows, null, twr, [{ code: 'A', active: true }, { code: 'B', active: false }], shm);
+  const win = U.buildAcctChartRows(acctRows, '2026-11-04', twr, [{ code: 'A', active: true }], shm);
+  ok('#AR1 계좌 수익률 행 = PC 계좌 차트와 같은 규칙 — 평가·원금은 그대로 · 첫 평가>0 행의 누적 TWR이 0% · 기간 시작에서 다시 0% · 원금 수익률이 없는 날은 null',
+    full.length === 4 && full[0].returnRate === null && near(full[1].returnRate, 0) && near(full[2].returnRate, 10) && near(full[3].returnRate, 21)
+    && full[3].evalAmount === 121 && full[3].costAmount === 110 && full[3].cumProfit === 11
+    && win.length === 2 && near(win[0].returnRate, 0) && near(win[1].returnRate, (1.21 / 1.1 - 1) * 100));
+  ok('#AR2 비교 종목 = 기간 첫 종가 대비 · 끈 종목·시세 없는 종목은 null',
+    near(full[1].comp1Rate, 0) && near(full[2].comp1Rate, 10) && near(full[3].comp1Rate, -10) && full.every(r => r.comp2Rate === null)
+    && near(win[0].comp1Rate, 0) && near(win[1].comp1Rate, (180 / 220 - 1) * 100)
+    && U.buildAcctChartRows([], null, twr, [], shm).length === 0 && U.buildAcctChartRows(acctRows, '2027-01-01', twr, [], shm).length === 0);
+}
+if (M) {
+  ok('#AR3 해외 계좌 금액 눈금 = 달러(K·M)', M.fmtUsdShort(1234567) === '$1.23M' && M.fmtUsdShort(12345) === '$12.3K' && M.fmtUsdShort(123456) === '$123K'
+    && M.fmtUsdShort(999) === '$999' && M.fmtUsdShort(-2500) === '-$2.5K' && M.fmtUsdShort('x') === '$0');
+}
+{
+  const rc = read('src/components/MobileReturnChart.tsx');
+  const app3 = read('src/App.tsx');
+  const wl = read('src/components/WatchlistPopup.tsx');
+  ok('#AR4 PC 계좌 차트와 휴대폰 「수익률」이 같은 행 함수(buildAcctChart) — 한쪽만 고쳐지지 않게',
+    /const buildAcctChart = useCallback\(\(dates\) => \{/.test(app3) && /const finalChartData = useMemo\(\(\) => buildAcctChart\(filteredDates\), \[buildAcctChart, filteredDates\]\);/.test(app3)
+    && /const mobileAcctRet = useCallback\(\(\) => \{[\s\S]{0,400}?return \{ rows: buildAcctChart\(dates\), twr: accountTwrByDate, usd: activePortfolioAccountType === 'overseas' \};/.test(app3)
+    && /acctRet=\{mobileAcctRet\}/.test(app3));
+  ok('#AR5 계좌 「수익률」 화면은 기간만 자른다(buildAcctChartRows) · 표 없음 · 따로 계산 없음',
+    /import \{[^}]*\bbuildAcctChartRows\b[^}]*\} from '\.\.\/utils';/.test(rc) && /if \(acct\) return buildAcctChartRows\(hist, winStart, acct\.twr, comps, stockHistoryMap\);/.test(rc)
+    && /const sheetOpen = !acct && prefs\.sheet;/.test(rc) && !/rebaseTwr\(|computeDailyMetricsSeries/.test(rc));
+  ok('#AR6 계좌 화면 단추 넷(수익률·분배금·매매내역·관심종목) · 수익률은 계좌 화면 덮개(뒤로 가기 = 계좌) · 관심종목은 뒤로 가기 = 닫기',
+    /data-acct-btn="ret" onClick=\{\(\) => openAcctView\('ret'\)\}/.test(mv) && /data-acct-btn="watch" onClick=\{openWatch\}/.test(mv)
+    && /\{acctView === 'ret' && canAcctRet && \(\s*<ErrorBoundary label="수익률">\s*<AcctReturnChart get=\{acctRet\}/.test(mv)
+    && /if \(watchPushedRef\.current\) \{ watchPushedRef\.current = false; closeWatchRef\.current\?\.\(\); return; \}/.test(mv)
+    && /watchOpen=\{showWatchlist\}\s*onOpenWatchlist=\{\(\) => setShowWatchlist\(true\)\}\s*onCloseWatchlist=\{\(\) => setShowWatchlist\(false\)\}/.test(app3));
+  ok('#AR7 휴대폰 관심종목 = 같은 WatchlistPopup을 화면 가득(variant page) · 휴대폰 덮개 위(z 1050) · 감싼 칸은 늘 같은 div(다시 마운트 없음)',
+    /<div style=\{mobile\.active && showWatchlist \? \{ position: 'fixed', inset: 0, zIndex: 1050 \} : undefined\}>\s*<WatchlistPopup\s*variant=\{mobile\.active \? 'page' : 'popup'\}/.test(app3)
+    && /if \(!open\) return null;/.test(wl) && /if \(isPage\) return panel;/.test(wl));
+}
+
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

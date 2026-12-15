@@ -31,6 +31,16 @@ const REBAL_GRID = 'clamp(108px, 32vw, 132px) minmax(0, 0.95fr) minmax(0, 0.8fr)
 const RESET = { border: 0, padding: 0, margin: 0, background: 'transparent', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent', textAlign: 'inherit' };
 const ICON_BTN = { ...RESET, flex: 'none', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' };
 const ELLIPSIS = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+// 계좌 화면 둥근 단추(수익률 · 분배금 · 매매내역 · 관심종목) — 넷이어도 좁은 휴대폰에서 한 줄(칸이 줄어든다)
+const ACCT_BTN = (C) => ({ ...RESET, flex: '0 1 88px', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' });
+const ACCT_ICON = (C) => ({ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' });
+
+// 계좌 「수익률」(사용자 요청 2026-12-15) — 행은 App이 PC 계좌 차트와 같은 함수(buildAcctChart)로 만든다(get). 화면을 열 때 한 번만 부른다(무겁다).
+function AcctReturnChart({ get, title, ...rest }) {
+  const data = useMemo(() => get(), [get]);
+  const acct = useMemo(() => ({ ...data, title }), [data, title]);
+  return <MobileReturnChart {...rest} acct={acct} />;
+}
 
 function ContrastIcon({ size = 22 }) {
   return (
@@ -56,7 +66,7 @@ export default function MobileView({
   onRefresh, isLoading, onPcView, onLogout,
   rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
-  div,
+  div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -67,7 +77,7 @@ export default function MobileView({
   const [retOpen, setRetOpen] = useState(false);   // 대시보드 「투자수익」 화면 — MobileReturnChart
   const [divOpen, setDivOpen] = useState(false);   // 대시보드 「분배금」 화면 — MobileDividend(관리자·feature3만 — App이 div를 넘길 때만)
   const [rebal, setRebal] = useState(false);
-  const [acctView, setAcctView] = useState('');   // 계좌 화면 「분배금」('div' — MobileDividend only) · 「매매내역」('trade' — MobileAcctTrades) — 사용자 요청 2026-12-15
+  const [acctView, setAcctView] = useState('');   // 계좌 화면 「분배금」('div' — MobileDividend only) · 「매매내역」('trade' — MobileAcctTrades) · 「수익률」('ret' — MobileReturnChart acct) — 사용자 요청 2026-12-15
   const scrollRef = useRef(null);
   const metaOrigRef = useRef(null);
 
@@ -105,9 +115,13 @@ export default function MobileView({
   const divBackRef = useRef(null);
   const acctPushedRef = useRef(false);    // 계좌 화면 「분배금」·「매매내역」이 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 그 화면 → 계좌 화면
   const acctBackRef = useRef(null);
+  const watchPushedRef = useRef(false);   // 관심종목(App WatchlistPopup — 휴대폰은 화면 가득)이 쌓은 기록 한 칸 — 뒤로 가기 = 관심종목 닫기
+  const closeWatchRef = useRef(null);
+  closeWatchRef.current = onCloseWatchlist;
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
+      if (watchPushedRef.current) { watchPushedRef.current = false; closeWatchRef.current?.(); return; }
       if (chartPushedRef.current) {
         if (chartBackRef.current?.()) {
           try { window.history.pushState(window.history.state, ''); } catch { chartPushedRef.current = false; }
@@ -201,6 +215,7 @@ export default function MobileView({
   };
   // 계좌 화면 「분배금」(그 계좌만 — MobileDividend only) · 「매매내역」(그 계좌 모든 종목 — MobileAcctTrades) — 사용자 요청 2026-12-15
   const openAcctView = (k) => {
+    acctBackRef.current = null;   // 앞 화면(분배금 등)이 남긴 뒤로 가기 함수가 다음 화면에 남지 않게 — 화면이 열리며 다시 단다
     setAcctView(k);
     if (!acctPushedRef.current) {
       try { window.history.pushState(window.history.state, ''); acctPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
@@ -215,6 +230,21 @@ export default function MobileView({
     }
   };
   useEffect(() => { if (showDashboard && acctView) { setAcctView(''); acctPushedRef.current = false; } }, [showDashboard]);
+  // 관심종목(사용자 요청 2026-12-15 — 계좌 화면 단추) — 창은 App의 WatchlistPopup 하나(PC와 같은 그룹·저장) · 휴대폰에서는 화면 가득(App이 variant page).
+  //    뒤로 가기 = 관심종목 닫기(기록 한 칸) · 창의 ✕로 닫아도 그 칸을 거둔다.
+  const openWatch = () => {
+    onOpenWatchlist?.();
+    if (!watchPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); watchPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  useEffect(() => {
+    if (!watchOpen && watchPushedRef.current) {
+      watchPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  }, [watchOpen]);
   const chartMarketOf = (r) => {
     if (!r || r.kind !== 'stock' || !r.code || activeAccountType === 'gold' || activeAccountType === 'crypto') return '';
     if (r.usd) return 'us';
@@ -267,6 +297,8 @@ export default function MobileView({
   // 계좌 화면 단추 — 분배금 = PC 분배금 현황과 같은 조건(관리자·feature3 = App이 div를 넘김 · 금현물 제외) · 매매내역 = 깃발 기록을 만드는 계좌(ACCT_TRADE_SKIP 밖)
   const canAcctDiv = !showDashboard && !!div && activeAccountType !== 'gold';
   const canAcctTrade = !showDashboard && !ACCT_TRADE_SKIP.includes(activeAccountType);
+  const canAcctRet = !showDashboard && typeof acctRet === 'function';           // 계좌 「수익률」 = PC 계좌 차트(모든 계좌 — PC도 계좌마다 차트를 그린다)
+  const canAcctWatch = !showDashboard && typeof onOpenWatchlist === 'function';  // 「관심종목」 = PC 관심종목 창
   const acctPf = !showDashboard && acctView ? ((portfolios || []).find((p) => p && p.id === activePortfolioId) || null) : null;
   const rebalOn = rebal && canRebal;
   const rebalUsd = activeAccountType === 'overseas';
@@ -561,22 +593,38 @@ export default function MobileView({
                   </div>
                 ))}
               </div>
-              {(canAcctDiv || canAcctTrade) && (
+              {(canAcctDiv || canAcctTrade || canAcctRet || canAcctWatch) && (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '16px 0 0' }}>
+                  {canAcctRet && (
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="ret" onClick={() => openAcctView('ret')} style={ACCT_BTN(C)}>
+                      <span style={ACCT_ICON(C)}>
+                        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M3.5 17.5l5-5.5 4 3.5 7.5-8.5" /><path d="M15.5 7H20v4.5" /><path d="M3.5 20.5h17" /></svg>
+                      </span>
+                      <span style={{ fontSize: 15, fontWeight: 500 }}>수익률</span>
+                    </button>
+                  )}
                   {canAcctDiv && (
-                    <button type="button" aria-haspopup="dialog" data-acct-btn="div" onClick={() => openAcctView('div')} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
-                      <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="div" onClick={() => openAcctView('div')} style={ACCT_BTN(C)}>
+                      <span style={ACCT_ICON(C)}>
                         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><circle cx="9" cy="9" r="5.5" /><path d="M15.6 9.6a5.5 5.5 0 1 1-6 6" /><path d="M9 6.8v4.4M7.4 9h3.2" /></svg>
                       </span>
                       <span style={{ fontSize: 15, fontWeight: 500 }}>분배금</span>
                     </button>
                   )}
                   {canAcctTrade && (
-                    <button type="button" aria-haspopup="dialog" data-acct-btn="trade" onClick={() => openAcctView('trade')} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
-                      <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="trade" onClick={() => openAcctView('trade')} style={ACCT_BTN(C)}>
+                      <span style={ACCT_ICON(C)}>
                         <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M8 20V4M4.5 7.5L8 4l3.5 3.5M16 4v16M12.5 16.5L16 20l3.5-3.5" /></svg>
                       </span>
                       <span style={{ fontSize: 15, fontWeight: 500 }}>매매내역</span>
+                    </button>
+                  )}
+                  {canAcctWatch && (
+                    <button type="button" aria-haspopup="dialog" data-acct-btn="watch" onClick={openWatch} style={ACCT_BTN(C)}>
+                      <span style={ACCT_ICON(C)}>
+                        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" /></svg>
+                      </span>
+                      <span style={{ fontSize: 15, fontWeight: 500 }}>관심종목</span>
                     </button>
                   )}
                 </div>
@@ -674,6 +722,11 @@ export default function MobileView({
               onPatch={onPatchAcct ? (fn) => onPatchAcct(acctPf.id, fn) : null} />
           </ErrorBoundary>
         </div>
+      )}
+      {acctView === 'ret' && canAcctRet && (
+        <ErrorBoundary label="수익률">
+          <AcctReturnChart get={acctRet} title={activeTitle} C={C} hideAmounts={hideAmounts} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeAcctView} />
+        </ErrorBoundary>
       )}
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}
