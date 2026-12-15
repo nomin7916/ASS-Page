@@ -6,6 +6,30 @@
 
 ---
 
+## 2026-12-15 (셋째) — 사진·계산기 매매는 매매 내역에만 · 계좌 수량·예수금은 그대로
+
+- 사용자 신고(아이폰 사진 — 해외계좌8559 · 평가 380,797,247원 +86.12% · GPIQ 5,710주): 매도·매수 계산기와 주문내역
+  사진을 넣은 뒤 사지 않았는데 평가금액이 두 배 넘게 늘었다 → "매매 기록은 매매 내역에만 · 모든 계좌에서 계좌의
+  실제 수량·평균단가·예수금을 바꾸면 안 된다".
+- 원인: 주문내역 사진(`tradePhoto.runTradePhoto` → `backdatedTrade`)이 지난 날짜 보유 기록과 계좌 표에 수량을
+  더했다. 사진을 나눠 올릴 때마다 누적돼 GPIQ 지난 기록이 11/9~12/14 동안 2,644 → 5,600주대로 부풀었다(계좌 표는
+  사용자가 12/15에 다시 맞춰 2,811주). 과표 계산기 행(`taxBaseHistory.events`)은 원래 수량을 바꾸지 않는다(확인).
+- 고친 것:
+  - `tradePhoto.runTradePhoto` = 계좌 `tradeLog`에만 기록(수량·평균단가·투자금액·예수금·지난 보유 기록 그대로) ·
+    두 번 막기(tradeLog·옛 기록 trades·손으로 넣은 매매) · 보유보다 많이 판 매도는 적지 않음(`short`) · 되돌리기 = tradeLog.
+  - `photoRoute.ocrTradePlan`(사진 맞추기 창) 같은 길 · 잔고 기준 맞추기(`anchorToHoldings`) 안 씀.
+  - `watchlistChart.buildTradeMarks`가 `tradeLog`를 깃발로 · App Drive 구조 지문 `tradeLogKey`.
+  - 화면 글: 「매매 N건을 매매 내역에 기록했습니다 — 계좌 수량·예수금은 그대로」 등(PhotoExtraResult·HoldingsPhotoSync·TradePhotoSync).
+  - 이미 부풀려진 지난 기록 바로잡기: `src/photoTradeFix.ts` + 휴대폰 「매매내역」 맨 위 `PhotoTradeFixCard`
+    (미리 보기 · 남길 사진 매매 고르기 · 「바로잡기」 · 「되돌리기」). 사용자 데이터로 돌려 본 계획: 해외계좌8559 GPIQ
+    18개 기록(예: 11/10 5,437 → 2,644주) · 다른 계좌는 다시 맞춘 날이 없어 건드리지 않음.
+- 그대로 둔 것: 자산검증(추이 표 날짜 클릭) 「매매 반영」은 사용자가 직접 지난 수량을 고치는 기능이라 전처럼 기록을 바꾼다.
+- 검증: verify:trade-photo 61 · verify:photo-route 89 · verify:trade-ocr 124 · verify:mobile-trades 63 ·
+  verify:photo-trade-fix 23(새로) · gate 전체 통과 · build 실행 불가(클라우드 — node_modules 없음, esbuild 문법 확인만).
+  화면은 아직 확인 못 함.
+
+---
+
 ## 2026-12-15 (둘째) — 휴대폰 계좌 화면 「분배금」·「매매내역」 단추
 
 - 사용자 요청(아이폰 사진 둘 — 대시보드 「분배금」 단추 · 해외계좌8559 계좌 화면): 대시보드처럼 계좌에서도 그 계좌의 분배금 내역과

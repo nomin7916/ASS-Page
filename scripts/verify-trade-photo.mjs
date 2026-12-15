@@ -4,7 +4,8 @@
 // 발단(사용자 요청 2026-11-26): 미래에셋 MY주식 → 주문내역(최근 1개월) 사진을 올리면 그날의 수량을 바꾸고 싶다.
 //   사진: 종목명은 화면 위 제목에만 · 날짜 '11.17'(연도 없음) · 열 = 주문날짜·구분·주문단가·체결수량·평균체결가
 //   11.24 매도 50 @7,490 · 11.23 매수 5 @6,960 · 11.17 매수 30 @7,090 / 20 @7,150 / 10 @7,200
-// 구성 ①  src/tradePhoto.ts·src/backdatedTrade.ts·src/utils.ts·api/_holdingsPhoto.ts 직접 import — 해석·합치기·넣기·두 번 막기·옮기기·되돌리기.
+// 구성 ①  src/tradePhoto.ts·src/backdatedTrade.ts·src/utils.ts·api/_holdingsPhoto.ts 직접 import — 해석·합치기·기록·두 번 막기·되돌리기.
+// ⚠️ 2026-12-15 사용자 확정: 사진 매매는 매매 내역(계좌 tradeLog)에만 — 계좌 수량·평균단가·예수금·지난 보유 기록은 바꾸지 않는다(모든 계좌).
 // 구성 ②  소스 텍스트 가드 — 버튼(추이 머리줄) → 창 → /api/holdings-photo(kind 'trades') → 끝까지 받은 답만 → 같은 함수로 넣기.
 
 import { readFileSync } from 'node:fs';
@@ -103,56 +104,54 @@ if (T && U && S) {
       T.matchTradeIndex({ code: '', name: '반도체' }, mkLive()), T.matchTradeIndex({ code: '0190G0', name: '?' }, mkLive()),
     ], [1, 1, -1, 2]);
   }
-  // ── #R 사용자 사례 — 세 건을 날짜에 넣고 계좌 표까지 ──
+  // ── #R 사용자 사례 — 매매는 매매 내역(tradeLog)에만 · 계좌 수량·평균단가·예수금·지난 보유 기록은 그대로(사용자 확정 2026-12-15) ──
   {
     const p0 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}]]);
     const out = run(p0);
     const n = out.next;
-    eq('#R1 세 건 모두 넣음', [out.applied, out.results.map(r => r.status)], [3, ['ok', 'ok', 'ok']]);
-    eq('#R2 날짜별 보유: 11/16 10,885 · 11/17 10,945 · 11/23 10,950 · 11/24 10,900', [itemAt(n, '2026-11-16').quantity, itemAt(n, '2026-11-17').quantity, itemAt(n, '2026-11-23').quantity, itemAt(n, '2026-11-24').quantity], [10885, 10945, 10950, 10900]);
-    const inv17 = 113049394 + 427700, inv23 = inv17 + 34800, inv24 = Math.round(inv23 * 10900 / 10950);
-    eq('#R3 투자금액: 매수 + 체결 금액 · 매도 × 남은÷원래', [itemAt(n, '2026-11-17').investAmount, itemAt(n, '2026-11-23').investAmount, itemAt(n, '2026-11-24').investAmount], [inv17, inv23, inv24]);
-    eq('#R4 계좌 표 = 10,900주 · 마지막 투자금액', [live(n).quantity, live(n).investAmount, out.live[0].qtyBefore, out.live[0].qtyAfter], [10900, inv24, 10885, 10900]);
+    const logRows = (p) => (p.tradeLog || []).map(e => [e.d, e.side, e.qty, Math.round(e.price * 100) / 100, e.src, e.code]).sort();
+    eq('#R1 세 건 모두 매매 내역에 기록', [out.applied, out.results.map(r => r.status)], [3, ['ok', 'ok', 'ok']]);
+    eq('#R2 ⚠️ 날짜별 보유 수량 그대로: 11/16·11/17·11/23·11/24 모두 10,885', [itemAt(n, '2026-11-16').quantity, itemAt(n, '2026-11-17').quantity, itemAt(n, '2026-11-23').quantity, itemAt(n, '2026-11-24').quantity], [10885, 10885, 10885, 10885]);
+    eq('#R3 ⚠️ 계좌 표 수량·투자금액 그대로(10,885 · 113,049,394) · 보유 기록·계좌 표는 같은 객체', [live(n).quantity, live(n).investAmount, n.holdingSnapshots === p0.holdingSnapshots, n.portfolio === p0.portfolio], [10885, 113049394, true, true]);
+    eq('#R4 매매 내역 세 줄(날짜·구분·수량·단가·src photo·코드)', logRows(n),
+      [['2026-11-17', 'buy', 60, 7128.33, 'photo', '0177R0'], ['2026-11-23', 'buy', 5, 6960, 'photo', '0177R0'], ['2026-11-24', 'sell', 50, 7490, 'photo', '0177R0']]);
     ok('#R5 ⚠️ 되돌림 기록 없음(마지막 기록 = 계좌 표)', !wouldAddSnapshot(n));
-    eq('#R6 그날 기록마다 매매 한 건이 남는다(src photo)', n.holdingSnapshots.filter(s => s.trades).map(s => [s.date, s.trades.map(t => [t.side, t.qty, t.src])]).sort(),
-      [['2026-11-17', [['buy', 60, 'photo']]], ['2026-11-23', [['buy', 5, 'photo']]], ['2026-11-24', [['sell', 50, 'photo']]]]);
-    eq('#R7 예수금은 안 건드림(체크 안 함)', [live(n).quantity && n.portfolio[0].depositAmount, out.cash], [2534, null]);
-    ok('#R8 원본은 그대로(불변)', p0.portfolio[1].quantity === 10885 && p0.holdingSnapshots.length === 2);
+    eq('#R6 ⚠️ 보유 기록(holdingSnapshots)에는 매매를 남기지 않는다', n.holdingSnapshots.filter(s => s.trades).length, 0);
+    eq('#R7 ⚠️ 예수금 그대로 · live·cash·moved 빈 값', [n.portfolio[0].depositAmount, out.cash, out.live, out.moved], [2534, null, [], []]);
+    ok('#R8 원본은 그대로(불변)', p0.portfolio[1].quantity === 10885 && p0.holdingSnapshots.length === 2 && p0.tradeLog === undefined);
     // 같은 사진을 또 올림 → 전부 건너뜀
     const again = run(n);
-    eq('#R9 같은 사진 다시 = 모두 「이미 넣은 매매」 · 바꾸지 않음', [again.applied, again.results.map(r => r.status), again.next === n], [0, ['dup', 'dup', 'dup'], true]);
-    eq('#R9b 그날 기록에 줄마다 [수량, 체결가] — 11/17 매수 세 줄(30·20·10)', n.holdingSnapshots.find(s => s.date === '2026-11-17').trades[0].parts, [[30, 7090], [20, 7150], [10, 7200]]);
-    // 11/17 줄 하나(30주)를 더 찍은 사진만 다시 올림 → 이미 넣은 줄 · 줄이 하나 더 있는 사진(10주 한 줄 추가) → 새 줄만
+    eq('#R9 같은 사진 다시 = 모두 「이미 기록한 매매」 · 바꾸지 않음', [again.applied, again.results.map(r => r.status), again.next === n], [0, ['dup', 'dup', 'dup'], true]);
+    eq('#R9b 매매 기록에 줄마다 [수량, 체결가] — 11/17 매수 세 줄(30·20·10)', n.tradeLog.find(e => e.d === '2026-11-17').parts, [[30, 7090], [20, 7150], [10, 7200]]);
+    // 11/17 줄 하나(30주)를 더 찍은 사진만 다시 올림 → 이미 기록한 줄 · 줄이 하나 더 있는 사진(10주 한 줄 추가) → 새 줄만
     const one = run(n, [`매매 | 11-17 | 0177R0 | ${NAME} | 매수 | 30 | 7,090`].join('\n'));
     const more = run(n, [...PHOTO.split('\n').filter(l => /11-17/.test(l)), `매매 | 11-17 | 0177R0 | ${NAME} | 매수 | 10 | 7,200`].join('\n'));
     const m17 = more.results[0];
-    eq('#R9c 나눠 올린 사진 — 이미 넣은 줄만이면 「이미 넣은 매매」 · 줄이 하나 늘면 그 줄(10주)만 넣는다', [one.results[0].status, m17.status, m17.qty, m17.already, live(more.next).quantity], ['dup', 'ok', 10, 3, 10910]);
+    eq('#R9c 나눠 올린 사진 — 이미 기록한 줄만이면 dup · 줄이 하나 늘면 그 줄(10주)만 · 계좌 표는 그대로 10,885', [one.results[0].status, m17.status, m17.qty, m17.already, more.next.tradeLog.length, live(more.next).quantity], ['dup', 'ok', 10, 3, 4, 10885]);
     eq('#R9d 이미 넣은 줄 빼기 — 수량·체결가가 같은 줄 하나씩 · 체결가가 없는 쪽은 수량만', [T.leftParts([[10, 100], [10, 100], [5, 0]], [[10, 100], [5, 90]]), T.leftParts([[10, 100]], [[10, 101]])], [[[10, 100]], [[10, 100]]]);
-    const legacy = { ...n, holdingSnapshots: n.holdingSnapshots.map(s => (s.trades ? { ...s, trades: s.trades.map(({ parts, ...t }) => t) } : s)) };
-    eq('#R9e 줄마다 기록이 없는 예전 기록 — 종전대로 같은 수량이면 「이미 넣은 매매」', run(legacy).results.map(r => r.status), ['dup', 'dup', 'dup']);
-    // 예수금 체크
+    const legacyLog = { ...n, tradeLog: n.tradeLog.map(({ parts, ...t }) => t) };
+    eq('#R9e 줄마다 기록이 없는 매매 기록 — 같은 수량이면 dup', run(legacyLog).results.map(r => r.status), ['dup', 'dup', 'dup']);
+    // 예전 방식(2026-12-15 전)이 그날 보유 기록에 남긴 사진 매매(snapshot.trades)도 이미 기록한 매매로 본다
+    const old = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}], ['2026-11-17', 'auto', { tq: 10945 }], ['2026-11-23', 'auto', { tq: 10950 }], ['2026-11-24', 'auto', { tq: 10900 }]], { tq: 10900 });
+    const K = 'stock|c:0177R0';
+    old.holdingSnapshots[2].trades = [{ k: K, side: 'buy', qty: 60, price: 427700 / 60, src: 'photo' }];
+    old.holdingSnapshots[3].trades = [{ k: K, side: 'buy', qty: 5, price: 6960, src: 'photo' }];
+    old.holdingSnapshots[4].trades = [{ k: K, side: 'sell', qty: 50, price: 7490, src: 'photo' }];
+    const oo = run(old);
+    eq('#R9f 예전 방식의 그날 기록(snapshot.trades) = dup · 아무것도 바꾸지 않음', [oo.results.map(r => r.status), oo.next === old], [['dup', 'dup', 'dup'], true]);
+    // 예수금 체크를 켜도(옛 화면) 예수금은 바꾸지 않는다
     const c = run(p0, PHOTO, { cashOn: true });
-    eq('#R10 예수금 체크: 2,534 − 427,700 − 34,800 + 374,500', [c.next.portfolio[0].depositAmount, c.cash], [2534 - 427700 - 34800 + 374500, { before: 2534, after: 2534 - 427700 - 34800 + 374500 }]);
+    eq('#R10 ⚠️ 예수금 체크를 켜도 2,534 그대로 · cash null', [c.next.portfolio[0].depositAmount, c.cash], [2534, null]);
   }
-  // ── #M 옮기기 — 오늘 표에서 이미 10,900으로 고쳤으면 그 변경을 매매 날짜로 ──
+  // ── #M 표를 이미 맞춘 계좌(잔고 사진·표 수정) — 그래도 계좌 표·보유 기록은 그대로, 매매 내역에만 ──
   {
     const p0 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}], ['2026-11-26', 'auto', { tq: 10900 }]], { tq: 10900 });
     const out = run(p0);
-    const n = out.next;
-    const inv24 = Math.round((113049394 + 427700 + 34800) * 10900 / 10950);
-    eq('#M1 옮김 · 표 수량 그대로 10,900', [out.applied, out.moved, live(n).quantity], [3, [NAME], 10900]);
-    eq('#M2 매매 날짜 사이: 11/20 10,945 · 11/25 10,900 · 11/26 기록 10,900', [itemAt(n, '2026-11-20').quantity, itemAt(n, '2026-11-25').quantity, itemAt(n, '2026-11-26').quantity], [10945, 10900, 10900]);
-    eq('#M3 투자금액은 표·11/26 기록까지 맞춤(표에서 손대지 않았으므로)', [live(n).investAmount, itemAt(n, '2026-11-26').investAmount], [inv24, inv24]);
-    ok('#M4 ⚠️ 되돌림 기록 없음', !wouldAddSnapshot(n));
-    // 표 수량이 사진 순매매와 다르면 옮기지 않고 더한다
-    const p1 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}], ['2026-11-26', 'auto', { tq: 11000 }]], { tq: 11000 });
-    eq('#M5 표가 사진과 안 맞으면(11,000) 더하기 → 11,015', [run(p1).moved, live(run(p1).next).quantity], [[], 11015]);
-    // 기록은 아직 첫 수량인데 표만 매매 뒤 수량(오늘 표에서 고침·잔고 사진) → 표에서 멈춘다(2026-12-15 — 전에는 두 번 더해 10,915)
-    const p2 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}]], { tq: 10900 });
-    const o2 = run(p2);
-    eq('#M5b 기록 없이 표만 10,900 → 옮김 · 표 10,900 그대로 · 11/20 기록 10,945', [o2.moved, live(o2.next).quantity, itemAt(o2.next, '2026-11-20').quantity], [[NAME], 10900, 10945]);
+    eq('#M1 세 건 기록 · 표 10,900 그대로', [out.applied, live(out.next).quantity], [3, 10900]);
+    eq('#M2 날짜 사이 보유 기록 그대로: 11/20 10,885 · 11/26 10,900', [itemAt(out.next, '2026-11-20').quantity, itemAt(out.next, '2026-11-26').quantity], [10885, 10900]);
+    ok('#M4 ⚠️ 되돌림 기록 없음', !wouldAddSnapshot(out.next));
   }
-  // ── #M6 해외 계좌(사용자 사진 2026-12-15 — 키움 거래내역 GPIQ) — 잔고 사진으로 표를 먼저 맞췄으면 옮긴다(달러 원가는 잔고 사진 값 그대로) ──
+  // ── #M6 해외 계좌(사용자 사례 2026-12-15 — 해외 8559 GPIQ: 사진 매매가 수량에 더해져 평가금이 두 배가 됨) ──
   {
     const GQ = (q, o = {}) => [
       { id: 'd', type: 'deposit', depositAmount: 9.97, depositAmountKrw: 10 },
@@ -164,23 +163,22 @@ if (T && U && S) {
       portfolio: GQ(liveQ, { usd: liveUsd, pp: liveUsd / liveQ }),
     });
     const KW = ['매매 | 11-09 | GPIQ | GPIQ | 매수 | 1 | 50.50', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 30 | 51.01', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 30 | 51.13', '매매 | 11-09 | GPIQ | GPIQ | 매수 | 89 | 52.40', '매매 | 11-10 | GPIQ | GPIQ | 매수 | 100 | 51.05'].join('\n');
-    const o6 = run(ov(2750, 141150.78), KW);
-    const g6 = o6.next.portfolio.find(i => i.code === 'GPIQ');
-    eq('#M6 해외 — 표가 이미 2,750(잔고 사진) → 옮김 · 표 수량 2,750 · 달러 원가 $141,150.78 그대로(두 번 더하지 않음)', [o6.applied, o6.moved.length, g6.quantity, g6.investAmountUsd], [2, 1, 2750, 141150.78]);
-    eq('#M7 해외 — 기록: 11/08 2,500 · 11/09 2,650 · 11/10 2,750 · 그날 매매 기록(달러 단가)', [itemAt(o6.next, '2026-11-08', 'GPIQ').quantity, itemAt(o6.next, '2026-11-09', 'GPIQ').quantity, itemAt(o6.next, '2026-11-10', 'GPIQ').quantity,
-      (o6.next.holdingSnapshots.find(s => s.date === '2026-11-10')?.trades || []).map(t => [t.side, t.qty, t.price])], [2500, 2650, 2750, [['buy', 100, 51.05]]]);
-    const o8 = run(ov(2500, 127500), KW);
-    const g8 = o8.next.portfolio.find(i => i.code === 'GPIQ');
-    eq('#M8 해외 — 표가 아직 2,500 이면 더하기 → 2,750 · 달러 원가 + 매수금액(127,500 + 12,914.3)', [o8.moved.length, g8.quantity, g8.investAmountUsd], [0, 2750, 127500 + 50.5 + 1530.3 + 1533.9 + 4663.6 + 5105]);
+    for (const [label, q, usd] of [['#M6 표 2,750(잔고 사진으로 맞춤)', 2750, 141150.78], ['#M8 표 2,500', 2500, 127500]]) {
+      const o = run(ov(q, usd), KW);
+      const g = o.next.portfolio.find(i => i.code === 'GPIQ');
+      eq(`${label} → 두 건 기록 · ⚠️ 표 수량·달러 원가·평균단가 그대로`, [o.applied, g.quantity, g.investAmountUsd, g.purchasePrice], [2, q, usd, usd / q]);
+      eq(`${label} → 보유 기록 11/08·11/09·11/10 모두 2,500 그대로 · 매매 내역(달러 단가)`, [itemAt(o.next, '2026-11-08', 'GPIQ').quantity, itemAt(o.next, '2026-11-09', 'GPIQ').quantity, itemAt(o.next, '2026-11-10', 'GPIQ').quantity,
+        o.next.tradeLog.map(e => [e.d, e.side, e.qty, Math.round(e.price * 1e4) / 1e4])], [2500, 2500, 2500, [['2026-11-09', 'buy', 150, Math.round(((50.5 + 1530.3 + 1533.9 + 4663.6) / 150) * 1e4) / 1e4], ['2026-11-10', 'buy', 100, 51.05]]]);
+    }
   }
-  // ── #D 그날 표에서 이미 고친 날 ──
+  // ── #D 그날 표에서 이미 고친 날 — 그래도 매매 내역에만 기록(보유 기록은 안 건드리므로 겹칠 걱정이 없다) ──
   {
     const p0 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}], ['2026-11-17', 'auto', { tq: 10945 }]], { tq: 10945 });
     const out = run(p0);
-    eq('#D1 11/17은 「그날 표에서 이미 고침」, 나머지 두 건만', [out.results.map(r => [r.date, r.status]), out.applied, live(out.next).quantity], [[['2026-11-17', 'dayedit'], ['2026-11-23', 'ok'], ['2026-11-24', 'ok']], 2, 10900]);
+    eq('#D1 세 건 모두 기록 · 표 10,945 그대로', [out.results.map(r => [r.date, r.status]), out.applied, live(out.next).quantity], [[['2026-11-17', 'ok'], ['2026-11-23', 'ok'], ['2026-11-24', 'ok']], 3, 10945]);
     ok('#D2 ⚠️ 되돌림 기록 없음', !wouldAddSnapshot(out.next));
   }
-  // ── #X 넣지 않는 경우 ──
+  // ── #X 기록하지 않는 경우 ──
   {
     const p0 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}]]);
     const txt = [
@@ -192,24 +190,26 @@ if (T && U && S) {
     ].join('\n');
     const out = run(p0, txt);
     const st = Object.fromEntries(out.results.map(r => [`${r.rawDate}|${r.qty}`, r.status]));
-    eq('#X1 계좌에 없는 종목 · 보유보다 많이 판 기록 · 매수 체결가 없음 · 날짜 못 읽음 · 오늘 이후', [st['11-20|3'], st['11-20|99999'], st['11-21|3'], st['어제|3'], st['2026-12-01|3']], ['noitem', 'short', 'noprice', 'nodate', 'future']);
-    eq('#X2 하나도 못 넣으면 계좌 그대로', [out.applied, out.next === p0], [0, true]);
-    // 그날엔 없던 종목(나중에 산 종목)
-    const p2 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }]]);
-    p2.holdingSnapshots[0].items = p2.holdingSnapshots[0].items.filter(i => i.code !== '0190G0');
-    p2.holdingSnapshots.push({ date: '2026-11-20', kind: 'auto', items: U.snapshotItemsFromPortfolio(mkLive()) });
-    eq('#X3 그날엔 이 계좌에 없던 종목', run(p2, '매매 | 11-10 | 0190G0 | KODEX 반도체 | 매수 | 3 | 5,000').results[0].status, 'notyet');
+    eq('#X1 계좌에 없는 종목 · 보유보다 많이 판 기록(글자 잘못 읽음) · 매수 체결가 없음 · 날짜 못 읽음 · 오늘 이후', [st['11-20|3'], st['11-20|99999'], st['11-21|3'], st['어제|3'], st['2026-12-01|3']], ['noitem', 'short', 'noprice', 'nodate', 'future']);
+    eq('#X2 하나도 못 적으면 계좌 그대로', [out.applied, out.next === p0], [0, true]);
+    // 그날 산 만큼은 그날 팔 수 있다(같은 사진 안의 매수 + 매도)
+    const sameDay = run(p0, ['매매 | 11-20 | 0177R0 | x | 매수 | 100 | 7,000', '매매 | 11-20 | 0177R0 | x | 매도 | 10985 | 7,010'].join('\n'));
+    eq('#X3 그날 매수 100 + 보유 10,885 = 10,985주 매도까지는 기록', sameDay.results.map(r => [r.side, r.status]), [['sell', 'ok'], ['buy', 'ok']]);
   }
-  // ── #U 되돌리기 — 보유 기록·계좌 표 수량·원가를 돌려놓고 그사이 바뀐 시세는 그대로 ──
+  // ── #U 되돌리기 — 매매 내역만 돌려놓고 그사이 바뀐 시세는 그대로 ──
   {
     const p0 = mkAcct([['2026-10-28', 'baseline', { cash: 0 }], ['2026-11-06', 'auto', {}]]);
     const u = T.tradePhotoUndo(p0);
     const out = run(p0, PHOTO, { cashOn: true });
     const moved = { ...out.next, portfolio: out.next.portfolio.map(i => (i.id === 't' ? { ...i, currentPrice: 7000 } : i)) };
     const back = T.undoTradePhoto(moved, u);
-    eq('#U1 보유 기록·수량·투자금액·예수금 원래대로', [back.holdingSnapshots === p0.holdingSnapshots, live(back).quantity, live(back).investAmount, back.portfolio[0].depositAmount], [true, 10885, 113049394, 2534]);
+    eq('#U1 매매 내역 없앰 · 보유 기록·수량·투자금액·예수금 그대로', [back.tradeLog === undefined, back.holdingSnapshots === p0.holdingSnapshots, live(back).quantity, live(back).investAmount, back.portfolio[0].depositAmount], [true, true, 10885, 113049394, 2534]);
     eq('#U2 그사이 바뀐 현재가는 그대로', live(back).currentPrice, 7000);
     ok('#U3 ⚠️ 되돌린 뒤도 되돌림 기록 없음', !wouldAddSnapshot(back));
+    // 이미 매매 기록이 있던 계좌 — 되돌리면 그 전 기록으로
+    const u2 = T.tradePhotoUndo(out.next);
+    const out2 = run(out.next, [`매매 | 11-25 | 0177R0 | ${NAME} | 매도 | 5 | 7,500`].join('\n'));
+    eq('#U4 한 줄 더 적은 뒤 되돌리기 = 앞의 세 줄로', [out2.next.tradeLog.length, T.undoTradePhoto(out2.next, u2).tradeLog.length], [4, 3]);
   }
 }
 
@@ -223,7 +223,7 @@ const cw = read('src/components/CardWindow.tsx');
 const pkg = JSON.parse(read('package.json'));
 const importsOf = (s) => [...s.matchAll(/^\s*import\s[^;]*?from\s*'([^']+)'/gm)].map(m => m[1]);
 eq('#W1 tradePhoto.ts는 세 모듈만(.ts 확장자 — 검증이 직접 import · holdingsPhoto는 import 0인 etfBrand.ts만 부름)', importsOf(tp), ['./utils.ts', './backdatedTrade.ts', './holdingsPhoto.ts']);
-ok('#W2 넣기는 자산검증과 같은 함수(planBackdatedTrade → applyBackdatedTrade, src photo)', /planBackdatedTrade\(p,/.test(tp) && /applyBackdatedTrade\(p, plan, base\)/.test(tp) && /src: 'photo'/.test(tp));
+ok('#W2 ⚠️ 사진 매매는 매매 내역(tradeLog)에만 — 지난 날짜 매매(planBackdatedTrade·applyBackdatedTrade)를 부르지 않는다', !/planBackdatedTrade|applyBackdatedTrade/.test(tp) && /tradeLog: \[\.\.\.\(Array\.isArray\(p0\?\.tradeLog\)/.test(tp) && /src: 'photo'/.test(tp));
 ok('#W3 그날 기록에 매매를 남긴다(trades — 두 번 넣기 막기)', /trades: \[\.\.\.prevTrades, rec\]/.test(bt) && /trades: \[rec\]/.test(bt));
 ok('#W4 창이 tradePhoto 함수를 import', /import\s*\{[^}]*parseTradeText[^}]*groupTrades[^}]*runTradePhoto[^}]*tradePhotoUndo[^}]*undoTradePhoto[^}]*\}\s*from\s*'\.\.\/tradePhoto'/.test(win));
 ok('#W5 /api/holdings-photo 에 kind trades로 보낸다 · 그 밖의 fetch는 PC 우편함(/api/pc-ask)뿐(화면은 AI를 직접 부르지 않는다)', /fetch\('\/api\/holdings-photo'/.test(win) && /kind: 'trades'/.test(win)

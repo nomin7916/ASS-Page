@@ -54,7 +54,7 @@ export default function MobileView({
   showDashboard, activePortfolioId, activeTitle, activeTotals, activeAccountType,
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
-  rebalanceData, rebalExtraQty, rebalSettings, trades,
+  rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
   div,
 }) {
@@ -670,7 +670,8 @@ export default function MobileView({
       {acctView === 'trade' && canAcctTrade && acctPf && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text }}>
           <ErrorBoundary label="매매내역">
-            <MobileAcctTrades C={C} hideAmounts={hideAmounts} acct={acctPf} name={activeTitle} trades={trades} onClose={closeAcctView} backRef={acctBackRef} />
+            <MobileAcctTrades C={C} hideAmounts={hideAmounts} acct={acctPf} name={activeTitle} trades={trades} onClose={closeAcctView} backRef={acctBackRef}
+              onPatch={onPatchAcct ? (fn) => onPatchAcct(acctPf.id, fn) : null} />
           </ErrorBoundary>
         </div>
       )}

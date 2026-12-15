@@ -59,7 +59,7 @@ export const tradeEligible = (item: any, isCashRow?: boolean): boolean =>
 const roundAmt = (n: number, usd: boolean): number => (usd ? Math.round(n * 100) / 100 : Math.round(n));
 
 // 항목에 원가를 쓴다(종류별 칸). isLive = 계좌 표 항목(해외는 investAmountUsd가 사용자 입력 칸).
-const writeCost = (it: any, kind: TradeCostKind, cost: number, qty: number, isLive: boolean): any => {
+export const writeCost = (it: any, kind: TradeCostKind, cost: number, qty: number, isLive: boolean): any => {
   const next = { ...it, quantity: qty };
   const c = Math.max(0, qty > 0 ? cost : 0);
   if (kind === 'invest') {

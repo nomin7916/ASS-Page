@@ -2,7 +2,7 @@
 // 휴대폰 계좌 화면 「매매내역」(사용자 요청 2026-12-15 — 계좌에서도 그 계좌의 매도·매수 내역).
 // 그 계좌의 모든 종목 매매를 날짜순(달 묶음)으로 · 종목별로도 · 줄을 누르면 그 종목의 「매매 내역」 창(MobileTradeSheet — 종목 차트와 같은 창).
 // 숫자 = src/mobileTrades.ts acctTradeView(종목마다 종목 차트와 같은 mobileTradeView — 과표 계산기 행 = PC 계산기 · 계산기 없는 종목(해외 등)은 깃발 + markLedger).
-// 보여 주기·고르기만 — 저장·fetch 0 · 금액 숨김이면 금액·수량 가림(가격·% 는 그대로) · 뒤로 가기 = 창 먼저(backRef).
+// 보여 주기·고르기만 — 저장·fetch 0(맨 위 PhotoTradeFixCard의 「바로잡기」만 onPatch로 지난 보유 기록을 고친다 — 사용자가 누를 때만) · 금액 숨김이면 금액·수량 가림(가격·% 는 그대로) · 뒤로 가기 = 창 먼저(backRef).
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { taxCalcStocks, buildTaxStockRows } from './KrEtfTaxMatrix';
@@ -10,6 +10,7 @@ import { acctTradeView, tradeDayLabel, tradeMonthLabel } from '../mobileTrades';
 import { MASK } from '../mobileView';
 import { MARK_COLOR } from './TradeMarks';
 import MobileTradeSheet from './MobileTradeSheet';
+import PhotoTradeFixCard from './PhotoTradeFixCard';
 
 const RESET = { border: 0, margin: 0, padding: 0, background: 'none', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent', textAlign: 'inherit' };
 const ICON_BTN = { ...RESET, flex: 'none', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' };
@@ -20,7 +21,7 @@ const FMT_QTY = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
 const FMT_PCT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TABS = [['all', '전체'], ['b', '매수'], ['s', '매도'], ['stock', '종목']];
 
-export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, onClose, backRef }) {
+export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, onClose, backRef, onPatch }) {
   const [tab, setTab] = useState('all');
   const [sel, setSel] = useState(null);   // { key, focus } — 종목 「매매 내역」 창
   const us = acct?.accountType === 'overseas';
@@ -108,6 +109,7 @@ export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, o
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', padding: '12px 16px calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+        <PhotoTradeFixCard C={C} acct={acct} us={us} hideAmounts={hideAmounts} onPatch={onPatch} />
         {!rows.length ? (
           <div style={{ padding: '56px 0', textAlign: 'center', color: C.sub, fontSize: 14 }}>매매 기록이 없습니다</div>
         ) : (

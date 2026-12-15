@@ -1039,6 +1039,16 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
         if (side) put(1, key, s.date, side, Math.abs(holdNum(t.qty)), holdNum(t.price));
       }
     }
+    // ② 매매 기록(tradeLog — 주문내역 사진으로 넣은 매매. 계좌 수량·평균단가·예수금은 바꾸지 않는다)
+    for (const t of Array.isArray(p.tradeLog) ? p.tradeLog : []) {
+      if (!t || t.del) continue;
+      const m = /^(stock|fund)\|c:(.+)$/.exec(String(t.k || ''));
+      if (!m) continue;
+      const key = holdingKey(m[2]);
+      if (taxKeys.has(key)) continue;
+      const side = t.side === 'buy' ? 'b' : t.side === 'sell' ? 's' : null;
+      if (side) put(1, key, String(t.d || ''), side, Math.abs(holdNum(t.qty)), holdNum(t.price));
+    }
     const rec = new Map<string, { qty: number; px: number }>();
     for (const k of new Set([...bySrc[0].keys(), ...bySrc[1].keys()])) {
       const a = bySrc[0].get(k), b = bySrc[1].get(k);

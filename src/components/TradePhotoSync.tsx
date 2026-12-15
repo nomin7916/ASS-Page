@@ -1,6 +1,8 @@
 // @ts-nocheck
 // 자산 평가액 추이 「📷 주문내역 사진으로 매매 넣기」(사용자 요청 2026-11-26) — 증권사 주문·체결내역 사진을 올리면 체결된 매매마다
-// 그날의 보유수량·투자금액을 바꾸고 그 뒤 기록과 계좌 표까지 맞춘다(자산검증 「매매 반영」과 같은 함수 — src/tradePhoto.ts → backdatedTrade).
+// 계좌의 매매 기록(tradeLog)에 적는다 = 매매 내역에만(src/tradePhoto.ts runTradePhoto).
+// ⚠️ 계좌 수량·평균단가·예수금은 바꾸지 않는다(사용자 확정 2026-12-15 — 전에는 지난 날짜 매매로 넣어 해외 GPIQ가 두 배가 됐다).
+//    예수금 반영 칸(cashOn)도 없앴다 — 다시 넣지 말 것.
 // 사진 고르기 → 기기에서 줄이기 → /api/holdings-photo(kind 'trades', 구글 Gemini) → 끝까지 받은 답({d:1})만 → 바로 넣기 + [되돌리기].
 // 키: 사진으로 보유 맞추기와 같다(관리자 = 사이트 키 · 다른 사용자 = 내 Gemini 키 — App의 keyApi가 내 Drive ai_settings.json에서 읽고 쓴다).
 // ⚠️ 사진은 저장하지 않는다(메모리에서 줄여 보내기만). ⚠️ 쓰기는 patchAccount(앱 탭이 최신 계좌 위에서 다시 계산)로만.
@@ -33,7 +35,7 @@ const fmtQty = (n) => (Number(n) || 0).toLocaleString('ko-KR', { maximumFraction
 
 export default function TradePhotoSync({ open, onClose, account = null, isAdmin = false, viewingAs = false, keyApi = null, patchAccount, stockHistoryMap = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
-  const [cashOn, setCashOn] = useState(false);
+  const cashOn = false;   // 매매 기록은 예수금을 바꾸지 않는다(2026-12-15)
   const [keyState, setKeyState] = useState({ loaded: false, key: '', canSave: false, error: '' });
   const [keyInput, setKeyInput] = useState('');
   const [keyBusy, setKeyBusy] = useState(false);
@@ -234,7 +236,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
   };
 
   // ── 프로그램 읽기(AI 없이 · 무료 · 사진은 이 기기에서만): 글자 인식(screenOcr) → 화면 종류(주문내역·잔고) → 표 구조 해석(tradeOcr)
-  //    → 프로그램 검수(글자 확신·머리줄·그날 종가) → 잔고 사진이 있으면 그 수량에 맞는 매매만 → 같은 넣기(runTradePhoto) + 되돌리기.
+  //    → 프로그램 검수(글자 확신·머리줄·그날 종가) → 매매 기록(runTradePhoto — 매매 내역에만) + 되돌리기.
   //    확인 필요한 줄은 넣지 않고 「AI로 읽기·검수」의 붙여넣기 칸에 넣어 둔다(고친 뒤 「넣기」 또는 AI로 검수).
   const readByOcr = async (e) => {
     const list = Array.from(e.target.files || []);
@@ -289,7 +291,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const acct = accountRef.current;
     if (!acct) return;
     // 종목명이 안 보이는 거래내역(키움 해외 「전체」 — 종목명 칸이 화면 밖)은 그날 종가와 체결가로 이 계좌 종목을 찾는다(하나뿐일 때만)
-    // 검수 → 잔고 기준 → 넣기 계획은 사진 맞추기 창(휴대폰 카메라)과 같은 함수 하나(src/photoRoute.ts ocrTradePlan).
+    // 검수 → 기록 계획은 사진 맞추기 창(휴대폰 카메라)과 같은 함수 하나(src/photoRoute.ts ocrTradePlan).
     const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash, merge });
     const checks = tp.checks;
     let undo = null;
@@ -316,7 +318,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     }
     setRun({ phase: 'done', n, parsed, out, undo, opts: { cashOn: cash, today }, model });
   };
-  // 예전 매매와 줄이 안 맞는 날(oldmix)에서 「빠진 N주 넣기」를 고르면 그 수량만 지금 계좌 위에(사진 맞추기 창과 같은 tradeGapGroup · 2026-12-14)
+  // 예전 기록과 줄이 안 맞는 날(oldmix)에서 「빠진 N주 기록」을 고르면 그 수량만 매매 기록에(사진 맞추기 창과 같은 tradeGapGroup · 2026-12-14)
   const pickTradeGap = (i, pick) => {
     const r = run.phase === 'done' && run.out ? run.out.results[i] : null;
     if (!r || r.status !== 'oldmix' || r.pick) return;
@@ -325,7 +327,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       const g = tradeGapGroup(r);
       const acct = accountRef.current;
       if (!g || !acct || !patchAccount) return;
-      const opts = { ...(run.opts || {}), anchored: false, today: getTodayKST() };
+      const opts = { ...(run.opts || {}), today: getTodayKST() };
       const o = runTradePhoto(acct, [g], { ...opts, accountType: acct.accountType });
       res = o.results[0] || null;
       if (o.applied > 0) {
@@ -496,21 +498,12 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 text-[12.5px] text-gray-300 leading-relaxed">
           <div className="space-y-1">
-            <p>증권사 앱의 <b className="text-gray-100">주문내역(체결내역) 화면</b>을 캡처해 올리면, 체결된 매매마다 <b className="text-blue-200">그날의 보유수량·투자금액</b>을 바꾸고 그 뒤 날짜와 <b className="text-blue-200">계좌 표</b>까지 맞춥니다.</p>
-            <p className="text-gray-400">매수 = 투자금액 + 체결수량 × 평균체결가 · 매도 = 평균단가 그대로 판 수량만큼 원가를 뺍니다. 같은 날 여러 번 체결한 것은 합칩니다. 이미 넣은 매매는 건너뜁니다.</p>
+            <p>증권사 앱의 <b className="text-gray-100">주문내역(체결내역) 화면</b>을 캡처해 올리면, 체결된 매매를 <b className="text-blue-200">매매 내역</b>에만 기록합니다 — 계좌 수량·평균단가·예수금은 그대로입니다.</p>
           </div>
-
-          <label className="flex items-start gap-2 rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 cursor-pointer">
-            <input type="checkbox" className="mt-1" checked={cashOn} disabled={busy} onChange={e => setCashOn(e.target.checked)} />
-            <span>
-              <span className="text-gray-200">매매 대금을 예수금에도 반영 (매수 −, 매도 +)</span>
-              <span className="block text-[11px] text-gray-500">예수금을 증권사 잔고로 따로 맞춰 두셨다면 체크하지 마세요.</span>
-            </span>
-          </label>
 
           <div className="rounded-lg border border-sky-600/60 bg-sky-950/30 px-3 py-2.5 space-y-1.5">
             <div className="flex items-center gap-1.5 text-gray-100 font-semibold"><ScanText size={15} className="text-sky-300" />프로그램이 읽어 넣습니다 <span className="font-normal text-gray-400">— AI 없이 · 무료</span></div>
-            <p className="text-[11.5px] text-gray-400">주문내역(체결내역) 사진과 <b className="text-gray-200">잔고 사진(MY자산·보유종목)</b>을 함께 고르면, 잔고 수량을 기준으로 <b className="text-gray-200">아직 표에 없는 매매만</b> 넣습니다. 사진은 이 기기 밖으로 나가지 않습니다(처음 한 번 글자 인식 엔진 약 17MB를 받습니다).</p>
+            <p className="text-[11.5px] text-gray-400">주문내역(체결내역) 사진을 고르면 체결된 매매를 매매 내역에 기록합니다. 사진은 이 기기 밖으로 나가지 않습니다(처음 한 번 글자 인식 엔진 약 17MB를 받습니다).</p>
             <div className="flex items-center gap-2 flex-wrap">
               <label className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold text-[13px] transition ${busy || run.phase === 'ocr' ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'}`}
                 title="주문내역·잔고 사진 고르기 — 고르면 이 기기에서 글자를 읽어 바로 넣습니다" aria-label="주문내역·잔고 사진 고르기">
@@ -651,14 +644,14 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
               ) : out.applied > 0 ? (
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <p className={run.phase === 'undone' ? 'text-gray-400' : 'text-emerald-300 font-semibold'}>
-                    {run.phase === 'undone' ? '되돌렸습니다 — 넣기 전으로 돌아갔습니다.' : `넣었습니다 — 매매 ${out.applied}건${skippedN ? ` · 건너뜀 ${skippedN}건` : ''}`}
+                    {run.phase === 'undone' ? '되돌렸습니다 — 기록하기 전으로 돌아갔습니다.' : `매매 내역에 기록했습니다 — 매매 ${out.applied}건${skippedN ? ` · 건너뜀 ${skippedN}건` : ''} · 계좌 수량·예수금은 그대로`}
                   </p>
                   {run.phase === 'done' && run.undo && (
                     <button onClick={undoApply} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gray-700 hover:bg-gray-600 text-gray-100 text-[12px] font-bold"><RotateCcw size={12} />되돌리기</button>
                   )}
                 </div>
               ) : (
-                <p className="text-gray-300">넣을 매매가 없습니다 — 아래 까닭을 확인해 주세요.</p>
+                <p className="text-gray-300">기록할 매매가 없습니다 — 아래 까닭을 확인해 주세요.</p>
               )}
               {results.length > 0 && (
                 <div className="overflow-x-auto">
@@ -675,9 +668,9 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                           <td className="py-1 px-2 text-gray-200 max-w-[96px] sm:max-w-[170px] truncate">{r.itemName || r.name || r.code}</td>
                           <td className={`py-1 px-2 text-right whitespace-nowrap font-semibold ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {fmtQty(r.qty)}주
                             {Array.isArray(r.parts) && r.parts.length > 1 && <span className="block text-[11px] font-normal text-gray-500">{r.parts.map(x => fmtQty(x[0])).join('·')}</span>}
-                            {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 넣은 줄 {r.already}개 뺌</span>}</td>
+                            {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 기록한 줄 {r.already}개 뺌</span>}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.price > 0 ? money(r.price) : '-'}</td>
-                          <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.status === 'ok' ? `${fmtQty(r.before)} → ${fmtQty(r.after)}` : '-'}</td>
+                          <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.status === 'ok' ? fmtQty(r.before) : '-'}</td>
                           <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${r.status === 'ok' ? 'text-emerald-300' : r.status === 'dup' || r.status === 'dayedit' || r.status === 'intable' ? 'text-gray-500' : 'text-amber-300'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}
                             {r.status === 'oldmix' && r.gap && run.phase === 'done' && <span className="block text-[11px] font-normal pt-0.5"><TradeGapPick r={r} canPick={!!patchAccount} onPick={(k) => pickTradeGap(i, k)} money={money} /></span>}</td>
                         </tr>
@@ -685,30 +678,6 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                     </tbody>
                   </table>
                 </div>
-              )}
-              {out.applied > 0 && out.live.length > 0 && (
-                <ul className="text-[11.5px] text-gray-300 space-y-0.5">
-                  {out.live.map(l => (
-                    <li key={l.k}>계좌 표 · <b className="text-gray-100">{l.name}</b>: 수량 {fmtQty(l.qtyBefore)} → <b className="text-gray-100">{fmtQty(l.qtyAfter)}</b>주 · 투자금액 {money(l.costBefore)} → <b className="text-gray-100">{money(l.costAfter)}</b></li>
-                  ))}
-                  {out.cash && <li>계좌 표 · 예수금: {money(out.cash.before)} → <b className="text-gray-100">{money(out.cash.after)}</b></li>}
-                </ul>
-              )}
-              {run.ocr && run.ocr.anchors.length > 0 && (
-                <ul className="text-[11.5px] text-gray-300 space-y-0.5">
-                  {run.ocr.anchors.map(a => {
-                    const l = out.live.find(x => x.name === a.name);
-                    const gap = l && a.holdInvest > 0 ? Math.round(l.costAfter - a.holdInvest) : 0;
-                    return (
-                      <li key={a.name} className={a.ok ? '' : 'text-amber-300'}>
-                        잔고 사진 기준 · <b className="text-gray-100">{a.name}</b>: {a.ok
-                          ? `표 ${fmtQty(a.liveQty)}주 → 잔고 ${fmtQty(a.holdQty)}주${a.applied ? ` · 빠진 매매 ${a.applied}건을 넣음` : ' · 이미 같음'}`
-                          : `잔고 ${fmtQty(a.holdQty)}주와 맞는 매매 묶음이 없어 넣지 않았습니다(표 ${fmtQty(a.liveQty)}주) — 계좌 표 「사진으로 보유 맞추기」로 맞춰 주세요`}
-                        {a.ok && Math.abs(gap) > Math.max(1000, a.holdInvest * 0.002) && <span className="text-amber-300"> · 투자금액이 잔고 사진과 {money(Math.abs(gap))} 다릅니다</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
               )}
               {run.ocr && run.ocr.checks.length > 0 && (
                 <div className="text-[11.5px] text-amber-200 space-y-0.5">
@@ -721,12 +690,9 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                   : `사진에서 겹친 줄 ${run.ocr.merge.seams.length + run.ocr.merge.doubts.length}개는 한 번만 셌습니다 · ${[...run.ocr.merge.seams, ...run.ocr.merge.doubts].map(t => `${t.date ? formatShortDate(t.date) : t.rawDate} ${t.side === 'buy' ? '매수' : '매도'} ${fmtQty(t.qty)}주`).join(' · ')}`}</p>
               )}
               {run.ocr && run.ocr.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">표를 찾지 못한 사진 {run.ocr.unknown}장 — 주문내역·잔고 화면이 다 보이게 다시 찍거나 「AI로 읽기·검수」를 써 주세요.</p>}
-              {run.ocr && run.ocr.orderPhotos === 0 && run.ocr.holds > 0 && <p className="text-[11.5px] text-gray-400">잔고 사진만 있습니다 — 매매를 날짜에 넣으려면 주문내역 사진을 함께 올려 주세요(잔고만 맞추려면 계좌 표 「사진으로 보유 맞추기」).</p>}
-              {out.moved.length > 0 && (
-                <p className="text-[11.5px] text-emerald-300/90">{out.moved.join(', ')} — 계좌 표가 이미 매매를 모두 반영한 수량이라, 그 변경을 매매 날짜로 옮겼습니다(표 수량은 그대로, 투자금액만 맞춤).</p>
-              )}
+              {run.ocr && run.ocr.orderPhotos === 0 && run.ocr.holds > 0 && <p className="text-[11.5px] text-gray-400">잔고 사진만 있습니다 — 매매를 기록하려면 주문내역 사진을 올려 주세요(잔고 맞추기는 계좌 표 「사진으로 보유 맞추기」).</p>}
               {results.some(r => r.status === 'noitem' || r.status === 'notyet') && (
-                <p className="text-[11.5px] text-gray-400">이 계좌에 없던 종목의 매매는 넣지 않았습니다 — 자산 평가액 추이에서 그 날짜를 눌러 「종목 추가」로 먼저 넣은 뒤 사진을 다시 올려 주세요.</p>
+                <p className="text-[11.5px] text-gray-400">이 계좌에 없는 종목의 매매는 기록하지 않았습니다.</p>
               )}
               {run.parsed && run.parsed.skipped.length > 0 && (
                 <details className="text-[11.5px] text-gray-500">

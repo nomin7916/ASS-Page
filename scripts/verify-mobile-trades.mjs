@@ -341,7 +341,7 @@ ok('#MT59 휴대폰 계좌 화면 「매매내역」 단추(깃발 계좌만) �
   /^import MobileAcctTrades from '\.\/MobileAcctTrades';$/m.test(read('src/components/MobileView.tsx')) && /^import \{ ACCT_TRADE_SKIP \} from '\.\.\/mobileTrades';$/m.test(read('src/components/MobileView.tsx'))
   && /const canAcctTrade = !showDashboard && !ACCT_TRADE_SKIP\.includes\(activeAccountType\);/.test(MV)
   && /data-acct-btn="trade" onClick=\{\(\) => openAcctView\('trade'\)\}/.test(MV)
-  && /<MobileAcctTrades C=\{C\} hideAmounts=\{hideAmounts\} acct=\{acctPf\} name=\{activeTitle\} trades=\{trades\} onClose=\{closeAcctView\} backRef=\{acctBackRef\} \/>/.test(MV)
+  && /<MobileAcctTrades C=\{C\} hideAmounts=\{hideAmounts\} acct=\{acctPf\} name=\{activeTitle\} trades=\{trades\} onClose=\{closeAcctView\} backRef=\{acctBackRef\}\s+onPatch=\{onPatchAcct \? \(fn\) => onPatchAcct\(acctPf\.id, fn\) : null\} \/>/.test(MV)
   && /const acctPf = !showDashboard && acctView \? \(\(portfolios \|\| \[\]\)\.find\(\(p\) => p && p\.id === activePortfolioId\) \|\| null\) : null;/.test(MV));
 if (W) {
   const PF2 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 10, investAmountUsd: 500 }],
@@ -349,7 +349,22 @@ if (W) {
   const h = W.holdingsFor(W.buildHoldings([PF2]), 'GPIQ', 'us'), mk = W.tradeMarksFor(W.buildTradeMarks([PF2]), 'GPIQ', 'us');
   ok('#MT51 해외 계좌 매입가·매매 표시 = USD(달러 차트에만)', h.length === 1 && near(h[0].avg, 50) && h[0].cur === 'USD' && mk.length === 1 && mk[0].cur === 'USD'
     && W.tradeMarksFor(W.buildTradeMarks([PF2]), 'GPIQ', 'kr').length === 0);
+  // 매매 기록(tradeLog — 주문내역 사진의 매매, 계좌 수량을 바꾸지 않는다 · 사용자 신고 2026-12-15)도 깃발·매매 내역에 나온다
+  const PF3 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 10, investAmountUsd: 500 }],
+    holdingSnapshots: [{ date: '2026-11-09', items: [{ type: 'stock', code: 'GPIQ', quantity: 10, purchasePrice: 50 }] }],
+    tradeLog: [{ id: 'a', d: '2026-11-20', k: 'stock|c:GPIQ', side: 'buy', qty: 3, price: 52, src: 'photo' }, { id: 'b', d: '2026-11-25', k: 'stock|c:GPIQ', side: 'sell', qty: 2, price: 55, src: 'photo' }] };
+  const mk3 = W.tradeMarksFor(W.buildTradeMarks([PF3]), 'GPIQ', 'us');
+  ok('#MT60 매매 기록(tradeLog)도 깃발 — 11/20 매수 3 @52 · 11/25 매도 2 @55 · 계좌 수량 10 그대로(추정 깃발 없음)',
+    mk3.length === 2 && mk3[0].d === '2026-11-20' && mk3[0].side === 'b' && near(mk3[0].qty, 3) && near(mk3[0].px, 52) && !mk3[0].est
+    && mk3[1].side === 's' && near(mk3[1].qty, 2) && near(mk3[1].px, 55) && PF3.portfolio[0].quantity === 10);
+  const PF4 = { ...PF3, tradeLog: [...PF3.tradeLog, { id: 'c', d: '2026-11-21', k: 'stock|c:GPIQ', side: 'buy', qty: 1, price: 50, del: 1 }] };
+  ok('#MT61 지운 매매 기록(del)은 깃발에 없음', W.tradeMarksFor(W.buildTradeMarks([PF4]), 'GPIQ', 'us').length === 2);
 }
+ok('#MT62 「매매내역」 맨 위 = 지난 보유 기록 바로잡기 카드(PhotoTradeFixCard — 누를 때만 onPatch) · App onPatchAcct = 그 계좌만',
+  /^import PhotoTradeFixCard from '\.\/PhotoTradeFixCard';$/m.test(read('src/components/MobileAcctTrades.tsx'))
+  && /<PhotoTradeFixCard C=\{C\} acct=\{acct\} us=\{us\} hideAmounts=\{hideAmounts\} onPatch=\{onPatch\} \/>/.test(read('src/components/MobileAcctTrades.tsx'))
+  && /onPatchAcct=\{\(pid, fn\) => setPortfolios\(prev => prev\.map\(p => \(p\.id !== pid \? p : fn\(p\)\)\)\)\}/.test(read('src/App.tsx'))
+  && /onClick=\{apply\}/.test(read('src/components/PhotoTradeFixCard.tsx')));
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-trades — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

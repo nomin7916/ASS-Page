@@ -105,7 +105,7 @@ function PickCard({ p, targets, extra, onChoose, disabled }) {
 // 화면(사용자 요청 2026-11-28 「글을 읽지 않고 감각적으로」): 큰 카메라 칸 하나(누르면 사진 고르기 · PC는 끌어 놓기·붙여넣기도) →
 // 프로그램 읽기(OCR). 설명·주의·AI로 읽기(내 키)는 머리줄 ⓘ를 눌렀을 때만(more). initialFiles = 휴대폰 화면 카메라로 이미 고른 사진(열리자마자 읽기).
 // 어떤 사진이든(사용자 요청 2026-12-03 — src/photoRoute.ts): 잔고·예수금 밖의 사진도 알아보고 그 카드에 넣는다 —
-//   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 지난 날짜 매매) ·
+//   분배금 입금(divExYm·onDividend — 분배금 현황을 쓰는 계정만 App이 넘긴다) · 주문·체결내역(patchAccount·stockHistoryMap — 매매 내역 기록 tradeLog · 계좌 수량·예수금은 그대로) ·
 //   과세(과표) 화면(onTaxEvents·onTaxEx — 과표 계산기, 분배금 현황과 같은 계정만).
 // 사진 속 계좌번호(사용자 확정 2026-12-08 — src/photoRoute.ts planPhotoAccounts): ⚠️ 계좌에서 연 창(accountId 있음)은 모든 사진을 그 계좌에만
 //   (사용자 확정 2026-12-11). accountId '' = 휴대폰 첫 화면 카메라·공유로 받은 캡처 — 계좌번호 끝자리·번호 뒤 글자(「AI」)와 맞는 계좌에 넣는다
@@ -511,7 +511,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       const ask = tradeMergeAsk(acctNow(), others.filter(o => o.trades).map(o => o.trades), closeOfMap(shmRef.current));
       if (ask) { setRun({ phase: 'tradeask', n, ask, again: { photos, unknown: unknown0, files } }); return; }
     }
-    // 분배금·매매는 잔고보다 먼저 넣는다(매매가 같은 묶음의 잔고 사진 수량을 기준으로 빠진 것만 넣고, 그 뒤 잔고가 표를 사진대로 맞춘다).
+    // 분배금·매매는 잔고보다 먼저 넣는다(매매는 매매 내역에만 기록 — 계좌 표 수량은 그 뒤 잔고 사진이 사진대로 맞춘다 · 사용자 확정 2026-12-15).
     const extra = anyOther ? applyOthers(others, holds, today, merge || 'once') : null;
     // 프로그램이 잔고 표를 못 찾았으면 AI(2순위)로 — 쓸 수 있을 때만(관리자 · 내 Gemini 키). 사용자 확정 2026-11-26: 사진은 OCR 1순위 · AI 2순위.
     const cashPlan = planCashSync(cash, itemsRef.current, usd ? {} : { kr: true, newId: generateId() });
@@ -534,7 +534,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   };
 
   // ── 잔고·예수금 밖의 사진(src/photoRoute.ts) — 바로 넣고 결과(run.ocr.div · run.ocr.trade)를 돌려준다 ──
-  // 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창과 같은 ocrTradePlan · 예수금은 바꾸지 않음 · 같은 묶음의 잔고 사진 = 기준 수량).
+  // 주문·체결내역 → 매매 내역 기록(주문내역 사진 창과 같은 ocrTradePlan · 계좌 수량·평균단가·예수금은 바꾸지 않음).
   // 분배금 입금 → 분배금 현황 세후·세금(이 계좌 국내 종목 · 저장 키 = 지급일의 배당락월 divExYm · 올해 지급분만 바로 — 지난 해는 「넣기」를 누를 때만).
   const acctNow = () => (portfoliosRef.current || []).find(p => p && p.id === accountId) || null;
   const divOptsNow = () => divPhotoOpts(acctNow, divExYm, Number(getTodayKST().slice(0, 4)));
@@ -592,7 +592,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     }
     // 과세(과표) 화면 → 과표 계산기(그 종목) — 같은 묶음의 주문·체결내역은 그 종목 체결만 함께(계산기 머리 카메라와 같은 읽기) ·
     // 주문·체결내역만 있어도 그 종목 계산기 매매로(사용자 요청 2026-12-03) · 계산기가 있는 계좌만(taxCalcOn) ·
-    // 새 행의 전일 수량은 위 매매를 넣은 뒤의 계좌(after)에서 · 배당 과표는 빈 달만.
+    // 새 행의 전일 수량은 지금 계좌(매매 기록은 계좌 수량을 바꾸지 않는다 — after = 매매 기록만 늘어난 계좌) · 배당 과표는 빈 달만.
     const taxLines = others.filter(o => o.tax).map(o => o.lines);
     const ordLines = others.filter(o => o.trades).map(o => o.lines);
     const taxOn = !usd && !!acct && !!onTaxEvents && !!onTaxEx && taxCalcOn(acct);
@@ -613,7 +613,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     }
     return ex;
   };
-  // 계좌 매매 — 예전 매매와 줄이 안 맞는 날(oldmix)에서 「빠진 N주 넣기」를 고르면 그 수량만 지금 계좌 위에 넣는다(2026-12-14)
+  // 계좌 매매 — 예전 기록과 줄이 안 맞는 날(oldmix)에서 「빠진 N주 기록」을 고르면 그 수량만 매매 기록(tradeLog)에 더한다(2026-12-14 · 계좌 수량은 그대로)
   const pickTradeGap = (i, pick) => {
     const tr = run.ocr && run.ocr.trade;
     const r = tr && tr.results[i];
@@ -623,7 +623,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       const g = tradeGapGroup(r);
       const acct = acctNow();
       if (!g || !acct || !patchAccount) return;
-      const opts = { ...(tr.opts || {}), anchored: false, today: getTodayKST() };
+      const opts = { ...(tr.opts || {}), today: getTodayKST() };
       const out = runTradePhoto(acct, [g], { ...opts, accountType: acct.accountType });
       res = out.results[0] || null;
       if (out.applied > 0) {
@@ -834,7 +834,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           {more && (<>
           <div className="space-y-1">
             <p>증권사 앱의 <b className="text-gray-100">잔고(보유종목) 화면</b>을 캡처해 위 칸을 눌러 고르면(PC는 끌어 놓기·붙여넣기도), 이 계좌 종목의 <b className="text-blue-200">보유수량·투자금액(매입금액)</b>을 사진대로 맞춥니다. 고르는 창에는 방금 찍은 캡처가 맨 앞에 있습니다.</p>
-            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역 · 과세(과표) 화면</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 지난 날짜 매매 · 과표 계산기)에 넣습니다. 함께 고른 잔고 사진이 있으면 매매는 그 보유수량에 맞는 것(아직 표에 없는 매매)만 넣습니다. 주문내역은 그 종목의 과표 계산기 매매(수량·단가)로도 넣고, 과세 화면은 화면 위 종목 이름으로 그 종목의 과표 계산기에 넣습니다(이미 매매가 있는 날은 새 행 없이 빈 과표만 채움 · 배당 과표는 빈 달만).</p>
+            <p>잔고 말고도 <b className="text-gray-100">예수금 · 거래내역(분배금 입금) · 주문·체결내역 · 과세(과표) 화면</b> 사진을 섞어 골라도 됩니다 — 사진마다 화면을 알아보고 맞는 곳(예수금 행 · 분배금 현황 · 매매 내역 · 과표 계산기)에 넣습니다. 매매는 매매 내역에만 기록합니다(계좌 수량·평균단가·예수금은 그대로 — 보유 수량은 잔고 사진으로 맞춥니다). 주문내역은 그 종목의 과표 계산기 매매(수량·단가)로도 넣고, 과세 화면은 화면 위 종목 이름으로 그 종목의 과표 계산기에 넣습니다(이미 매매가 있는 날은 새 행 없이 빈 과표만 채움 · 배당 과표는 빈 달만).</p>
             {usd && <p className="text-amber-200/90">해외 계좌 — 키움 해외잔고에서 「원화」 버튼을 눌러 <b>「외화」</b>로 바꾼 화면(매입금액이 달러)을 찍어 주세요. 원화 화면은 넣지 않습니다(원화 매입금액은 환율에 따라 바뀌어서). 종목은 한글 이름 아래 티커(예: GPIQ)로 맞춥니다.</p>}
             <p className="text-gray-400">목록이 길면 내려 가며 찍은 사진을 <b className="text-gray-200">한 번에 모두</b> 고르세요.</p>
           </div>

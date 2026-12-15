@@ -122,8 +122,9 @@ if (O && P && HP && U) {
     [[['2026-11-24', '0177R0', 'sell', 50], ['2026-11-24', '0190G0', 'sell', 400]], ['intable', 'intable', 'intable', 'intable', 'intable']]);
   const out = P.runTradePhoto(p0, an.apply, { accountType: 'portfolio', today: TODAY });
   const lv = (c) => out.next.portfolio.find(i => i.code === c);
-  eq('#A2 넣은 뒤 계좌 표 = 잔고 사진(수량 같음 · 매입금액 ±2원)', [lv('0177R0').quantity, lv('0190G0').quantity, Math.abs(lv('0177R0').investAmount - 112530104) <= 2, Math.abs(lv('0190G0').investAmount - 79636396) <= 2], [10835, 10127, true, true]);
-  eq('#A3 매도는 그 날짜(11/24)에 — 전날은 그대로', [U.resolveHoldings(out.next, '2026-11-23').items.find(i => i.code === '0177R0').quantity, U.resolveHoldings(out.next, '2026-11-24').items.find(i => i.code === '0177R0').quantity], [10885, 10835]);
+  eq('#A2 ⚠️ 매매는 매매 내역에만 — 계좌 표 수량·매입금액 그대로(10,885 · 10,527 · 계좌 수량은 잔고 사진이 맞춘다 — 2026-12-15)', [lv('0177R0').quantity, lv('0190G0').quantity, lv('0177R0').investAmount, lv('0190G0').investAmount, (out.next.tradeLog || []).map(e => [e.d, e.code, e.side, e.qty]).sort()],
+    [10885, 10527, 113049394, 82781906, [['2026-11-24', '0177R0', 'sell', 50], ['2026-11-24', '0190G0', 'sell', 400]]]);
+  eq('#A3 ⚠️ 보유 기록도 그대로 — 11/23·11/24 모두 10,885', [U.resolveHoldings(out.next, '2026-11-23').items.find(i => i.code === '0177R0').quantity, U.resolveHoldings(out.next, '2026-11-24').items.find(i => i.code === '0177R0').quantity], [10885, 10885]);
   const an2 = P.anchorToHoldings(acct(10820, 10134), groups, h.holds);
   eq('#A4 표에 아무것도 안 들어갔으면(매매 전 수량) 일곱 묶음 모두 넣는다(같은 날·같은 구분은 합침)', [an2.apply.length, an2.skipped.length], [7, 0]);
   const an3 = P.anchorToHoldings(acct(10000, 10527), groups, h.holds);
@@ -485,9 +486,9 @@ ok('#W1 엔진 파일이 public/ocr/pp5에 있다(학습 사이트 vendor에서 
   && statSync(join(ROOT, 'public/ocr/pp5/rec.onnx.gz')).size > 8e6 && /Apache License 2\.0/.test(read('public/ocr/pp5/README.md')) && existsSync(join(ROOT, 'public/ocr/pp5/LICENSE-onnxruntime')));
 ok('#W2 엔진은 사이트 주소(/ocr/pp5)에서만 받는다 — 사진은 밖으로 보내지 않음(fetch 대상은 BASE 파일뿐)', /const BASE = '\/ocr\/pp5'/.test(so) && !/https?:\/\//.test(stripComments(so)) && (stripComments(so).match(/fetch\(/g) || []).length === 1);
 ok('#W3 배포 설정 — /ocr/ 은 화면 주소로 넘기지 않음 · 오래 저장', vj.rewrites.some(r => r.source.includes('ocr/')) && vj.headers.some(h => h.source === '/ocr/(.*)'));
-ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 → 해석 → 프로그램 검수(종가) → 잔고 기준 → 같은 넣기',
+ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 → 해석 → 프로그램 검수(종가) → 매매 내역에 기록(⚠️ 잔고 기준으로 고르지 않음 — 계좌 수량을 바꾸지 않으므로)',
   /import \{[^}]*classifyOcr[^}]*parseOcrTrades[^}]*parseOcrHoldings[^}]*\} from '\.\.\/tradeOcr'/.test(tw) && /import \{ loadOcrEngine, ocrFile \} from '\.\.\/screenOcr'/.test(tw)
-  && /const merge = mergeOcrPhotosInfo\(perTrades, o\.merge \|\| 'once'\);\s*const \{ okText, checks \} = splitOcrTrades\(checkOcrTrades\(guessOcrCodes\(merge\.trades, cands, closeOf\), closeOf\)\)/.test(pr) && /anchorToHoldings\(acct, groups, goodHolds\)/.test(pr)
+  && /const merge = mergeOcrPhotosInfo\(perTrades, o\.merge \|\| 'once'\);\s*const \{ okText, checks \} = splitOcrTrades\(checkOcrTrades\(guessOcrCodes\(merge\.trades, cands, closeOf\), closeOf\)\)/.test(pr) && !/anchorToHoldings\(/.test(pr) && /const out = runTradePhoto\(acct, groups, opts\);/.test(pr)
   && /import \{ ocrTradePlan, tradeMergeAsk, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash, merge \}\);/.test(tw)
   && /patchAccount\(p => runTradePhoto\(p, tp\.apply,/.test(tw));
 ok('#W5 주문내역 창 — AI 방법은 접힘(showAi 기본 false) · 확인 필요한 줄은 붙여넣기 칸으로', /const \[showAi, setShowAi\] = useState\(false\)/.test(tw) && /if \(checks\.length\) \{ setPasteText\(/.test(tw));

@@ -6,8 +6,8 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, ocrHoldBad, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
-import { parseTradeText, groupTrades, anchorToHoldings, runTradePhoto, skippedResult } from './tradePhoto.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
+import { parseTradeText, groupTrades, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, pasteMore, pastePick, taxExFills } from './taxCalcPaste.ts';
 import { resolveHoldings } from './utils.ts';
@@ -55,9 +55,11 @@ export function otherPhotoOf(lines: any[], cands: { code: string; name: string }
   return { divs: d.rows, divNoName, trades, tax, lines: ls, usDivs: [] };
 }
 
-// ── 주문·체결내역 → 지난 날짜 매매(주문내역 사진 창 TradePhotoSync와 이 창이 같이 쓴다) ──
-// 프로그램 검수(이름 없는 체결 = 그날 종가로 종목 · 그날 종가와 먼 체결가 = 확인 필요) → 확인 필요 없는 줄만 → 잔고 사진이 있으면 그 수량에 맞는 매매만.
-// 반환 = 넣을 묶음(apply)·넣기 옵션(opts)·결과 표(out — 넣지 않은 줄·확인 필요 줄 포함, 날짜순)·확인 필요 줄·잔고 기준.
+// ── 주문·체결내역 → 매매 내역 기록(주문내역 사진 창 TradePhotoSync와 이 창이 같이 쓴다) ──
+// 프로그램 검수(이름 없는 체결 = 그날 종가로 종목 · 그날 종가와 먼 체결가 = 확인 필요) → 확인 필요 없는 줄만 → 매매 기록(tradeLog)에 모두.
+// ⚠️ 잔고 사진으로 매매를 고르지 않는다(사용자 확정 2026-12-15 — 매매는 매매 내역에만 · 계좌 수량은 잔고 사진이 따로 맞춘다).
+//    전에는 잔고 수량에 맞는 매매만 계좌 표에 더했다(anchorToHoldings) — 이제 계좌 표를 바꾸지 않으니 고를 까닭이 없다(anchors는 늘 빈 목록).
+// 반환 = 적을 묶음(apply)·옵션(opts)·결과 표(out — 적지 않은 줄·확인 필요 줄 포함, 날짜순)·확인 필요 줄.
 export function closeOfMap(shm: any): (code: string, date: string) => number {
   return (code, date) => { const m = shm && shm[code]; const v = m ? m[date] : 0; return Number(v && typeof v === 'object' ? v.close : v) || 0; };
 }
@@ -67,16 +69,11 @@ export function ocrTradePlan(acct: any, perTrades: any[][], holds: any[], closeO
   const merge = mergeOcrPhotosInfo(perTrades, o.merge || 'once');
   const { okText, checks } = splitOcrTrades(checkOcrTrades(guessOcrCodes(merge.trades, cands, closeOf), closeOf));
   const groups = groupTrades(parseTradeText(okText, o.today).rows);
-  const goodHolds = (holds || []).filter(h => !ocrHoldBad(h));
-  const anc = goodHolds.length ? anchorToHoldings(acct, groups, goodHolds) : { apply: groups, skipped: [], anchors: [] };
-  const opts = { accountType: (acct && acct.accountType) || 'portfolio', cashOn: !!o.cashOn, today: o.today, anchored: goodHolds.length > 0 };
-  const out = runTradePhoto(acct, anc.apply, opts);
-  const extra = [
-    ...anc.skipped.map(x => skippedResult(x.g, x.status, x.itemName)),
-    ...checks.map(t => skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name)),
-  ];
+  const opts = { accountType: (acct && acct.accountType) || 'portfolio', cashOn: false, today: o.today };
+  const out = runTradePhoto(acct, groups, opts);
+  const extra = checks.map(t => skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name));
   const results = [...out.results, ...extra].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-  return { apply: anc.apply, opts, out: { ...out, results }, checks, anchors: anc.anchors, merge: { mode: o.merge || 'once', seams: merge.seams.flatMap(x => x.rows), doubts: merge.doubts } };
+  return { apply: groups, opts, out: { ...out, results }, checks, anchors: [], merge: { mode: o.merge || 'once', seams: merge.seams.flatMap(x => x.rows), doubts: merge.doubts } };
 }
 
 // 겹쳐 찍은 주문내역 사진 — 넣기 전에 날짜별 매매가 맞는지 묻는다(사용자 요청 2026-12-14 「그 날짜에는 몇 개를 매도·매수했다, 맞느냐」).

@@ -1,5 +1,6 @@
 // @ts-nocheck
-// 사진 맞추기 창(HoldingsPhotoSync)의 잔고·예수금 밖 결과 — 분배금 입금 사진(→ 분배금 현황) · 주문·체결내역 사진(→ 지난 날짜 매매 · 과표 계산기 매매) · 과세 화면(→ 과표 계산기).
+// 사진 맞추기 창(HoldingsPhotoSync)의 잔고·예수금 밖 결과 — 분배금 입금 사진(→ 분배금 현황) · 주문·체결내역 사진(→ 매매 내역 기록 tradeLog · 과표 계산기 매매) · 과세 화면(→ 과표 계산기).
+// ⚠️ 매매 기록은 계좌 수량·예수금을 바꾸지 않는다(사용자 확정 2026-12-15) — 결과 줄에 「보유 a → b」를 다시 넣지 말 것.
 // 해외 배당 상세·해외배당 표(키움 → 분배금 현황 세후 $·세후 원·세금 원 · ex.usDiv) — 창에 날짜가 없으면 사진을 찍은 달(dateFrom 'shot') · 표는 입금일의 달.
 // 계산·넣기는 창(src/photoRoute.ts)이 하고, 여기는 보여 주기와 고르기 단추뿐(분배금 「넣을 종목」 · 지난 해 줄 「넣기」).
 import React from 'react';
@@ -35,7 +36,7 @@ const taxLine = (t) => {
   ].filter(Boolean);
   return { done: done.join(' · '), why: why.join(' · ') };
 };
-// 계좌 매매 — 예전에 넣은 매매와 줄이 안 맞는 날(oldmix)에 사진이 더 많으면 「빠진 N주 넣기」·「그대로」(사용자 요청 2026-12-14)
+// 계좌 매매 — 예전에 기록한 매매와 줄이 안 맞는 날(oldmix)에 사진이 더 많으면 「빠진 N주 기록」·「그대로」(사용자 요청 2026-12-14)
 // r.pick = 'gap'(넣음 — r.gapRes 결과) | 'keep' · money = 단가 모양(원·달러)
 export function TradeGapPick({ r, canPick, onPick, money = won }) {
   if (!r || r.status !== 'oldmix' || !r.gap || !(r.gap.qty > 0)) return null;
@@ -43,15 +44,15 @@ export function TradeGapPick({ r, canPick, onPick, money = won }) {
   if (r.pick === 'gap') {
     const g = r.gapRes;
     return g && g.status === 'ok'
-      ? <span className="text-emerald-400 whitespace-nowrap">빠진 {qty(r.gap.qty)}주 넣음 · 보유 {qty(g.before)} → {qty(g.after)}주</span>
+      ? <span className="text-emerald-400 whitespace-nowrap">빠진 {qty(r.gap.qty)}주 기록함</span>
       : <span className="text-amber-300/90 whitespace-nowrap">{TRADE_STATUS_TEXT[g ? g.status : 'fail'] || '넣지 못함'}</span>;
   }
   if (!canPick) return null;
   return (
     <span className="inline-flex flex-wrap gap-1.5">
-      <span className="text-gray-400 whitespace-nowrap">넣은 {qty(r.gap.cur)}주 → 사진 {qty(r.gap.cur + r.gap.qty)}주</span>
+      <span className="text-gray-400 whitespace-nowrap">기록 {qty(r.gap.cur)}주 → 사진 {qty(r.gap.cur + r.gap.qty)}주</span>
       <button onClick={() => onPick('gap')} className="px-2 py-0.5 rounded border border-sky-600/60 text-sky-200 hover:bg-sky-900/40 whitespace-nowrap">
-        빠진 {qty(r.gap.qty)}주 넣기<span className="text-gray-400 ml-1">{money(r.gap.price)}</span>
+        빠진 {qty(r.gap.qty)}주 기록<span className="text-gray-400 ml-1">{money(r.gap.price)}</span>
       </button>
       <button onClick={() => onPick('keep')} className="px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-800 whitespace-nowrap">그대로</button>
     </span>
@@ -185,7 +186,7 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
       {trade && (
         <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 space-y-1">
           <p className={undone ? 'text-gray-400' : trade.applied > 0 ? 'text-emerald-300 font-semibold' : 'text-gray-300'}>
-            {undone ? '매매를 되돌렸습니다' : trade.applied > 0 ? `매매 ${trade.applied}건을 넣었습니다` : '매매 — 넣은 것 없음'}
+            {undone ? '매매 기록을 되돌렸습니다' : trade.applied > 0 ? `매매 ${trade.applied}건을 매매 내역에 기록했습니다 — 계좌 수량·예수금은 그대로` : '매매 — 기록한 것 없음'}
           </p>
           <div className="divide-y divide-gray-800 tabular-nums">
             {trade.results.map((r, i) => (
@@ -195,8 +196,7 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
                 <span className={`whitespace-nowrap ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {qty(r.qty)}주</span>
                 {Array.isArray(r.parts) && r.parts.length > 1 && <span className="text-gray-500 whitespace-nowrap">{r.parts.map(x => qty(x[0])).join('·')}</span>}
                 {r.price > 0 && <span className="text-gray-400 whitespace-nowrap">{money(r.price)}</span>}
-                {r.status === 'ok' && <span className="text-gray-300 whitespace-nowrap">보유 {qty(r.before)} → {qty(r.after)}주</span>}
-                {r.already > 0 && <span className="text-gray-500 whitespace-nowrap">이미 넣은 줄 {r.already}개 뺌</span>}
+                {r.already > 0 && <span className="text-gray-500 whitespace-nowrap">이미 기록한 줄 {r.already}개 뺌</span>}
                 <span className={`ml-auto whitespace-nowrap ${r.status === 'ok' ? 'text-emerald-400' : 'text-amber-300/90'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</span>
                 {r.status === 'oldmix' && r.gap && !undone && (
                   <span className="basis-full flex justify-end"><TradeGapPick r={r} canPick={canPick && !!onPickTrade} onPick={(k) => onPickTrade(i, k)} money={money} /></span>

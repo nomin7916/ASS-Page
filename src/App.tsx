@@ -4758,6 +4758,9 @@ export default function App() {
           //    스킵된다(historyVerifyKey·targetAmount와 동일 버그 클래스).
           return { code, events: rec.events || [], exTaxBase: rec.exTaxBase || {}, avgTaxBase: rec.avgTaxBase || {}, avgTaxBaseAdj: rec.avgTaxBaseAdj || {}, lastFetched: rec.lastFetched || '' };
         })),
+        // ⚠️ 매매 기록(tradeLog — 주문내역 사진의 매매, 계좌 수량을 바꾸지 않는다) — 빠지면 사진만 넣은
+        //    세션이 portfolioUpdatedAt을 못 올려 Drive STATE 저장이 스킵된다(taxBaseKey와 동일 버그 클래스).
+        tradeLogKey: (Array.isArray(p.tradeLog) ? p.tradeLog : []).map(t => `${t?.id}:${t?.d}:${t?.k}:${t?.side}:${t?.qty}:${t?.price}`).join('|'),
       })),
       // ⚠️ overseasLinks(해외계좌 전용 퀵링크)는 payload(:state 리터럴)·저장 effect deps에는
       //    있었는데 이 지문에만 빠져 있었다 → 해외계좌에서 링크만 수정한 세션은
@@ -6112,6 +6115,7 @@ export default function App() {
             rebalExtraQty={rebalExtraQty}
             rebalSettings={settings}
             trades={activeTrades}
+            onPatchAcct={(pid, fn) => setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p))))}
             intSortedHistory={intSortedHistory}
             intTwrCumByDate={intTwrCumByDate}
             compStocks={compStocks}
