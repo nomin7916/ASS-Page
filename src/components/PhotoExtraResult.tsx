@@ -12,8 +12,13 @@ const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d).slice
 const won = (n) => `${formatNumber(Math.round(Number(n) || 0))}원`;
 const qty = (n) => (Number(n) || 0).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 // 겹쳐 찍은 사진의 한 번만 센 줄(ex.trade.merge — src/photoRoute.ts ocrTradePlan) · 'all' = 따로 셈
-const mergeNote = (m) => (!m ? '' : m.mode === 'all' ? '겹친 줄도 따로 셌습니다'
-  : m.seams.length + m.doubts.length > 0 ? `사진에서 겹친 줄 ${m.seams.length + m.doubts.length}개는 한 번만 셌습니다 · ${[...m.seams, ...m.doubts].map(t => `${md(t.date || t.rawDate)} ${t.side === 'buy' ? '매수' : '매도'} ${qty(t.qty)}주`).join(' · ')}` : '');
+// joined = 옆으로 밀어 찍은 사진끼리 합친 줄(미래에셋 주식체결/미체결 표) · orphans = 짝을 못 찾은 오른쪽 사진의 줄
+const mergeNote = (m) => (!m ? '' : [
+  m.mode === 'all' ? '겹친 줄도 따로 셌습니다'
+    : m.seams.length + m.doubts.length > 0 ? `사진에서 겹친 줄 ${m.seams.length + m.doubts.length}개는 한 번만 셌습니다 · ${[...m.seams, ...m.doubts].map(t => `${md(t.date || t.rawDate)} ${t.side === 'buy' ? '매수' : '매도'} ${qty(t.qty)}주`).join(' · ')}` : '',
+  m.joined > 0 ? `옆으로 넘겨 찍은 사진의 줄 ${m.joined}개를 합쳤습니다` : '',
+  m.orphans > 0 ? `매매구분이 보이는 사진과 짝을 찾지 못한 줄 ${m.orphans}개는 넣지 않았습니다` : '',
+].filter(Boolean).join(' · '));
 const dol = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const US_STATUS = { same: ['이미 같음', 'text-gray-400'], nomatch: ['이 계좌에 없는 종목', 'text-amber-400'], bad: ['금액을 읽지 못함', 'text-red-400'], dup: ['같은 달 칸에 다른 배당 — 넣지 않음', 'text-amber-400'] };
 
@@ -193,11 +198,12 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
               <div key={i} className="py-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                 <span className="text-gray-400">{md(r.date || r.rawDate)}</span>
                 <span className="text-gray-200 break-keep">{r.itemName || r.name}</span>
-                <span className={`whitespace-nowrap ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {qty(r.qty)}주</span>
+                <span className={`whitespace-nowrap ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'}{r.qty > 0 ? ` ${qty(r.qty)}주` : ''}</span>
                 {Array.isArray(r.parts) && r.parts.length > 1 && <span className="text-gray-500 whitespace-nowrap">{r.parts.map(x => qty(x[0])).join('·')}</span>}
                 {r.price > 0 && <span className="text-gray-400 whitespace-nowrap">{money(r.price)}</span>}
                 {r.already > 0 && <span className="text-gray-500 whitespace-nowrap">이미 기록한 줄 {r.already}개 뺌</span>}
                 <span className={`ml-auto whitespace-nowrap ${r.status === 'ok' ? 'text-emerald-400' : 'text-amber-300/90'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</span>
+                {r.status === 'check' && r.why && <span className="basis-full text-[11.5px] text-amber-200/80 break-keep">{r.why}</span>}
                 {r.status === 'oldmix' && r.gap && !undone && (
                   <span className="basis-full flex justify-end"><TradeGapPick r={r} canPick={canPick && !!onPickTrade} onPick={(k) => onPickTrade(i, k)} money={money} /></span>
                 )}

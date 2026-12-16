@@ -6,7 +6,7 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand } from './tradeOcr.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand, OCR_FLAG_TEXT } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, pasteMore, pastePick, taxExFills } from './taxCalcPaste.ts';
@@ -71,9 +71,10 @@ export function ocrTradePlan(acct: any, perTrades: any[][], holds: any[], closeO
   const groups = groupTrades(parseTradeText(okText, o.today).rows);
   const opts = { accountType: (acct && acct.accountType) || 'portfolio', cashOn: false, today: o.today };
   const out = runTradePhoto(acct, groups, opts);
-  const extra = checks.map(t => skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name));
+  // 확인 필요 줄 — why = 까닭(OCR_FLAG_TEXT · 결과 줄 아래에 보인다 — 잘린 칸이면 옆으로 밀어 한 장 더 찍으라는 것까지)
+  const extra = checks.map(t => ({ ...skippedResult({ date: t.date, rawDate: t.rawDate, code: t.code, name: t.name, side: t.side, qty: t.qty, price: t.price, fills: 1 }, 'check', t.name), why: [...new Set((t.flags || []).map((f: string) => OCR_FLAG_TEXT[f]).filter(Boolean))].join(' · ') }));
   const results = [...out.results, ...extra].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-  return { apply: groups, opts, out: { ...out, results }, checks, anchors: [], merge: { mode: o.merge || 'once', seams: merge.seams.flatMap(x => x.rows), doubts: merge.doubts } };
+  return { apply: groups, opts, out: { ...out, results }, checks, anchors: [], merge: { mode: o.merge || 'once', seams: merge.seams.flatMap(x => x.rows), doubts: merge.doubts, joined: merge.joined || 0, orphans: merge.orphans || 0 } };
 }
 
 // 겹쳐 찍은 주문내역 사진 — 넣기 전에 날짜별 매매가 맞는지 묻는다(사용자 요청 2026-12-14 「그 날짜에는 몇 개를 매도·매수했다, 맞느냐」).

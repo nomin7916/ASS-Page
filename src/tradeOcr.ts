@@ -10,8 +10,8 @@ import { normName } from './holdingsPhoto.ts';
 import { nameEq, nameStarts, nameNear, stripEtfIssuer, nameLike, learnedPhotoCode } from './etfBrand.ts';
 
 export interface OcrLineIn { text: string; conf: number; x0: number; y0: number; x1: number; y1: number }
-export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder' | 'curmix';
-export interface OcrTrade { rawDate: string; date: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; conf: number; flags: OcrFlag[]; src: string; guess?: boolean }
+export type OcrFlag = 'lowconf' | 'noheader' | 'orderprice' | 'farclose' | 'noprice' | 'nodate' | 'noname' | 'selfcheck' | 'plcheck' | 'cut' | 'dateorder' | 'curmix' | 'cutright' | 'noside';
+export interface OcrTrade { rawDate: string; date: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; conf: number; flags: OcrFlag[]; src: string; guess?: boolean; part?: OcrPart }
 export interface OcrParsed { trades: OcrTrade[]; header: boolean; title: string }
 
 export const OCR_LOWCONF = 0.85;
@@ -29,6 +29,8 @@ export const OCR_FLAG_TEXT: Record<OcrFlag, string> = {
   cut: '사진 아래가 잘려 숫자가 없음',
   dateorder: '날짜가 앞뒤 줄과 이어지지 않음',
   curmix: '외화 화면인데 금액의 소수점을 읽지 못함',
+  cutright: '수량·가격 칸이 화면 오른쪽 밖에 잘림 — 표를 왼쪽으로 밀어 오른쪽 칸이 보이게 한 장 더 찍어 함께 올려 주세요',
+  noside: '매수·매도를 못 읽음 — 매매구분이 보이는 사진을 함께 올려 주세요',
 };
 export const OCR_SELF_TOL = 0.01;   // 보유수량 × 평균단가 ≈ 매입금액(1% 안) — 숫자 하나를 잘못 읽으면 어긋난다
 
@@ -215,6 +217,255 @@ function parseOcrTrades2(lines: OcrLineIn[], cands: { code: string; name: string
   return { trades, header: true, title: fstock ? fstock.name : '' };
 }
 
+// ── 미래에셋 「주식체결/미체결」(주문내역·체결 탭) — 두 줄 머리줄 · 옆으로 넘기는 표(맨 왼쪽 주문일자/종목명 칸은 고정) ──
+// 사용자 사진 2026-12-16(ISA 「주문내역 · 매도」): 주문일자/종목명 · 주문번호/매매구분 · 거래소/가격구분 · 주문수량/주문단가 — 매매구분은 「ETF매도」이고
+//   주문수량·주문단가 칸이 화면 오른쪽 끝에서 잘렸다(「22,22」 = 22,22x · 수량은 아예 못 읽음). 전에는 이 화면을 못 알아봐 AI 잔고 읽기로 넘어가 「바꿀 것이 없습니다」가 됐다.
+// 한 주문 = 위·아래 두 줄(위 줄 칸 = 위 머리줄, 아래 줄 칸 = 아래 머리줄). 머리줄 낱말이 화면 오른쪽 끝에 걸린 칸은 잘린 칸 — 그 칸 끝에 붙은 숫자는 믿지 않는다(cutright).
+// 값: 체결수량·체결단가가 보이면 그것(체결 0 = 안 된 주문 → 뺀다) · 주문수량·주문단가뿐이면 'orderprice'(확인 필요 — 체결된 값이 아닐 수 있다).
+// 옆으로 밀어 찍은 오른쪽 사진은 joinOcrParts가 같은 높이·같은 날짜·같은 이름(·같은 주문번호)인 줄과 합친다 — 줄마다 part에 칸 값을 남긴다.
+type MCol = 'date' | 'name' | 'ordno' | 'side' | 'exch' | 'ptype' | 'oqty' | 'oprice' | 'fqty' | 'fprice' | 'rest' | 'status' | 'time';
+type MNum = 'ordno' | 'oqty' | 'oprice' | 'fqty' | 'fprice' | 'rest';
+export interface OcrPart { cells: Partial<Record<MNum, number>>; cut: MNum[]; heads: MCol[]; side: 'buy' | 'sell' | null; yc: number; h: number; nameText: string; status: string; nofill?: boolean; joined?: boolean }
+const HEAD3: [RegExp, MCol][] = [
+  [/^(주문|체결|거래|매매)(일자|날짜)$/, 'date'],
+  [/^종목(명)?$/, 'name'],
+  [/^(원)?주문번호$/, 'ordno'],
+  [/^(매매|주문)구분$|^매(수|도)\/?매(수|도)$/, 'side'],
+  [/^거래소$|^시장$/, 'exch'],
+  [/^(가격|호가)(구분|유형|조건)$|^주문(유형|조건)$/, 'ptype'],
+  [/^주문(수량|량)$/, 'oqty'],
+  [/^주문(단가|가격|가)$/, 'oprice'],
+  [/^체결(수량|량)$/, 'fqty'],
+  [/^(평균)?체결(단가|가격|가)$/, 'fprice'],
+  [/^미체결(수량|량|잔량)?$|^잔량$/, 'rest'],
+  [/^(주문|체결|처리)?상태$/, 'status'],
+  [/^(주문|체결|접수)?(시간|시각)$/, 'time'],
+];
+const head3Of = (t: string): MCol | null => { const w = t.replace(/[\s·:()]/g, ''); for (const [re, c] of HEAD3) if (re.test(w)) return c; return null; };
+const MNUMS: MNum[] = ['ordno', 'oqty', 'oprice', 'fqty', 'fprice', 'rest'];
+const OCR_EDGE_R = 0.985;   // 화면 오른쪽 끝 — 이보다 오른쪽에 걸린 머리줄 낱말·숫자는 잘린 것
+interface MHead { c: MCol; xc: number; cut: boolean }
+// 머리줄 — 두 줄(위·아래)이고 수량·단가 칸이 있으며, 주문일자 바로 아래 종목명이 있거나(고정 칸) 주문번호·매매구분이 있는 표.
+// 키움 거래내역(거래종류·거래금액)은 아니다 · 한 줄 머리줄(미래에셋 MY주식 주문내역 · 체결내역)은 기존 해석.
+function orderTableHead(lines: OcrLineIn[]): { top: MHead[]; bot: MHead[]; hb: number; lh: number } | null {
+  const ts = ptoks(lines || []);
+  if (ts.some(k => !k.lnum && /^거래(종류|금액)/.test(k.t.replace(/\s/g, '')))) return null;
+  const heads = ts.filter(k => !k.lnum).map(k => ({ k, c: head3Of(k.t) })).filter(x => x.c) as { k: PTok; c: MCol }[];
+  for (const a of heads.filter(x => x.c === 'oqty' || x.c === 'oprice' || x.c === 'fqty' || x.c === 'fprice')) {
+    const lh = a.k.y1 - a.k.y0;
+    const band = heads.filter(x => Math.abs(x.k.yc - a.k.yc) < 2.2 * lh);
+    const ys = band.map(x => x.k.yc);
+    if (Math.max(...ys) - Math.min(...ys) < 0.6 * lh) continue;
+    const has = (c: MCol) => band.some(x => x.c === c);
+    const dh = band.find(x => x.c === 'date'), nh = band.find(x => x.c === 'name');
+    const stacked = !!(dh && nh && Math.abs(dh.k.xc - nh.k.xc) < 0.08 && Math.abs(dh.k.yc - nh.k.yc) >= 0.6 * lh);
+    // 옆으로 밀어 찍어 고정 칸이 안 보이는 사진 — 주문·체결 칸 이름이 셋 넘게(두 줄)
+    const many = (['ordno', 'oqty', 'oprice', 'fqty', 'fprice', 'rest', 'ptype', 'exch'] as MCol[]).filter(has).length >= 4;
+    if (!(stacked || (has('ordno') && has('side')) || many)) continue;
+    const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
+    // 잘린 머리줄 = 그 글줄이 화면 오른쪽 끝에 닿고 이 낱말이 글줄의 마지막 낱말
+    const lastOf = (k: PTok) => !ts.some(o => o.li === k.li && o.xc > k.xc);
+    const toH = (x: { k: PTok; c: MCol }): MHead => ({ c: x.c, xc: x.k.xc, cut: (lines[x.k.li]?.x1 ?? 0) >= OCR_EDGE_R && lastOf(x.k) });
+    const top = band.filter(x => x.k.yc < midY).map(toH), bot = band.filter(x => x.k.yc >= midY).map(toH);
+    if (!top.length || !bot.length) continue;
+    return { top, bot, hb: Math.max(...band.map(x => x.k.y1)), lh };
+  }
+  return null;
+}
+export const isOrderTable2 = (lines: OcrLineIn[]) => !!orderTableHead(lines);
+// 칸 값 → 수량·가격·확인 플래그(같은 규칙을 사진 한 장에도, 합친 줄에도) — nofill = 체결 0(안 된 주문 · 넣지 않음)
+function finishPart(t: OcrTrade): OcrTrade {
+  const p = t.part as OcrPart;
+  const c = p.cells, cut = new Set(p.cut), hs = new Set(p.heads);
+  const flags: OcrFlag[] = t.flags.filter(f => !['orderprice', 'cutright', 'noprice', 'noside', 'nodate', 'noname'].includes(f));
+  if (!t.date) flags.push('nodate');
+  if (!t.code) flags.push('noname');
+  let qty = 0, price = 0, nofill = false;
+  if (c.fqty != null) {
+    qty = c.fqty;
+    if (!(qty > 0)) nofill = true;
+    else if (c.fprice != null && c.fprice > 0) price = c.fprice;
+    else if (cut.has('fprice') || !hs.has('fprice')) flags.push('cutright');
+    else flags.push('noprice');
+  } else if (cut.has('fqty') || cut.has('fprice')) flags.push('cutright');
+  else {
+    // 체결 칸이 안 보이는 화면 — 주문 값(확인 필요 · 체결된 값이 아닐 수 있다)
+    if (c.oqty != null && c.oqty > 0) qty = c.oqty;
+    if (c.oprice != null && c.oprice > 0) price = c.oprice;
+    if (qty > 0 && price > 0) flags.push('orderprice');
+    else flags.push(cut.has('oqty') || cut.has('oprice') || !hs.has('oqty') || !hs.has('oprice') ? 'cutright' : 'noprice');
+  }
+  if (!p.side) flags.push('noside');
+  return { ...t, side: p.side || t.side, qty, price, flags: [...new Set(flags)], part: { ...p, nofill } };
+}
+const MSKIP = /취소|거부|정정확인/;
+function parseOcrOrderTable(lines: OcrLineIn[], cands: { code: string; name: string }[], today: string): OcrParsed | null {
+  const hd = orderTableHead(lines);
+  if (!hd) return null;
+  const { top, bot, hb } = hd;
+  const lvlOf = (c: MCol): 'top' | 'bot' | null => (top.some(h => h.c === c) ? 'top' : bot.some(h => h.c === c) ? 'bot' : null);
+  const body = (lines || []).filter(l => l.y0 > hb - 0.002 && l.text.trim());
+  const rows = ocrRows(body);
+  const rowY = (r: OcrLineIn[]) => r.reduce((a, l) => a + (l.y0 + l.y1) / 2, 0) / r.length;
+  const rowH = (r: OcrLineIn[]) => Math.max(...r.map(l => l.y1 - l.y0));
+  // 줄의 층(위·아래) — 날짜가 있으면 날짜 칸의 층 · 매수/매도 글이면 매매구분 칸의 층 · 이름 글이면 종목명 칸의 층 · 모르면 앞 줄과의 틈으로
+  const levelOf = (r: OcrLineIn[]): 'top' | 'bot' | null => {
+    const ks = r.flatMap(toksOf);
+    if (ks.some(k => DATE_RE.test(k.t)) && lvlOf('date')) return lvlOf('date');
+    if (ks.some(k => SIDE_RE.test(k.t)) && lvlOf('side')) return lvlOf('side');
+    if (ks.some(k => isWordy(k.t) && !head3Of(k.t)) && lvlOf('name')) return lvlOf('name');
+    return null;
+  };
+  const recs: { top: OcrLineIn[] | null; bot: OcrLineIn[] | null; y: number; h: number }[] = [];
+  // 주문일자 칸(고정 칸)이 보이면 날짜 줄마다 한 주문 — 같은 주문 안의 칸이 위아래로 조금 어긋나 찍혀도 날짜와 종목명 사이 가운데로 위·아래를 가른다
+  const dhd = top.find(x => x.c === 'date') || bot.find(x => x.c === 'date');
+  const nhd = top.find(x => x.c === 'name') || bot.find(x => x.c === 'name');
+  const lhs = body.map(l => l.y1 - l.y0).sort((a, b) => a - b);
+  const mh = lhs.length ? lhs[lhs.length >> 1] : 0.03;
+  const lyc = (l: OcrLineIn) => (l.y0 + l.y1) / 2, lxc = (l: OcrLineIn) => (l.x0 + l.x1) / 2;
+  const anchors = dhd ? body.filter(l => DATE_RE.test(l.text.trim()) && Math.abs(lxc(l) - dhd.xc) < 0.15).sort((a, b) => lyc(a) - lyc(b)) : [];
+  if (anchors.length && nhd && lvlOf('date') === 'top' && lvlOf('name') === 'bot') {
+    anchors.forEach((a, i) => {
+      const y0 = lyc(a) - 0.75 * mh, y1 = i + 1 < anchors.length ? lyc(anchors[i + 1]) - 0.75 * mh : 2;
+      const inr = body.filter(l => lyc(l) >= y0 && lyc(l) < y1);
+      const nl = inr.find(l => l !== a && lyc(l) > lyc(a) + 0.4 * mh && Math.abs(lxc(l) - nhd.xc) < 0.2 && isWordy(l.text));
+      const mid = nl ? (lyc(a) + lyc(nl)) / 2 : lyc(a) + 0.8 * mh;
+      const tp = inr.filter(l => lyc(l) < mid), bt = inr.filter(l => lyc(l) >= mid);
+      recs.push({ top: tp.length ? tp : null, bot: bt.length ? bt : null, y: lyc(a), h: mh });
+    });
+  } else for (const r of rows) {
+    const y = rowY(r), h = rowH(r);
+    const last = recs.length ? recs[recs.length - 1] : null;
+    const near = !!last && last.top && !last.bot && y - last.y < 1.6 * Math.max(h, last.h);
+    const lv = levelOf(r) || (near ? 'bot' : 'top');
+    if (lv === 'bot' && near && last) { last.bot = r; continue; }
+    if (lv === 'bot') recs.push({ top: null, bot: r, y, h });
+    else recs.push({ top: r, bot: null, y, h });
+  }
+  const trades: OcrTrade[] = [];
+  const heads = [...top, ...bot].map(h => h.c);
+  for (const rec of recs) {
+    const got: Partial<Record<MCol, { k: Tok; x1: number }[]>> = {};
+    const put = (r: OcrLineIn[] | null, hs: MHead[]) => {
+      if (!r) return;
+      for (const l of r) for (const k of toksOf(l)) {
+        const h = hs.reduce((b, x) => (Math.abs(x.xc - k.xc) < Math.abs(b.xc - k.xc) ? x : b));
+        (got[h.c] ||= []).push({ k, x1: l.x1 });
+      }
+    };
+    put(rec.top, top);
+    put(rec.bot, bot);
+    const all = [...(rec.top || []), ...(rec.bot || [])];
+    if (!all.length) continue;
+    const sideTxt = (got.side || []).map(x => x.k.t).join('') || all.map(l => l.text).find(t => SIDE_RE.test(t)) || '';
+    const statusTxt = (got.status || []).map(x => x.k.t).join(' ');
+    if (MSKIP.test(sideTxt) || MSKIP.test(statusTxt)) continue;
+    const sm = sideTxt.match(SIDE_RE);
+    const side: 'buy' | 'sell' | null = sm ? (sm[1] === '매수' ? 'buy' : 'sell') : null;
+    const cells: Partial<Record<MNum, number>> = {};
+    const cut: MNum[] = [];
+    for (const c of MNUMS) {
+      const hd2 = [...top, ...bot].find(h => h.c === c);
+      if (!hd2) continue;
+      const xs = got[c] || [];
+      const edge = xs.some(x => x.x1 >= OCR_EDGE_R - 0.005);
+      const nT = xs.find(x => NUM_RE.test(x.k.t.replace(/[원주]$/, '')) && !DATE_RE.test(x.k.t));
+      if (hd2.cut && (edge || !nT)) { cut.push(c); continue; }   // 잘린 칸 끝의 숫자 = 뒷자리가 잘렸을 수 있다
+      if (nT) cells[c] = num(nT.k.t);
+      else if (xs.some(x => /\d/.test(x.k.t)) && edge) cut.push(c);
+    }
+    const dT = (got.date || []).find(x => DATE_RE.test(x.k.t)) || all.flatMap(toksOf).map(k => ({ k, x1: 0 })).find(x => DATE_RE.test(x.k.t));
+    const nameText = (got.name || []).map(x => x.k.t).filter(t => isWordy(t)).join(' ').replace(/[.…·]+$/, '').trim();
+    const m = nameText ? matchCand(nameText, cands) : null;
+    // 확신 = 날짜·종목·매매구분·수량·단가 칸의 글줄만(상태·거래소 칸의 「0」을 「O」로 읽은 것은 뺀다)
+    const keyCols: MCol[] = ['date', 'name', 'side', 'oqty', 'oprice', 'fqty', 'fprice'];
+    const keyToks = new Set(keyCols.flatMap(c => (got[c] || []).map(x => x.k.t)));
+    const used = all.filter(l => l.text.trim() && toksOf(l).some(k => keyToks.has(k.t)));
+    const conf = used.length ? Math.min(...used.map(l => l.conf)) : Math.min(...all.map(l => l.conf));
+    const flags: OcrFlag[] = conf < OCR_LOWCONF ? ['lowconf'] : [];
+    const rawDate = dT ? dT.k.t : '';
+    const t: OcrTrade = {
+      rawDate, date: rawDate ? normTradeDate(rawDate, today) : '', code: m ? m.code : '', name: m ? m.name : nameText,
+      side: side || 'buy', qty: 0, price: 0, conf, flags, src: [rec.top, rec.bot].filter(Boolean).map(r => (r as OcrLineIn[]).map(l => l.text).join(' ')).join(' / '),
+      part: { cells, cut, heads, side, yc: rec.y, h: rec.h, nameText, status: statusTxt },
+    };
+    trades.push(finishPart(t));
+  }
+  return { trades, header: true, title: '' };
+}
+// 옆으로 밀어 찍은 사진끼리 같은 주문 줄을 합친다(미래에셋 「주식체결/미체결」 — 왼쪽 = 날짜·이름·매매구분·잘린 수량, 오른쪽 = 체결수량·체결단가).
+// 같은 주문 = 주문번호가 둘 다 보이면 같은 번호 · 아니면 같은 높이(줄 높이의 0.6배 안)이고 날짜·종목·이름이 어긋나지 않으며 둘 다 보이는 칸 값이 같음.
+// 다른 사진의 줄끼리만 · 합친 줄은 매매구분이 있는 쪽 자리에 · 매매구분이 끝내 없는 줄(오른쪽 사진만 온 줄)은 뺀다(orphans).
+export function joinOcrParts(per: OcrTrade[][]): { lists: OcrTrade[][]; joined: number; orphans: number } {
+  const lists = (per || []).map(l => (Array.isArray(l) ? l.slice() : []));
+  const nm = (s: string) => normName(String(s || '').replace(/[.…·]+$/, ''));
+  // byY = 같은 높이 · 아니면(두 번째 차례) 같은 날짜·종목 묶음의 차례로 — 두 사진 사이에 화면이 위아래로 조금 움직였을 때
+  const fits = (a: OcrTrade, b: OcrTrade, byY = true) => {
+    const pa = a.part as OcrPart, pb = b.part as OcrPart;
+    for (const k of MNUMS) if (pa.cells[k] != null && pb.cells[k] != null && pa.cells[k] !== pb.cells[k]) return false;
+    if (pa.cells.ordno != null && pb.cells.ordno != null) return true;
+    if (byY && Math.abs(pa.yc - pb.yc) > 0.6 * Math.max(pa.h, pb.h)) return false;
+    if (a.date && b.date && a.date !== b.date) return false;
+    if (a.code && b.code) return a.code === b.code;
+    const x = nm(pa.nameText || a.name), y = nm(pb.nameText || b.name);
+    return !(x && y && !(x.startsWith(y) || y.startsWith(x)));
+  };
+  let joined = 0;
+  const join1 = (i: number, ai: number, j: number, bi: number): number => {
+    let a = lists[i][ai];
+    const b = lists[j][bi];
+    const pa = a.part as OcrPart, pb = b.part as OcrPart;
+    const cells = { ...pb.cells, ...pa.cells };
+    for (const k of MNUMS) if (cells[k] == null && pb.cells[k] != null) cells[k] = pb.cells[k];
+    const part: OcrPart = {
+      cells, cut: [...new Set([...pa.cut, ...pb.cut])].filter(k => cells[k] == null), heads: [...new Set([...pa.heads, ...pb.heads])],
+      side: pa.side || pb.side, yc: pa.yc, h: Math.max(pa.h, pb.h), nameText: pa.nameText.length >= pb.nameText.length ? pa.nameText : pb.nameText,
+      status: pa.status || pb.status, joined: true,
+    };
+    const named = a.code ? a : b.code ? b : a;
+    const lowconf = a.flags.includes('lowconf') || b.flags.includes('lowconf');
+    a = finishPart({ ...a, date: a.date || b.date, rawDate: a.rawDate || b.rawDate, code: named.code, name: named.code ? named.name : (a.name || b.name),
+      conf: Math.min(a.conf, b.conf), flags: lowconf ? ['lowconf'] : [], src: `${a.src} + ${b.src}`, part });
+    lists[j].splice(bi, 1);
+    joined++;
+    if (!pa.side && pb.side) { lists[i].splice(ai, 1); lists[j].splice(bi, 0, a); return -1; }
+    lists[i][ai] = a;
+    return ai;
+  };
+  for (let i = 0; i < lists.length; i++) {
+    for (let ai = 0; ai < lists[i].length; ai++) {
+      if (!lists[i][ai].part) continue;
+      for (let j = 0; j < lists.length; j++) {
+        if (j === i) continue;
+        const bi = lists[j].findIndex(b => b.part && fits(lists[i][ai], b));
+        if (bi < 0) continue;
+        if (join1(i, ai, j, bi) < 0) { ai--; break; }
+      }
+    }
+  }
+  // 두 번째 차례 — 아직 매매구분이 없는 줄(오른쪽 사진)과 값이 잘린 줄(왼쪽 사진)을 같은 날짜·종목 묶음 안에서 위에서부터 차례로(수가 같을 때만)
+  const gkey = (t: OcrTrade) => `${t.date || t.rawDate}|${t.code || nm((t.part as OcrPart).nameText || t.name).slice(0, 6)}`;
+  const want = (t: OcrTrade) => !!t.part && !!t.part.side && t.flags.includes('cutright');
+  const lone = (t: OcrTrade) => !!t.part && !t.part.side;
+  for (let i = 0; i < lists.length; i++) for (let j = 0; j < lists.length; j++) {
+    if (i === j) continue;
+    const keys = new Set(lists[i].filter(want).map(gkey));
+    for (const key of keys) {
+      const A = lists[i].filter(t => want(t) && gkey(t) === key).sort((x, y) => (x.part as OcrPart).yc - (y.part as OcrPart).yc);
+      const B = lists[j].filter(t => lone(t) && gkey(t) === key).sort((x, y) => (x.part as OcrPart).yc - (y.part as OcrPart).yc);
+      if (!A.length || A.length !== B.length || !A.every((a, n) => fits(a, B[n], false))) continue;
+      A.forEach((a, n) => join1(i, lists[i].indexOf(a), j, lists[j].indexOf(B[n])));
+    }
+  }
+  let orphans = 0;
+  const out = lists.map(l => l.filter(t => {
+    if (!t.part) return true;
+    if (!t.part.side) { orphans++; return false; }
+    return !t.part.nofill;
+  }));
+  return { lists: out, joined, orphans };
+}
+
 // 이름 없는 체결 → 그날(또는 그 앞 4일 — 해외는 한국 날짜가 미국 거래일보다 하루 뒤) 종가와 체결가가 2% 안인 이 계좌 종목이 **하나뿐**이면 그 종목(guess).
 // 둘 이상이거나 없으면 그대로(확인 필요). closeOf(code, date) = 그날 종가(없으면 0).
 export const OCR_GUESS_TOL = 0.02;
@@ -232,6 +483,8 @@ export function guessOcrCodes(trades: OcrTrade[], cands: { code: string; name: s
 }
 
 export function parseOcrTrades(lines: OcrLineIn[], cands: { code: string; name: string }[], today: string): OcrParsed {
+  const tbl = parseOcrOrderTable(lines, cands, today);
+  if (tbl) return tbl;
   const two = parseOcrTrades2(lines, cands, today);
   if (two) return two;
   const rows = ocrRows(lines || []);
@@ -303,12 +556,14 @@ export function parseOcrTrades(lines: OcrLineIn[], cands: { code: string; name: 
 // 겹친 자리가 아닌데 다른 사진에 똑같은 줄(날짜·구분·수량·단가)이 있으면 한 번만 세되 doubts에 남긴다(사용자 규칙: 사진끼리 날짜·수량이 같으면 한 번).
 // mode 'all' = 겹친 줄도 따로(사용자가 확인 창에서 「따로 세기」를 고른 때). photos = 매매 줄이 있는 사진 수.
 export interface OcrSeam { a: number; b: number; rows: OcrTrade[] }
-export interface OcrMerge { trades: OcrTrade[]; seams: OcrSeam[]; doubts: OcrTrade[]; photos: number }
+export interface OcrMerge { trades: OcrTrade[]; seams: OcrSeam[]; doubts: OcrTrade[]; photos: number; joined?: number; orphans?: number }
 const tradeSig = (t: OcrTrade) => [t.date || t.rawDate, t.code || normName(t.name), t.side, t.qty, t.price].join('|');
 export function mergeOcrPhotosInfo(perPhoto: OcrTrade[][], mode: 'once' | 'all' = 'once'): OcrMerge {
-  const lists = (perPhoto || []).map(l => (Array.isArray(l) ? l : []));
+  const jn = joinOcrParts(perPhoto || []);
+  const lists = jn.lists;
   const photos = lists.filter(l => l.length > 0).length;
-  if (mode === 'all') return { trades: lists.flat(), seams: [], doubts: [], photos };
+  const extra = jn.joined || jn.orphans ? { joined: jn.joined, orphans: jn.orphans } : {};
+  if (mode === 'all') return { trades: lists.flat(), seams: [], doubts: [], photos, ...extra };
   let segs = lists.map((l, i) => ({ rows: l.slice(), sig: l.map(tradeSig), first: i, top: i, bot: i })).filter(s => s.rows.length > 0);
   const seams: OcrSeam[] = [];
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -344,7 +599,7 @@ export function mergeOcrPhotosInfo(perPhoto: OcrTrade[][], mode: 'once' | 'all' 
       out.push(t);
     });
   });
-  return { trades: out, seams, doubts, photos };
+  return { trades: out, seams, doubts, photos, ...extra };
 }
 export function mergeOcrPhotos(perPhoto: OcrTrade[][], mode: 'once' | 'all' = 'once'): OcrTrade[] {
   return mergeOcrPhotosInfo(perPhoto, mode).trades;
@@ -534,6 +789,7 @@ export function parseOcrCards(lines: OcrLineIn[], cands: { code: string; name: s
 
 export function classifyOcr(lines: OcrLineIn[]): 'orders' | 'holdings' | 'unknown' {
   if (isCardLayout(lines || [])) return 'holdings';
+  if (orderTableHead(lines || [])) return 'orders';
   const ts = ptoks(lines || []);
   const hs = new Set(ts.map(k => hheadOf(k.t)).filter(Boolean));
   const os = new Set(ts.map(k => headOf(k.t)).filter(Boolean));

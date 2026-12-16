@@ -682,12 +682,15 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
               {run.ocr && run.ocr.checks.length > 0 && (
                 <div className="text-[11.5px] text-amber-200 space-y-0.5">
                   <p className="font-semibold">확인 필요 {run.ocr.checks.length}건 — 넣지 않고 「AI로 읽기·검수」의 칸에 넣어 두었습니다. 고친 뒤 「넣기」를 누르거나 AI로 검수해 주세요.</p>
-                  <ul className="list-disc pl-4">{run.ocr.checks.map((t, i) => <li key={i}>{t.date ? formatShortDate(t.date) : (t.rawDate || '날짜?')} {t.name} {t.side === 'buy' ? '매수' : '매도'} {fmtQty(t.qty)}주 {t.price > 0 ? money(t.price) : ''} — {t.flags.map(f => OCR_FLAG_TEXT[f]).join(' · ')}</li>)}</ul>
+                  <ul className="list-disc pl-4">{run.ocr.checks.map((t, i) => <li key={i}>{t.date ? formatShortDate(t.date) : (t.rawDate || '날짜?')} {t.name} {t.side === 'buy' ? '매수' : '매도'}{t.qty > 0 ? ` ${fmtQty(t.qty)}주` : ''} {t.price > 0 ? money(t.price) : ''} — {t.flags.map(f => OCR_FLAG_TEXT[f]).join(' · ')}</li>)}</ul>
                 </div>
               )}
               {run.ocr && run.ocr.merge && (run.ocr.merge.mode === 'all' || run.ocr.merge.seams.length + run.ocr.merge.doubts.length > 0) && (
                 <p className="text-[11.5px] text-gray-400">{run.ocr.merge.mode === 'all' ? '겹친 줄도 따로 셌습니다'
                   : `사진에서 겹친 줄 ${run.ocr.merge.seams.length + run.ocr.merge.doubts.length}개는 한 번만 셌습니다 · ${[...run.ocr.merge.seams, ...run.ocr.merge.doubts].map(t => `${t.date ? formatShortDate(t.date) : t.rawDate} ${t.side === 'buy' ? '매수' : '매도'} ${fmtQty(t.qty)}주`).join(' · ')}`}</p>
+              )}
+              {run.ocr && run.ocr.merge && (run.ocr.merge.joined > 0 || run.ocr.merge.orphans > 0) && (
+                <p className="text-[11.5px] text-gray-400">{[run.ocr.merge.joined > 0 ? `옆으로 넘겨 찍은 사진의 줄 ${run.ocr.merge.joined}개를 합쳤습니다` : '', run.ocr.merge.orphans > 0 ? `매매구분이 보이는 사진과 짝을 찾지 못한 줄 ${run.ocr.merge.orphans}개는 넣지 않았습니다` : ''].filter(Boolean).join(' · ')}</p>
               )}
               {run.ocr && run.ocr.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">표를 찾지 못한 사진 {run.ocr.unknown}장 — 주문내역·잔고 화면이 다 보이게 다시 찍거나 「AI로 읽기·검수」를 써 주세요.</p>}
               {run.ocr && run.ocr.orderPhotos === 0 && run.ocr.holds > 0 && <p className="text-[11.5px] text-gray-400">잔고 사진만 있습니다 — 매매를 기록하려면 주문내역 사진을 올려 주세요(잔고 맞추기는 계좌 표 「사진으로 보유 맞추기」).</p>}
