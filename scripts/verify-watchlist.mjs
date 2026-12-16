@@ -1276,8 +1276,12 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
       iWin > 0 && iAnc > iWin && /ifOverflow="hidden"/.test(anc)
       && /stroke=\{CHART_SELECTION\.anchorStroke\}/.test(anc) && /strokeDasharray=\{CHART_SELECTION\.anchorDash\}/.test(anc));
   }
-  ok('#G87g 사용법 안내는 호버 중에도 보인다(드래그·더블클릭 둘 다 안내)',
-    /\{rows\.length > 1 && \(\s*\n\s*<span className="ml-auto/.test(CW) && CW.includes('더블클릭으로 시작점 고정 후 끝점 클릭'));
+  // 사용자 요청 2026-12-16: 쓰는 데 필요 없는 설명은 숨긴다 — 평소 사용법·계산 방법은 머리의 ⓘ 도움말 안, 구간을 고르는 중에만 짧은 안내.
+  ok('#G87g 사용법(드래그·더블클릭)은 ⓘ 도움말 안 · 고르는 중에만 짧은 안내 · 늘 보이던 긴 각주 없음',
+    /onClick=\{\(\) => setShowInfo\(\(v\) => !v\)\}/.test(CW) && /\{showInfo && \(/.test(CW)
+    && CW.includes('더블클릭으로 시작점 고정 후 끝점 클릭')
+    && /\{rows\.length > 1 && \(sel\.anchor \|\| dim\) && \(/.test(CW)
+    && !CW.includes('이 창은 아무것도 저장하지 않습니다'));
   ok('#G88 가격 표기는 팝업과 공유(fmtWatchPrice)', /const fmtPrice = fmtWatchPrice;/.test(P) && /fmtWatchPrice\(/.test(CW)
     && /export const fmtWatchPrice = /.test(QUOTE));
 

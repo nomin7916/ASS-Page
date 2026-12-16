@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip } from 'recharts';
-import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, Activity, ArrowUpDown } from 'lucide-react';
+import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, Activity, ArrowUpDown, Info } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import CustomDatePicker from './CustomDatePicker';
 import { formatChangeRate, selectionDimBands } from '../utils';
@@ -268,9 +268,6 @@ function CompPicker({ catalog, has, onPick, onCode, onMsg }) {
                   <span className="shrink-0 text-[10px] text-gray-500">{MARKET_LABEL[detectMarket(o.code)]}</span>
                 </button>
               ) : itemRow(o.r, i, true)))}
-              <div className="mt-1 px-2.5 pt-1 border-t border-gray-800 text-[10px] text-gray-600">
-                ↑↓ 고르기 · Enter 추가 · 초성만 입력해도 됩니다(예: ㄱㄹㅂ → 글로벌)
-              </div>
             </div>
           )}
         </div>
@@ -315,6 +312,7 @@ function StockChartPage() {
   const [trades, setTrades] = useState({});
   const [showTrades, setShowTrades] = useState(true);
   const [markPop, setMarkPop] = useState(null);
+  const [showInfo, setShowInfo] = useState(false);   // ⓘ 도움말(계산 방법·구간 고르기) — 평소엔 접어 둔다(사용자 요청 2026-12-16)
   // 이동평균선 `[{ n, c }]`(n = 일수 · c = 색 칸) · 보이기 · 대상 종목('' = 기준 종목) — 주소에만 남긴다.
   const [maSel, setMaSel] = useState(init.ma);
   const [showMa, setShowMa] = useState(init.maOn);
@@ -728,6 +726,15 @@ function StockChartPage() {
         </button>
         <span className="flex-1" />
         <button
+          onClick={() => setShowInfo((v) => !v)}
+          aria-label="도움말"
+          aria-expanded={showInfo}
+          title="도움말"
+          className={`p-1 rounded transition-colors ${showInfo ? 'text-sky-300' : 'text-gray-500 hover:text-sky-300'}`}
+        >
+          <Info size={15} />
+        </button>
+        <button
           onClick={refreshAll}
           title="모든 종목 종가·현재가 다시 조회"
           className="flex items-center gap-1 px-2 py-1 rounded border border-gray-700 text-xs text-gray-400 hover:text-teal-300 hover:border-teal-700/60 transition-colors"
@@ -738,6 +745,18 @@ function StockChartPage() {
           <X size={15} />
         </button>
       </div>
+
+      {/* ⓘ 도움말 — 계산 방법·구간 고르기는 눌렀을 때만(사용자 요청 2026-12-16: 쓰는 데 필요 없는 설명은 숨긴다) */}
+      {showInfo && (
+        <ul className="px-4 py-2 space-y-0.5 bg-gray-900/70 border-b border-gray-800 text-[11px] leading-relaxed text-gray-400 list-disc list-inside">
+          <li>구간 수익률: 차트를 드래그 · 더블클릭으로 시작점 고정 후 끝점 클릭</li>
+          <li>수익률: 조회 시작 후 첫 종가 = 0%</li>
+          <li>종가: 같은 통화는 한 눈금 · 원화·달러가 섞이면 다른 통화는 오른쪽 눈금</li>
+          <li>기간 종료일을 비우면 마지막 값 = 현재가</li>
+          {holdAny && <li>점선 = 매입가 · 계좌별: 계좌마다 한 줄 · 통합: 총 투자금액 ÷ 총 수량</li>}
+          {showMa && maLines.length > 0 && <li>이평선 = {maS ? maS.name : ''}의 n거래일 종가 평균</li>}
+        </ul>
+      )}
 
       {/* 비교 종목 칩 + 추가 */}
       <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-gray-800/70">
@@ -961,14 +980,10 @@ function StockChartPage() {
             </span>
           );
         })}
-        {/* 사용법 안내는 **항상** 보인다 — 호버 중에만 사라지면 마우스를 차트에 올린 사용자는 영영 못 본다. */}
-        {rows.length > 1 && (
+        {/* 구간을 고르는 중에만 다음 할 일을 짧게 — 평소 사용법은 머리의 ⓘ 도움말(2026-12-16) */}
+        {rows.length > 1 && (sel.anchor || dim) && (
           <span className="ml-auto text-[10px] text-gray-500 whitespace-nowrap">
-            {sel.anchor
-              ? '끝점을 클릭하면 확정 · Esc로 취소'
-              : dim
-                ? '차트를 한 번 클릭하거나 Esc로 해제'
-                : '구간 수익률: 차트를 드래그하거나, 더블클릭으로 시작점 고정 후 끝점 클릭'}
+            {sel.anchor ? '끝점 클릭 · Esc 취소' : '클릭 · Esc 해제'}
           </span>
         )}
       </div>
@@ -1080,18 +1095,11 @@ function StockChartPage() {
           <div key={pin} className={`absolute ${rightS ? 'right-24' : 'right-6'} ${pin === 'top' ? 'top-4' : 'bottom-12'} flex flex-col items-end gap-1 pointer-events-none`}>
             {avgLines.map((l, i) => avgLayout.pins[i] === pin && (
               <span key={l.key} className="rounded border px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums bg-[#0b1120]/90" style={{ borderColor: l.s.color, color: l.s.color }}>
-                {pin === 'top' ? '▲' : '▼'} {avgText(l)} <span className="font-normal text-gray-500">— 차트 {pin === 'top' ? '위' : '아래'}쪽 범위 밖</span>
+                {pin === 'top' ? '▲' : '▼'} {avgText(l)}
               </span>
             ))}
           </div>
         ))}
-      </div>
-      <div className="px-4 pb-2 text-[10px] text-gray-600">
-        수익률 = 각 종목의 조회 시작 후 첫 종가를 0%로 둔 등락(관심종목 등락율과 같은 계산) · 종가는 관심종목 미니차트와 같은 소스
-        (종가 보기: 같은 통화는 한 눈금, 원화·달러가 섞이면 기준 종목과 다른 통화는 오른쪽 눈금) ·
-        직접 선택 기간에서 종료일을 비우면 마지막 값은 실시간 현재가입니다. 이 창은 아무것도 저장하지 않습니다(비교 종목·기간은 주소에만 남습니다).
-        {showMa && maLines.length > 0 && ` · 이평선 = ${maS ? maS.name : ''}의 n일 이동평균(그날까지 n거래일 종가의 평균 — 조회 시작 전 종가도 받아 첫날부터 그립니다, 종가가 n개 미만인 날은 긋지 않습니다).`}
-        {holdAny && ' · 점선 = 포트폴리오 테이블에 있는 종목의 매입가(구매단가 — 앱 창에서 읽어 옵니다). 계좌별: 계좌마다 한 줄(무늬로 구분) · 통합: 전 계좌 평균 매입가 한 줄(총 투자금액 ÷ 총 수량).'}
       </div>
     </div>
   );
