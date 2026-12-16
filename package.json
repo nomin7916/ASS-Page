@@ -45,6 +45,7 @@
     "verify:watchlist": "node scripts/verify-watchlist.mjs",
     "verify:rebal-extra": "node scripts/verify-rebal-extra.mjs",
     "verify:rebal-preview": "node scripts/verify-rebal-preview.mjs",
+    "verify:state-merge": "node scripts/verify-state-merge.mjs",
     "verify:backdated-trade": "node scripts/verify-backdated-trade.mjs",
     "verify:trade-photo": "node scripts/verify-trade-photo.mjs",
     "verify:trade-ocr": "node scripts/verify-trade-ocr.mjs",
