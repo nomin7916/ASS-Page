@@ -177,6 +177,10 @@ export default function WatchlistPopup({
   // (앱 탭이 chartPrefs로 Drive 저장), 아니면 이 컴포넌트 로컬. 별도 창(page)은 쓰지 않는다.
   size = null,
   onSizeChange = null,
+  // 휴대폰 화면(App `mobile.active`) — 같은 패널의 **모양만** 바꾼다(사용자 확정 2026-12-16 시안 B):
+  //   그룹 = 위쪽 칩 줄(관리는 연필 → 그룹 목록을 화면 가득) · 종목 줄 = 첫 줄 전체가 종목명, 둘째 줄 코드·보유 | 미니차트 | 현재가·기준가 | 등락율 칸.
+  //   ⚠️ 숫자는 PC와 같은 viewByCode·quotes·holdings에서만 읽는다(여기서 따로 계산 금지). 별도 창·PC 팝업은 compact 없이 그대로.
+  compact = false,
 }) {
   const isPage = variant === 'page';
   const [pos, setPos] = useState(() => ({
@@ -198,7 +202,11 @@ export default function WatchlistPopup({
   // 그룹 사이드바 접기 — 세션 로컬(뷰 선호도라 Drive 저장 지점 0곳).
   // 좁은 화면에서 사이드바가 종목명 폭을 잠식할 때의 탈출구다.
   // 화면 가득(page — 별도 창·휴대폰 화면)인데 폭이 좁으면 그룹 목록을 접은 채 연다(휴대폰 390px에서 종목 칸이 너무 좁아진다 — 사용자 요청 2026-12-15).
-  const [sidebarOpen, setSidebarOpen] = useState(() => !(isPage && typeof window !== 'undefined' && window.innerWidth < 600));
+  const [sidebarOpen, setSidebarOpen] = useState(() => !(compact || (isPage && typeof window !== 'undefined' && window.innerWidth < 600)));
+  // 휴대폰 화면으로 바뀌면 그룹 목록을 닫는다(휴대폰에서 그룹 목록은 화면 가득 — 열린 채면 종목 줄이 가려진다)
+  useEffect(() => { if (compact) setSidebarOpen(false); }, [compact]);
+  // 휴대폰 화면의 종목 지우기 — 두 번 눌러야(첫 번 = 「삭제」 확인 칸). PC는 행 hover로 지우기 단추가 보인다.
+  const [rmConfirmId, setRmConfirmId] = useState(null);
   const [gDragId, setGDragId] = useState(null);               // 순서 드래그 중인 그룹 id
   const [gDragOverIndex, setGDragOverIndex] = useState(null); // 삽입 슬롯(**수동 그룹 기준** 0..N)
   const sidebarListRef = useRef(null);                        // 그룹 목록 컨테이너(행 geometry 측정)
@@ -981,7 +989,8 @@ export default function WatchlistPopup({
 
   if (!open) return null;
 
-  const sidebarInput = 'w-full bg-gray-900 border border-amber-500/50 rounded px-2 py-1 text-xs text-white outline-none';
+  // 휴대폰은 입력 글자 16px — 그보다 작으면 아이폰이 칸을 누를 때 화면을 확대한다.
+  const sidebarInput = `w-full bg-gray-900 border border-amber-500/50 rounded px-2 ${compact ? 'py-2 text-base' : 'py-1 text-xs'} text-white outline-none`;
 
   // 표시 크기 — 끄는 중이면 그 값, 아니면 저장값(없으면 기본). 끄지 않는 축은 저장값(자동이면 내용에 맞춤).
   // ⚠️ CSS 상한(maxWidth/maxHeight)은 `resizeWatchRect`의 화면 여백과 같은 값이다 — 다르면 놓는 순간 크기가 튄다.
@@ -1006,16 +1015,16 @@ export default function WatchlistPopup({
     >
       {/* 타이틀 바 — 팝업 모드에서만 드래그 핸들(별도 창은 브라우저가 창을 옮긴다) */}
       <div
-        className={`flex items-center justify-between bg-gray-900 px-3 py-2 border-b border-gray-700/40 select-none ${isPage ? '' : 'cursor-move'}`}
+        className={`flex items-center justify-between bg-gray-900 ${compact ? 'pl-4 pr-1 py-1' : 'px-3 py-2'} border-b border-gray-700/40 select-none ${isPage ? '' : 'cursor-move'}`}
         style={isPage ? undefined : { touchAction: 'none' }}
         onMouseDown={isPage ? undefined : (e) => { onDragStart(e.clientX, e.clientY); e.preventDefault(); }}
         onTouchStart={isPage ? undefined : (e) => onDragStart(e.touches[0].clientX, e.touches[0].clientY)}
       >
-        <span className="text-gray-200 text-sm font-semibold flex items-center gap-1.5 min-w-0">
-          <Star size={14} className="text-amber-400 shrink-0" />
+        <span className={`text-gray-200 ${compact ? 'text-base' : 'text-sm'} font-semibold flex items-center gap-1.5 min-w-0`}>
+          <Star size={compact ? 18 : 14} className="text-amber-400 shrink-0" />
           <span className="shrink-0">관심종목</span>
-          {/* 사이드바를 접으면 어느 그룹을 보고 있는지 화면에서 사라지므로 제목에 함께 둔다 */}
-          {activeGroup && (
+          {/* 사이드바를 접으면 어느 그룹을 보고 있는지 화면에서 사라지므로 제목에 함께 둔다(휴대폰은 칩 줄에 보인다) */}
+          {activeGroup && !compact && (
             <span className="text-gray-500 font-normal text-xs truncate" title={activeGroup.name}>· {activeGroup.name}</span>
           )}
         </span>
@@ -1033,8 +1042,8 @@ export default function WatchlistPopup({
               <ExternalLink size={14} />
             </button>
           )}
-          <button onClick={onClose} title="닫기" className="text-gray-400 hover:text-white p-1 rounded transition-colors">
-            <X size={14} />
+          <button onClick={onClose} title="닫기" aria-label="닫기" className={`text-gray-400 hover:text-white ${compact ? 'p-3' : 'p-1'} rounded transition-colors`}>
+            <X size={compact ? 20 : 14} />
           </button>
         </span>
       </div>
@@ -1057,14 +1066,42 @@ export default function WatchlistPopup({
           ⚠️ 옛 구조는 그룹을 **가로 스크롤 칩 한 줄**로 늘어놓아, 그룹이 늘수록 어떤 그룹이 있는지
              한눈에 안 보이고 끝 그룹은 스크롤해야 닿았다(활성 칩의 ✏️/🗑도 그 스크롤을 따라다녔다).
              세로 목록은 30개(MAX_GROUPS)까지 자연스러운 세로 스크롤로 받아낸다 — 가로 스크롤 칩 행으로
-             되돌리지 말 것(사용자 요청 2026-09). */}
+             되돌리지 말 것(사용자 요청 2026-09).
+          휴대폰 화면(compact)만 예외 — 위쪽 칩 줄로 그룹을 고르고, 이름 바꾸기·지우기·순서·추가는 연필 단추로 연
+          그룹 목록(같은 aside를 화면 가득)에서 한다(사용자 확정 2026-12-16 시안 B). */}
+      {compact && !sidebarOpen && shownGroups.length > 0 && (
+        <div data-watch-chips className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 overflow-x-auto shrink-0">
+          {shownGroups.map((g) => {
+            const on = activeGroup?.id === g.id;
+            return (
+              <button
+                key={g.id}
+                onClick={() => setActiveGroupId(g.id)}
+                className={`shrink-0 h-8 px-3.5 rounded-full text-[13px] border whitespace-nowrap transition-colors ${
+                  on ? 'bg-gray-100 border-gray-100 text-gray-900 font-semibold' : 'border-gray-700 text-gray-300'
+                }`}
+              >
+                {g.name}
+              </button>
+            );
+          })}
+          <button
+            onClick={() => setSidebarOpen(true)}
+            title="그룹 관리"
+            aria-label="그룹 관리"
+            className="shrink-0 h-8 w-8 rounded-full border border-gray-700 text-gray-400 flex items-center justify-center"
+          >
+            <Pencil size={13} />
+          </button>
+        </div>
+      )}
       <div className="flex-1 flex min-h-0">
         {sidebarOpen ? (
-        <aside className="shrink-0 flex flex-col border-r border-gray-800/70 bg-gray-900/30" style={{ width: SIDEBAR_W }}>
-          <div className="flex items-center justify-between px-2 py-1.5 border-b border-gray-800/70 shrink-0">
-            <span className="text-[10px] font-medium text-gray-500">관심 그룹</span>
-            <button onClick={() => setSidebarOpen(false)} title="그룹 목록 접기" className="p-0.5 text-gray-600 hover:text-amber-300 transition-colors">
-              <PanelLeftClose size={12} />
+        <aside className={`shrink-0 flex flex-col border-r border-gray-800/70 bg-gray-900/30 ${compact ? '!w-full' : ''}`} style={{ width: SIDEBAR_W }}>
+          <div className={`flex items-center justify-between ${compact ? 'px-4 py-1' : 'px-2 py-1.5'} border-b border-gray-800/70 shrink-0`}>
+            <span className={`${compact ? 'text-sm' : 'text-[10px]'} font-medium text-gray-500`}>관심 그룹</span>
+            <button onClick={() => setSidebarOpen(false)} title="그룹 목록 접기" aria-label="그룹 목록 접기" className={`${compact ? 'p-3' : 'p-0.5'} text-gray-600 hover:text-amber-300 transition-colors`}>
+              <PanelLeftClose size={compact ? 18 : 12} />
             </button>
           </div>
           <div ref={sidebarListRef} className={`flex-1 overflow-y-auto py-1 ${gDragId != null ? 'select-none' : ''}`}>
@@ -1110,7 +1147,7 @@ export default function WatchlistPopup({
             <div
               key={g.id}
               data-watch-group={isAuto ? undefined : ''}
-              className={`group flex items-center gap-1 pl-1.5 pr-1.5 py-1.5 text-xs border-l-2 transition-colors ${
+              className={`group flex items-center gap-1 ${compact ? 'pl-3 pr-2 py-3 text-sm' : 'pl-1.5 pr-1.5 py-1.5 text-xs'} border-l-2 transition-colors ${
                 isActive
                   ? 'bg-amber-500/10 border-amber-400 text-amber-300'
                   : 'border-transparent text-gray-300 hover:bg-white/[0.04]'
@@ -1128,14 +1165,14 @@ export default function WatchlistPopup({
                   onPointerCancel={cancelGroupReorder}
                   onLostPointerCapture={cancelGroupReorder}
                   title="드래그하여 그룹 순서 이동"
-                  className="w-3.5 shrink-0 flex items-center justify-center text-gray-700 hover:text-amber-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+                  className={`${compact ? 'w-6' : 'w-3.5 opacity-0 group-hover:opacity-100 focus:opacity-100'} shrink-0 flex items-center justify-center text-gray-700 hover:text-amber-300 transition-opacity cursor-grab active:cursor-grabbing`}
                   style={{ touchAction: 'none' }}
                 >
                   <GripVertical size={12} />
                 </button>
               ))}
               <button
-                onClick={() => setActiveGroupId(g.id)}
+                onClick={() => { setActiveGroupId(g.id); if (compact) setSidebarOpen(false); }}
                 onDoubleClick={() => { if (!isAuto && !readOnly) { setEditingId(g.id); setEditName(g.name); } }}
                 className="flex-1 min-w-0 flex items-center gap-1 text-left"
                 title={g.id === HOLD_ID ? `${g.name} — 전체 계좌 포트폴리오 테이블의 종목(자동 · 같은 종목은 한 줄 · 보유 계좌 표시)`
@@ -1148,12 +1185,12 @@ export default function WatchlistPopup({
               {/* 세로 목록에서는 ✏️/🗑을 **행 hover**로 낸다 — 옛 칩 행은 활성 칩에만 달려 있어
                   가로 스크롤 끝까지 따라다녔다. 자동 그룹('최근조회')은 이름 변경·삭제 대상이 아니다. */}
               {!isAuto && !readOnly && (
-                <span className="shrink-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                  <button onClick={() => { setEditingId(g.id); setEditName(g.name); }} title="이름 변경" className="text-gray-500 hover:text-amber-300">
-                    <Pencil size={11} />
+                <span className={`shrink-0 flex items-center ${compact ? 'gap-1' : 'gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100'} transition-opacity`}>
+                  <button onClick={() => { setEditingId(g.id); setEditName(g.name); }} title="이름 변경" aria-label="이름 변경" className={`text-gray-500 hover:text-amber-300 ${compact ? 'p-1.5' : ''}`}>
+                    <Pencil size={compact ? 15 : 11} />
                   </button>
-                  <button onClick={() => setConfirmDelId(g.id)} title="그룹 삭제" className="text-gray-500 hover:text-red-300">
-                    <Trash2 size={11} />
+                  <button onClick={() => setConfirmDelId(g.id)} title="그룹 삭제" aria-label="그룹 삭제" className={`text-gray-500 hover:text-red-300 ${compact ? 'p-1.5' : ''}`}>
+                    <Trash2 size={compact ? 15 : 11} />
                   </button>
                 </span>
               )}
@@ -1186,8 +1223,8 @@ export default function WatchlistPopup({
         ))}
           </div>
         </aside>
-        ) : (
-          /* 접힌 사이드바 — 펼치기 버튼만 남긴다(유일한 복귀 경로라 반드시 렌더할 것) */
+        ) : !compact && (
+          /* 접힌 사이드바 — 펼치기 버튼만 남긴다(유일한 복귀 경로라 반드시 렌더할 것 · 휴대폰은 칩 줄의 연필 단추가 복귀 경로) */
           <div className="shrink-0 flex flex-col items-center px-1 pt-2 border-r border-gray-800/70">
             <button onClick={() => setSidebarOpen(true)} title="그룹 목록 펼치기" className="p-1 text-gray-600 hover:text-amber-300 transition-colors">
               <PanelLeft size={13} />
@@ -1196,7 +1233,7 @@ export default function WatchlistPopup({
         )}
 
         {/* 종목 리스트 */}
-        <div className="flex-1 min-w-0 overflow-y-auto px-3 py-3" style={{ touchAction: 'auto' }}>
+        <div className={`flex-1 min-w-0 overflow-y-auto ${compact ? 'px-2 pt-1.5 pb-6' : 'px-3 py-3'} ${compact && sidebarOpen ? 'hidden' : ''}`} style={{ touchAction: 'auto' }}>
         {shownGroups.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center gap-2 py-8">
             <Star size={28} className="text-gray-600" />
@@ -1219,7 +1256,8 @@ export default function WatchlistPopup({
         ) : activeGroup ? (
           <>
             {/* 코드 입력 (최근조회 자동 그룹은 입력창 대신 안내) */}
-            {isHoldGroup ? (
+            {/* 안내 문구는 PC만 — 휴대폰은 이름만(화면 글 규칙) */}
+            {isHoldGroup ? (!compact && (
               <div className="flex items-start gap-1 mb-2 text-[11px] text-gray-500">
                 <Wallet size={11} className="shrink-0 mt-0.5" />
                 <span>
@@ -1227,11 +1265,11 @@ export default function WatchlistPopup({
                   칩 = 보유 계좌, 미니차트 <span style={{ color: HOLD_COLOR }}>호박색 점선 = 계좌마다의 매입가</span>(미니차트를 누르면 계좌별로 보입니다).
                 </span>
               </div>
-            ) : readOnly ? null : isAutoGroup ? (
+            )) : readOnly ? null : isAutoGroup ? (!compact && (
               <div className="flex items-center gap-1 mb-2 text-[11px] text-gray-500">
                 <Clock size={11} className="shrink-0" /> 등락율을 클릭해 상세페이지를 연 종목이 자동으로 기록됩니다.
               </div>
-            ) : (
+            )) : (
               <div className="flex items-center gap-1.5 mb-2">
                 <input
                   ref={addInputRef}
@@ -1240,8 +1278,8 @@ export default function WatchlistPopup({
                   onChange={(e) => { setCodeInput(e.target.value); setAddSugg(true); }}
                   onBlur={() => setAddSugg(false)}
                   onKeyDown={(e) => { if (addNavRef.current && addNavRef.current.key(e)) return; if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) addStock(); }}
-                  placeholder="종목 이름·코드 (예: 미국 배당, 005930, AAPL)"
-                  className="flex-1 bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500/50 placeholder:text-gray-600"
+                  placeholder={compact ? '종목 이름·코드' : '종목 이름·코드 (예: 미국 배당, 005930, AAPL)'}
+                  className={`flex-1 min-w-0 bg-gray-900 border border-gray-700 rounded px-2.5 ${compact ? 'py-2 text-base' : 'py-1.5 text-xs'} text-white outline-none focus:border-amber-500/50 placeholder:text-gray-600`}
                 />
                 <StockSuggest
                   anchor={addInputRef.current} query={codeInput} open={addSugg} navRef={addNavRef}
@@ -1249,15 +1287,15 @@ export default function WatchlistPopup({
                 />
                 <button
                   onClick={() => addStock()}
-                  className="shrink-0 rounded px-3 py-1.5 text-xs font-medium bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition-colors"
+                  className={`shrink-0 rounded ${compact ? 'px-4 py-2 text-sm' : 'px-3 py-1.5 text-xs'} font-medium bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition-colors`}
                 >
                   추가
                 </button>
               </div>
             )}
 
-            {/* 기간 토글 — 미니차트와 등락율이 함께 이 기간을 따른다 */}
-            <div className="flex items-center gap-1 mb-2">
+            {/* 기간 토글 — 미니차트와 등락율이 함께 이 기간을 따른다(휴대폰은 한 덩어리 토글) */}
+            <div className={`flex items-center ${compact ? 'gap-0.5 p-0.5 rounded-lg bg-gray-800/70' : 'gap-1'} mb-2`}>
               {PERIODS.map((pd) => (
                 <button
                   key={pd}
@@ -1265,7 +1303,9 @@ export default function WatchlistPopup({
                   title={pd === '1일'
                     ? '1일 — 미니차트는 장중 흐름(전일 종가 기준선 포함), 등락율·기준가는 전일 종가 대비 실시간'
                     : `${pd} — 미니차트·등락율·현재가 아래 기준가 모두 이 기간 기준`}
-                  className={`flex-1 rounded px-1 py-1 text-[11px] font-medium border transition-colors ${
+                  className={compact
+                    ? `flex-1 rounded-md px-1 py-1.5 text-[12px] font-medium transition-colors ${period === pd ? 'bg-gray-700 text-amber-300' : 'text-gray-400'}`
+                    : `flex-1 rounded px-1 py-1 text-[11px] font-medium border transition-colors ${
                     period === pd
                       ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                       : 'border-gray-700 text-gray-400 hover:text-amber-300'
@@ -1280,7 +1320,9 @@ export default function WatchlistPopup({
                   patchView((v) => ({ period: CUSTOM, customStart: v.customStart || cutoffFor('1개월') }));
                 }}
                 title="기간 직접 선택 — 시작일·종료일을 달력에서 고릅니다(종료일을 비우면 현재까지 실시간)"
-                className={`flex-1 inline-flex items-center justify-center gap-1 rounded px-1 py-1 text-[11px] font-medium border transition-colors ${
+                className={compact
+                  ? `flex-1 inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[12px] font-medium transition-colors ${period === CUSTOM ? 'bg-gray-700 text-amber-300' : 'text-gray-400'}`
+                  : `flex-1 inline-flex items-center justify-center gap-1 rounded px-1 py-1 text-[11px] font-medium border transition-colors ${
                   period === CUSTOM
                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                     : 'border-gray-700 text-gray-400 hover:text-amber-300'
@@ -1367,7 +1409,26 @@ export default function WatchlistPopup({
               <div className={`flex flex-col ${dragId != null ? 'select-none' : ''}`} ref={listRef}>
                 {/* 열 헤더 — 등락율 클릭 = 정렬 토글(2개 이상일 때 의미), 분배 = 분배금 열 펼치기/접기.
                     분배금 열 토글이 여기 있으므로 종목이 1개여도 헤더를 그린다. */}
-                {activeStocks.length >= 1 && (
+                {activeStocks.length >= 1 && (compact ? (
+                  // 휴대폰 = 칸 머리 대신 한 줄(종목 수 · 기간 · 등락율 정렬 · 분배금 펼치기) — 같은 cycleSort·toggleDiv
+                  <div className="flex items-center gap-1.5 pl-1 pr-0.5 pb-1.5 border-b border-gray-800 text-[12px] text-gray-400 select-none">
+                    <span className="min-w-0 truncate">{sortedStocks.length}종목 · {periodShort}</span>
+                    <button
+                      onClick={cycleSort}
+                      title={`${periodLabel} 등락율 정렬 — 누를 때마다 높은순/낮은순/원래순서`}
+                      className={`ml-auto shrink-0 h-8 px-3 rounded-full border transition-colors ${sortDir ? 'border-amber-500/50 text-amber-300 bg-amber-500/10' : 'border-gray-700 text-gray-300'}`}
+                    >
+                      {sortDir === 'desc' ? '등락율 ↓' : sortDir === 'asc' ? '등락율 ↑' : '등락율순'}
+                    </button>
+                    <button
+                      onClick={toggleDiv}
+                      title="분배금·분배율 보기"
+                      className={`shrink-0 h-8 px-3 rounded-full border transition-colors ${showDiv ? 'border-teal-500/50 text-teal-300 bg-teal-500/10' : 'border-gray-700 text-gray-300'}`}
+                    >
+                      분배금
+                    </button>
+                  </div>
+                ) : (
                   <div className="flex items-center gap-2 pl-3 pr-1 py-1 border-b border-gray-700/60 text-[10px] text-gray-500 select-none">
                     {canReorder && <span className="w-4 shrink-0" />}
                     <span className="w-1.5 shrink-0" />
@@ -1415,7 +1476,7 @@ export default function WatchlistPopup({
                     )}
                     <span className="w-3 shrink-0" />
                   </div>
-                )}
+                ))}
                 {sortedStocks.map((s, idx) => {
                   const q = quotes[s.code];
                   const v = viewByCode[s.code] || {};   // 차트·등락율·툴팁 공용(단일 소스)
@@ -1450,6 +1511,109 @@ export default function WatchlistPopup({
                           style={{ backgroundColor: hl ? hl.hex : nextHl?.hex }}
                         />
                       )}
+                      {compact ? (
+                      // 휴대폰 줄(시안 B) — 첫 줄 = 종목명 전체 폭, 둘째 줄 = 코드·보유 | 미니차트 | 현재가·기준가 | 등락율 칸.
+                      // ⚠️ 값은 아래 PC 줄과 같은 q·v(viewByCode)·hold·tm·divView — 따로 계산하지 말 것. 누르면 하는 일도 같다
+                      //    (미니차트 = 차트 창 · 현재가 = 새로고침 · 등락율 = 상세 보기 · 분배 = 다시 조회).
+                      <div
+                        data-watch-row
+                        className={`pl-3 pr-0.5 py-2 border-b border-gray-800/60 ${isDragging ? 'opacity-40' : ''}`}
+                        style={{ boxShadow: dropTop ? 'inset 0 2px 0 0 #fbbf24' : dropBottom ? 'inset 0 -2px 0 0 #fbbf24' : undefined }}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {canReorder && (
+                            <button
+                              onPointerDown={(e) => onGripPointerDown(e, s)}
+                              onPointerMove={onGripPointerMove}
+                              onPointerUp={commitReorder}
+                              onPointerCancel={cancelReorder}
+                              onLostPointerCapture={cancelReorder}
+                              title="드래그하여 순서 이동"
+                              aria-label="순서 이동"
+                              className="w-5 shrink-0 flex items-center justify-center text-gray-600 cursor-grab active:cursor-grabbing"
+                              style={{ touchAction: 'none' }}
+                            >
+                              <GripVertical size={15} />
+                            </button>
+                          )}
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls(st)}`} />
+                          <span className="flex-1 min-w-0 truncate text-[15px] font-medium leading-snug text-gray-100" title={q?.name || s.name || s.code}>
+                            {q?.name || s.name || s.code}
+                          </span>
+                          {!readOnly && !s.virtual && (rmConfirmId === s.id ? (
+                            <span className="shrink-0 flex items-center gap-1">
+                              <button onClick={() => { removeStock(s.id); setRmConfirmId(null); }} className="rounded px-2.5 py-1 text-[12px] bg-red-900/40 border border-red-600/50 text-red-200">삭제</button>
+                              <button onClick={() => setRmConfirmId(null)} title="취소" aria-label="취소" className="p-1.5 text-gray-400"><X size={14} /></button>
+                            </span>
+                          ) : (
+                            <button onClick={() => setRmConfirmId(s.id)} title="종목 삭제" aria-label="종목 삭제" className="shrink-0 p-1.5 text-gray-600">
+                              <Trash2 size={14} />
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <div className="w-[86px] shrink-0 min-w-0 leading-tight">
+                            <div className="truncate text-[12px] text-gray-500">{s.code}<span className="text-gray-600"> · {MARKET_LABEL[s.market] || s.market}</span></div>
+                            {s.virtual ? (
+                              <div className="truncate text-[10px] text-amber-200/90" title={held ? holdTitle(s, hold, q) : s.accts.join(' · ')}>{s.accts.join(' · ')}</div>
+                            ) : held && (
+                              <div className="truncate text-[10px] font-semibold" style={{ color: HOLD_COLOR }} title={holdTitle(s, hold, q)}>
+                                보유 {hold.map((h) => fmtAvg(s.market, h.avg)).join(' / ')}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            onClick={() => openChartWindow(s, q)}
+                            title={`${q?.name || s.name || s.code} — 차트${held ? `\n${holdTitle(s, hold, q)}` : ''}${tradeTitle(tm, s.market)}`}
+                            aria-label="차트"
+                            className="shrink-0 rounded"
+                          >
+                            <Sparkline points={v.points || []} rate={v.rate} avgs={holdAvgs(hold)} marks={tm} width={72} height={26} />
+                          </button>
+                          <button
+                            onClick={() => refreshRow(s)}
+                            title={priceTitle(s, v, q)}
+                            className="flex-1 min-w-0 text-right leading-tight tabular-nums"
+                          >
+                            <span className="flex items-center justify-end gap-1 text-[15px] font-semibold text-gray-100">
+                              {st === 'loading' && <RefreshCw size={11} className="text-teal-400 animate-spin shrink-0" />}
+                              <span className="truncate">{q ? fmtPrice(s.market, q.price) : '-'}</span>
+                            </span>
+                            {/* 기준가 = 등락율의 분모 — PC 줄과 같은 viewByCode.base만(없으면 줄을 만들지 않는다) */}
+                            {v.base && (
+                              <span className="block truncate text-[10.5px] text-gray-500">
+                                {v.base.approx ? '전일 ≈' : fmtBaseDate(v.base.date).slice(3)} {fmtPrice(s.market, v.base.price)}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => viewStock(s, q)}
+                            title={rateTitle(s, v)}
+                            className={`w-[74px] shrink-0 h-[30px] rounded-md text-[13px] font-bold tabular-nums ${
+                              v.rate == null ? 'bg-gray-800 text-gray-500' : v.rate > 0 ? 'bg-red-600 text-white' : v.rate < 0 ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-200'
+                            }`}
+                          >
+                            {v.rate != null
+                              ? formatChangeRate(v.rate)
+                              : (!v.loaded || st === 'loading') ? '…' : '-'}
+                          </button>
+                        </div>
+                        {showDiv && (() => {
+                          const dv = divView(s);
+                          return (
+                            <button
+                              onClick={() => loadDividend(s, true)}
+                              title={dv.title}
+                              className="mt-1 block w-full text-right text-[11px] tabular-nums truncate"
+                            >
+                              <span className="text-gray-500">분배 </span>
+                              <span className={dv.muted ? 'text-gray-600' : 'text-gray-200'}>{dv.line1}</span>
+                              {dv.line2 && <span className={dv.fail ? 'text-red-400/80' : dv.muted ? 'text-gray-600' : 'text-teal-300/90'}> · {dv.line2}</span>}
+                            </button>
+                          );
+                        })()}
+                      </div>
+                      ) : (
                       <div
                         data-watch-row
                         className={`flex items-center gap-2 pl-3 pr-1 py-1.5 border-b border-gray-800/50 hover:bg-white/[0.02] ${isDragging ? 'opacity-40' : ''}`}
@@ -1563,6 +1727,7 @@ export default function WatchlistPopup({
                           </button>
                         )}
                       </div>
+                      )}
                       {st === 'fail' && (
                         <div className="flex items-center gap-1 px-3 pb-1.5 pt-0.5 text-[10px] text-red-400/80">
                           <span>{readOnly || s.virtual ? '조회 실패' : '조회 실패 — 시장 선택:'}</span>

@@ -6241,6 +6241,7 @@ export default function App() {
       <div style={mobile.active && showWatchlist ? { position: 'fixed', inset: 0, zIndex: 1050 } : undefined}>
       <WatchlistPopup
         variant={mobile.active ? 'page' : 'popup'}
+        compact={mobile.active}
         open={showWatchlist}
         onClose={() => setShowWatchlist(false)}
         groups={watchlistGroups}

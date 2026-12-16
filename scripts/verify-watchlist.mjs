@@ -1286,7 +1286,8 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   eq('#G89 접힌 칸(DIV_TOGGLE_W)은 헤더·행 2곳', (P.match(/style=\{\{ width: DIV_TOGGLE_W \}\}/g) || []).length, 2);
   eq('#G89b 펼친 칸(DIV_COL_W)도 헤더·행 2곳', (P.match(/style=\{\{ width: DIV_COL_W \}\}/g) || []).length, 2);
   ok('#G90 펼치기/접기는 보기 상태(patchView)로 — Drive 저장 대상', /const toggleDiv = \(\) => patchView\(\(v\) => \(\{ showDiv: !v\.showDiv \}\)\);/.test(P)
-    && (P.match(/onClick=\{toggleDiv\}/g) || []).length === 3);
+    // 3 = PC 머리글(펼침·접힘) + PC 줄의 접힌 칸 · 1 = 휴대폰 한 줄 머리(compact — 2026-12-16)
+    && (P.match(/onClick=\{toggleDiv\}/g) || []).length === 4);
   ok('#G91 분배금 조회는 열을 펼쳤을 때만(effect 게이트)', /if \(!open \|\| !activeGroup \|\| !showDiv\) return;\s*\n\s*\(activeGroup\.stocks \|\| \[\]\)\.forEach\(\(s\) => loadDividend\(s\)\);/.test(P));
   ok('#G92 분배금 결과는 팝업 로컬(divMap)에만 — 계좌 분배 이력에 쓰지 않는다', /setDivMap\(\(p\) => \(\{ \.\.\.p, \[stock\.code\]: r \}\)\);/.test(P)
     && !/dividendHistory|actualDividend/.test(P));

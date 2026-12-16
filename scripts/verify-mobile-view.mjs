@@ -560,6 +560,33 @@ if (M) {
     /<div style=\{mobile\.active && showWatchlist \? \{ position: 'fixed', inset: 0, zIndex: 1050 \} : undefined\}>\s*<WatchlistPopup\s*variant=\{mobile\.active \? 'page' : 'popup'\}/.test(app3)
     && /if \(!open\) return null;/.test(wl) && /if \(isPage\) return panel;/.test(wl));
 }
+{
+  // 휴대폰 관심종목 모양(사용자 확정 2026-12-16 시안 B — 종목명이 잘려 어떤 종목인지 모르던 것)
+  const app4 = read('src/App.tsx').replace(/\r\n/g, '\n');
+  const wl = read('src/components/WatchlistPopup.tsx').replace(/\r\n/g, '\n');
+  const row = (wl.match(/\{compact \? \(\n\s*\/\/ 휴대폰 줄\(시안 B\)[\s\S]*?\n\s*\) : \(\n\s*<div\n\s*data-watch-row/) || [''])[0];
+  ok('#WL1 App이 휴대폰 화면일 때만 compact를 넘긴다(별도 창·PC 팝업은 그대로)',
+    /variant=\{mobile\.active \? 'page' : 'popup'\}\s*compact=\{mobile\.active\}/.test(app4) && /\n  compact = false,\n\}\) \{/.test(wl));
+  ok('#WL2 휴대폰은 그룹 목록을 닫은 채 열고, 휴대폰으로 바뀌면 닫는다 · 접힌 세로 막대 없음',
+    /useState\(\(\) => !\(compact \|\| \(isPage &&/.test(wl) && /useEffect\(\(\) => \{ if \(compact\) setSidebarOpen\(false\); \}, \[compact\]\);/.test(wl)
+    && /\) : !compact && \(\s*\/\* 접힌 사이드바/.test(wl));
+  ok('#WL3 그룹 = 위쪽 칩 줄(고르기) + 연필 = 그룹 목록 화면 가득(고르면 닫힘) · 그 동안 종목 칸은 숨김',
+    /\{compact && !sidebarOpen && shownGroups\.length > 0 && \(\s*<div data-watch-chips[\s\S]{0,900}?onClick=\{\(\) => setActiveGroupId\(g\.id\)\}[\s\S]{0,900}?onClick=\{\(\) => setSidebarOpen\(true\)\}/.test(wl)
+    && /\$\{compact \? '!w-full' : ''\}`\} style=\{\{ width: SIDEBAR_W \}\}/.test(wl)
+    && /onClick=\{\(\) => \{ setActiveGroupId\(g\.id\); if \(compact\) setSidebarOpen\(false\); \}\}/.test(wl)
+    && /\$\{compact && sidebarOpen \? 'hidden' : ''\}/.test(wl));
+  ok('#WL4 휴대폰 줄 = 첫 줄 종목명 전체 폭 · 둘째 줄 미니차트(72) · 현재가·기준가 · 등락율 칸 — 값은 PC와 같은 v(viewByCode)·q·hold',
+    !!row && /flex-1 min-w-0 truncate text-\[15px\]/.test(row) && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} width=\{72\} height=\{26\} \/>/.test(row)
+    && /formatChangeRate\(v\.rate\)/.test(row) && /fmtPrice\(s\.market, v\.base\.price\)/.test(row) && /onClick=\{\(\) => viewStock\(s, q\)\}/.test(row)
+    && /onClick=\{\(\) => refreshRow\(s\)\}/.test(row) && /onClick=\{\(\) => openChartWindow\(s, q\)\}/.test(row)
+    && !/windowRate\(|watchPeriodWindow\(|\.reduce\(/.test(row));
+  ok('#WL5 휴대폰 지우기는 두 번(삭제 확인 칸) · 입력 칸 글자 16px(아이폰 확대 막기)',
+    /onClick=\{\(\) => setRmConfirmId\(s\.id\)\}/.test(row) && /onClick=\{\(\) => \{ removeStock\(s\.id\); setRmConfirmId\(null\); \}\}/.test(row)
+    && /const sidebarInput = `[^`]*\$\{compact \? 'py-2 text-base'/.test(wl) && /\$\{compact \? 'py-2 text-base' : 'py-1\.5 text-xs'\}/.test(wl));
+  ok('#WL6 휴대폰 머리 한 줄 = 종목 수 · 기간 · 등락율 정렬(cycleSort) · 분배금(toggleDiv) · 안내 문구 없음',
+    /\{activeStocks\.length >= 1 && \(compact \? \([\s\S]{0,400}?\{sortedStocks\.length\}종목 · \{periodShort\}[\s\S]{0,300}?onClick=\{cycleSort\}[\s\S]{0,700}?onClick=\{toggleDiv\}/.test(wl)
+    && /\{isHoldGroup \? \(!compact && \(/.test(wl) && /isAutoGroup \? \(!compact && \(/.test(wl));
+}
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);
