@@ -125,14 +125,39 @@ export function ratchetProgress(prev: number, next: number): number {
   return Math.min(1, Math.max(p, n, 0));
 }
 
-// 상단 우측 작은 글씨 — 지금 무엇을 기다리는지.
-export function introStatusText(phase: BootPhase, progress: BootProgress, partial: boolean): string {
-  if (phase === 'settled') return partial ? '준비 완료 · 일부 종가 미수집' : '준비 완료';
-  if (phase === 'loading') return '계좌 불러오는 중';
+// 로딩 문구(사용자 확정 2026-12-16 — 시안 ③): 윗줄 문장 + 아랫줄 LOADING/READY, 빛 하나가 윗줄 첫 글자부터
+// 아랫줄 끝 글자까지 한 흐름으로 지나간다(LoadingMotto — 캐릭터 화면·로딩 팝업 공용).
+export const INTRO_MOTTO = '좋은 투자는 기다림부터';
+export const MOTTO_STEP = 0.12;   // 글자 사이(초)
+export const MOTTO_CYCLE = 5.2;   // 한 바퀴(초) — 다 채운 뒤 84%까지 머물고 92%까지 함께 흐려진다
+export const MOTTO_WORD_MAX = 7;  // 'LOADING'
+
+// 글자마다 키프레임 하나(lmK0…). ⚠️ 모든 글자가 같은 시작·같은 길이로 돈다 — 글자마다 animation-delay로 돌리면
+// 줄마다 따로 도는 흐름이 되어(사용자 신고 2026-12-16) 윗줄과 아랫줄의 빛이 둘로 갈라진다.
+export function mottoFlowCss(topLen: number = Array.from(INTRO_MOTTO).length, bottomLen: number = MOTTO_WORD_MAX): string {
+  const pct = (t: number) => `${Math.min(100, (t / MOTTO_CYCLE) * 100).toFixed(2)}%`;
+  const out: string[] = [];
+  for (let i = 0; i < topLen + bottomLen; i++) {
+    const slot = i < topLen ? i : i + 1; // 아랫줄 앞에서 한 박자 쉼
+    const t = slot * MOTTO_STEP;
+    out.push(`@keyframes lmK${i}{0%,${pct(t)}{color:var(--lm-dim);text-shadow:none}${pct(t + 0.12)}{color:var(--lm-hi);text-shadow:0 0 12px var(--lm-glow)}${pct(t + 0.45)},84%{color:var(--lm-gold);text-shadow:none}92%,100%{color:var(--lm-dim);text-shadow:none}}`);
+  }
+  return out.join('\n');
+}
+
+// 지금 무엇을 기다리는지 — 아랫줄 낱말(LOADING/READY)·막대 옆 개수·덧붙임.
+export function introStatusParts(phase: BootPhase, progress: BootProgress, partial: boolean): { word: 'LOADING' | 'READY'; count: string; note: string } {
+  if (phase === 'settled') return { word: 'READY', count: '', note: partial ? '일부 종가 미수집' : '' };
+  if (phase === 'loading') return { word: 'LOADING', count: '', note: '' };
   const done = Math.max(0, Number(progress?.done) || 0);
   const total = Math.max(0, Number(progress?.total) || 0);
-  const lead = phase === 'hydrate-failed' ? '종가 캐시 없이 동기화' : '과거 종가 동기화';
-  return total > 0 ? `${lead} ${Math.min(done, total)}/${total}` : '시세 확인 중';
+  return { word: 'LOADING', count: total > 0 ? `${Math.min(done, total)}/${total}` : '', note: '' };
+}
+
+// 영상 위 왼쪽 위 작은 글씨 한 줄.
+export function introStatusText(phase: BootPhase, progress: BootProgress, partial: boolean): string {
+  const p = introStatusParts(phase, progress, partial);
+  return `${p.word}${p.count ? ` ${p.count}` : ''}${p.note ? ` · ${p.note}` : ''}`;
 }
 
 // Enter·Esc → 영상 닫기. 자동 반복·한글 조합 중·막 뜬 직후 입력은 무시.

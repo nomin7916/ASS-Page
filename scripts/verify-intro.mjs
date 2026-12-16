@@ -110,13 +110,27 @@ if (I) {
   eq('#R3 1을 넘지 않는다', ratchet(0.9, 1.4), 1);
   eq('#R4 NaN·음수 → 0', [ratchet(NaN, NaN), ratchet(0, -1)], [0, 0]);
 
-  console.log('\n── 파트③ 우측 상단 로딩 현황 글씨 ──');
-  eq('#S1 계좌 로드', status('loading', { done: 0, total: 0 }, false), '계좌 불러오는 중');
-  eq('#S2 동기화 개수', status('refreshing', { done: 3, total: 12 }, false), '과거 종가 동기화 3/12');
-  eq('#S3 total 미정이면 개수를 감춘다("0/0"은 멈춘 것처럼 보인다)', status('hydrated', { done: 0, total: 0 }, false), '시세 확인 중');
-  eq('#S4 캐시 실패 단계', status('hydrate-failed', { done: 1, total: 4 }, false), '종가 캐시 없이 동기화 1/4');
-  eq('#S5 done > total 은 total로 자른다', status('refreshing', { done: 9, total: 4 }, false), '과거 종가 동기화 4/4');
-  eq('#S6 정착', [status('settled', { done: 4, total: 4 }, false), status('settled', { done: 2, total: 4 }, true)], ['준비 완료', '준비 완료 · 일부 종가 미수집']);
+  console.log('\n── 파트③ 로딩 현황 글씨 — LOADING/READY + 개수(사용자 확정 2026-12-16 — 시안 ③) ──');
+  eq('#S1 계좌 로드', status('loading', { done: 0, total: 0 }, false), 'LOADING');
+  eq('#S2 동기화 개수', status('refreshing', { done: 3, total: 12 }, false), 'LOADING 3/12');
+  eq('#S3 total 미정이면 개수를 감춘다("0/0"은 멈춘 것처럼 보인다)', status('hydrated', { done: 0, total: 0 }, false), 'LOADING');
+  eq('#S4 캐시 실패 단계', status('hydrate-failed', { done: 1, total: 4 }, false), 'LOADING 1/4');
+  eq('#S5 done > total 은 total로 자른다', status('refreshing', { done: 9, total: 4 }, false), 'LOADING 4/4');
+  eq('#S6 정착 = READY', [status('settled', { done: 4, total: 4 }, false), status('settled', { done: 2, total: 4 }, true)], ['READY', 'READY · 일부 종가 미수집']);
+  const parts = I.introStatusParts;
+  eq('#S7 나눈 값 — 낱말·개수·덧붙임', [parts('refreshing', { done: 3, total: 12 }, false), parts('settled', { done: 2, total: 4 }, true), parts('loading', { done: 0, total: 0 }, false)],
+    [{ word: 'LOADING', count: '3/12', note: '' }, { word: 'READY', count: '', note: '일부 종가 미수집' }, { word: 'LOADING', count: '', note: '' }]);
+  eq('#S8 문구 = 「좋은 투자는 기다림부터」', I.INTRO_MOTTO, '좋은 투자는 기다림부터');
+  {
+    const css = I.mottoFlowCss();
+    const frames = [...css.matchAll(/@keyframes lmK(\d+)\{0%,([\d.]+)%\{[^}]*\}([\d.]+)%\{color:var\(--lm-hi\)[^}]*\}([\d.]+)%,84%\{color:var\(--lm-gold\)[^}]*\}92%,100%\{color:var\(--lm-dim\)/g)]
+      .map(m => ({ i: +m[1], dimTo: +m[2], hi: +m[3], gold: +m[4] }));
+    const top = Array.from(I.INTRO_MOTTO).length;
+    eq('#S9 글자마다 키프레임 하나(윗줄 + LOADING 7자)', frames.map(f => f.i), Array.from({ length: top + 7 }, (_, i) => i));
+    ok('#S10 한 흐름 — 시작 시각이 글자 차례대로 늘고, 윗줄 끝 다음에 한 박자 쉬고 LOADING이 잇는다', frames.every((f, k) => k === 0 || f.dimTo > frames[k - 1].dimTo)
+      && Math.abs((frames[top].dimTo - frames[top - 1].dimTo) - 2 * (frames[1].dimTo - frames[0].dimTo)) < 0.05);
+    ok('#S11 마지막 글자도 84% 전에 다 켜지고, 모든 글자가 84%~92%에 함께 흐려진다', frames.every(f => f.gold < 84 && f.hi < f.gold));
+  }
 
   console.log('\n── 파트④ Enter·Esc 건너뛰기 ──');
   const after = GRACE + 1;
@@ -167,6 +181,7 @@ ok('#C3 영상 끝·오류 → 닫기(검은 화면 방치 금지)', /onEnded=\{
 ok('#C4 시작 제한 시간 안에 재생이 안 되면 닫기', /INTRO_START_TIMEOUT_MS/.test(comp) && /startedRef\.current\s*=\s*true/.test(comp));
 ok('#C5 자동 재생이 막히면 소리 끄고 다시 시도', /v\.muted\s*=\s*true/.test(comp) && /v\.play\(\)\.catch/.test(comp));
 ok('#C6 막대 클릭 = finish(\'dashboard\') → onSkipToDashboard', /onClick=\{\(\)\s*=>\s*finish\('dashboard'\)\}/.test(comp) && /onSkipToDashboard/.test(comp));
+ok('#C1b 캐릭터 화면 글씨 = LoadingMotto(introStatusParts의 낱말) · 정착하면 멈춘 금빛', /import LoadingMotto from '\.\/LoadingMotto'/.test(comp) && /<LoadingMotto word=\{parts\.word\} done=\{ready\} \/>/.test(comp) && /const parts = introStatusParts\(histPhase, histProgress, histPartial\)/.test(comp));
 ok('#C7 막대(+영상 고르기)는 좌측 상단 한 묶음, 로딩 현황 글씨는 우측 상단', /className="absolute flex flex-col[^"]*" style=\{\{ top: 16, left: 16,/.test(comp) && /top:\s*16,\s*right:\s*16/.test(comp));
 ok('#C8 모바일 인라인 재생(playsInline)', /\bplaysInline\b/.test(comp));
 ok('#C9 벨 알림·브라우저 저장소 없음(알림 최소화·다중 계정 정책)', !/\bnotify\s*\(/.test(comp) && !/localStorage|sessionStorage/.test(comp));
@@ -196,9 +211,9 @@ const chooseDef = comp.match(/const chooseVideo = \(next\) => \{([\s\S]*?)\n  \}
 ok('#C16 chooseVideo: 닫힌 뒤·영상 전·같은 영상은 무시, 아니면 setVideo', !!chooseDef && /if \(closedRef\.current \|\| !video \|\| next\.id === video\.id\) return;/.test(chooseDef[1]) && /setVideo\(next\)/.test(chooseDef[1]));
 
 const charFx = comp.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[video\?\.char, histPhase\]\);/);
-ok('#C18 로딩 캐릭터: 영상 대신 가운데 캐릭터(IntroCharacter) + 로딩 글씨·막대(클릭 = 대시보드) · 소리·우측 글씨·좌측 막대 없음',
+ok('#C18 로딩 캐릭터: 영상 대신 가운데 캐릭터(IntroCharacter) + 로딩 문구(LoadingMotto)·막대(클릭 = 대시보드) · 소리·우측 글씨·좌측 막대 없음',
   /import IntroCharacter, \{ CHAR_COLORS \} from '\.\/IntroCharacter';/.test(comp) && /const isChar = !!video\?\.char;/.test(comp)
-  && /\{isChar && \([\s\S]*?<IntroCharacter kind=\{video\.char\}[\s\S]*?onClick=\{\(\) => finish\('dashboard'\)\}[\s\S]*?\{status\}[\s\S]*?width: `\$\{pct\}%`/.test(comp)
+  && /\{isChar && \([\s\S]*?<IntroCharacter kind=\{video\.char\}[\s\S]*?onClick=\{\(\) => finish\('dashboard'\)\}[\s\S]*?<LoadingMotto word=\{parts\.word\}[\s\S]*?width: `\$\{pct\}%`/.test(comp)
   && /\{!isChar && <button\s+type="button"\s+onClick=\{\(\) => finish\('dashboard'\)\}/.test(comp) && /\{!isChar && <div\s+className="absolute font-mono/.test(comp)
   && /backgroundColor: isChar \? CHAR_COLORS\.bg : C\.bg/.test(comp));
 ok('#C19 로딩 캐릭터는 로딩이 끝나면(settled) 최소 시간 뒤 스스로 닫혀 대시보드 · 너무 오래면 닫고 로딩 팝업(영상 쪽 동작은 그대로)', !!charFx
@@ -355,6 +370,17 @@ console.log('\n── 파트⑩ 로딩 캐릭터 그림(IntroCharacter) ──')
   ok('#CH4 url(#…)은 그 파일의 id만', [...ch.matchAll(/url\(#([^)]+)\)/g)].every(m => ids.includes(m[1])));
   ok('#CH5 JSX 속성(stroke-width 같은 SVG 글자 속성·class= 없음) · 움직임 줄이기 설정을 따른다', !/\s(stroke|clip|stop)-[a-z]+="|\sclass="/.test(ch) && /prefers-reduced-motion: reduce/.test(ch));
   ok('#CH6 저장소·벨 알림·외부 주소 없음', !/localStorage|sessionStorage|\bnotify\s*\(|https?:\/\//.test(ch));
+}
+
+console.log('\n── 파트⑪ 로딩 문구(LoadingMotto · 시안 ③) ──');
+{
+  const lm = stripComments(read('src/components/LoadingMotto.tsx'));
+  ok('#LM1 문구·키프레임은 introVideo.ts에서(한 곳)', /import\s*\{[^}]*INTRO_MOTTO[^}]*mottoFlowCss[^}]*\}\s*from\s*'\.\.\/introVideo'/.test(lm));
+  ok('#LM2 모든 글자 = 같은 시작·같은 길이(animation-delay 없음 — 줄마다 따로 돌면 빛이 둘로 갈라진다)', !/animationDelay|animation-delay/.test(lm) && /animationName: `lmK\$\{k\+\+\}`/.test(lm));
+  ok('#LM3 READY면 멈춘 금빛 · 움직임 줄이기 설정을 따른다', /lm-done/.test(lm) && /prefers-reduced-motion: reduce/.test(lm));
+  ok('#LM4 class·키프레임은 lm 접두 · 저장소·벨 알림·외부 주소 없음', [...lm.matchAll(/className=\{?["'`]([^"'`]+)/g)].flatMap(m => m[1].split(/\s+/)).every(c => c.startsWith('lm')) && !/localStorage|sessionStorage|\bnotify\s*\(|https?:\/\//.test(lm));
+  const lo = stripComments(read('src/components/LoadingOverlay.tsx'));
+  ok('#LM5 로딩 팝업도 같은 문구(LoadingMotto) · 정착하면 READY', /import LoadingMotto from '\.\/LoadingMotto'/.test(lo) && /<LoadingMotto word=\{step\.word\} done=\{histPhase === 'settled'\} size="sm" \/>/.test(lo) && /word: 'READY'/.test(lo));
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

@@ -6,13 +6,14 @@
 // 설정을 받는 동안(최대 INTRO_SETTINGS_WAIT_MS)은 막대만 보이고, 꺼져 있거나 게시한 영상이 없으면 바로 닫는다(로딩 팝업이 이어받음).
 // 막대 아래 작은 버튼(게시한 영상 수만큼)으로 다른 영상을 고르면 처음부터 튼다.
 // Enter·Esc·영상 끝 → onClose(로딩이 남았으면 App이 기존 로딩 팝업을 띄운다), 막대 클릭 → onSkipToDashboard.
-// 로딩 캐릭터(목록 항목에 char — 2026-12-16): 영상 대신 남색 바탕 가운데 캐릭터 + 로딩 글씨·막대(클릭 = 대시보드).
+// 로딩 캐릭터(목록 항목에 char — 2026-12-16): 영상 대신 남색 바탕 가운데 캐릭터 + 로딩 문구(LoadingMotto — 「좋은 투자는 기다림부터 · LOADING」 한 흐름)·막대·개수(클릭 = 대시보드).
 // 로딩이 끝나면(histPhase 'settled') 최소 INTRO_CHAR_MIN_MS는 보이고 스스로 닫혀 대시보드로 · INTRO_CHAR_MAX_MS가 지나도 안 끝나면 닫고 로딩 팝업에 넘긴다.
 import React, { useEffect, useRef, useState } from 'react';
 import { Z } from '../design';
-import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, INTRO_CHAR_MIN_MS, INTRO_CHAR_MAX_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
+import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, INTRO_CHAR_MIN_MS, INTRO_CHAR_MAX_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introStatusParts, introKeyAction } from '../introVideo';
 import { loadIntroSettings, readLastIntro, writeLastIntro } from '../introSettingsApi';
 import IntroCharacter, { CHAR_COLORS } from './IntroCharacter';
+import LoadingMotto from './LoadingMotto';
 
 const C = {
   bg: '#060606',
@@ -133,6 +134,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
   const pct = Math.round(ratioRef.current * 100);
   const ready = histPhase === 'settled';
   const status = introStatusText(histPhase, histProgress, histPartial);
+  const parts = introStatusParts(histPhase, histProgress, histPartial);
   const acc = video || WAIT_ACCENT;
   const isChar = !!video?.char;
 
@@ -168,9 +170,14 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
             className="flex flex-col items-center"
             style={{ gap: 14, padding: '6px 10px', background: 'transparent', border: 'none', cursor: 'pointer' }}
           >
-            <span style={{ fontSize: 15, fontWeight: 500, letterSpacing: '-0.2px', lineHeight: 1.4, color: CHAR_COLORS.ink, fontVariantNumeric: 'tabular-nums' }}>{status}</span>
-            <span style={{ display: 'block', width: 200, height: 3, borderRadius: 2, background: CHAR_COLORS.track, overflow: 'hidden' }}>
-              <span style={{ display: 'block', width: `${pct}%`, height: '100%', borderRadius: 2, background: `linear-gradient(90deg, ${CHAR_COLORS.gold}, ${CHAR_COLORS.goldHi})`, transition: 'width .45s ease-out' }} />
+            <LoadingMotto word={parts.word} done={ready} />
+            <span style={{ position: 'relative', display: 'block', width: 200, height: 3 }}>
+              <span style={{ display: 'block', width: '100%', height: 3, borderRadius: 2, background: CHAR_COLORS.track, overflow: 'hidden' }}>
+                <span style={{ display: 'block', width: `${pct}%`, height: '100%', borderRadius: 2, background: `linear-gradient(90deg, ${CHAR_COLORS.gold}, ${CHAR_COLORS.goldHi})`, transition: 'width .45s ease-out' }} />
+              </span>
+              {parts.count && (
+                <span style={{ position: 'absolute', left: 'calc(100% + 10px)', top: '50%', transform: 'translateY(-50%)', fontSize: 12, lineHeight: 1, whiteSpace: 'nowrap', color: CHAR_COLORS.sub, fontVariantNumeric: 'tabular-nums' }}>{parts.count}</span>
+              )}
             </span>
           </button>
         </div>

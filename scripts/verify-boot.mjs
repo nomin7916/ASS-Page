@@ -578,13 +578,13 @@ console.log('\n── 파트② 소스 텍스트 가드 — Phase 1 (순서·중
   const ovRaw = read('src/components/LoadingOverlay.tsx');
   const ov = stripComments(ovRaw);
   const step = slice(ov, 'function bootStepText(', 'export default function LoadingOverlay(');
-  ok('G9 LoadingOverlay가 hydrate-failed·settled(+partial)·동기화 중(n/N)·하이드레이션 4단계를 문구로 낸다',
+  ok('G9 LoadingOverlay가 hydrate-failed·settled(+partial)·동기화 중(n/N)·하이드레이션 4단계를 낱말(LOADING/READY)·개수·덧붙임으로 낸다',
     step.length > 300 && /phase === 'hydrate-failed'/.test(step) && /phase === 'settled'/.test(step)
-    && /partial \?/.test(step) && /과거 종가 동기화 중 \$\{progress\.done\}\/\$\{progress\.total\}/.test(step)
-    && /계좌·종가 캐시를 불러오는 중/.test(step));
+    && /partial \?/.test(step) && /const count = progress\.total > 0 \? `\$\{progress\.done\}\/\$\{progress\.total\}` : '';/.test(step)
+    && /word: 'READY'/.test(step) && /return \{ word: 'LOADING', count: '', note: '', cls: 'text-gray-400' \};/.test(step));
   ok('G9b 팝업 단계 줄을 실제로 렌더하고 notify(는 쓰지 않는다(알림 최소화 정책)',
     /const step = bootStepText\(histPhase, histProgress, histPartial\);/.test(ov)
-    && /\{step\.text\}/.test(ov) && !/notify\(/.test(ov));
+    && /<LoadingMotto word=\{step\.word\}/.test(ov) && /\{step\.count && /.test(ov) && /\{step\.note && /.test(ov) && !/notify\(/.test(ov));
   ok('G9c App이 LoadingOverlay에 histPhase·histProgress·histPartial을 넘긴다',
     /<LoadingOverlay[\s\S]{0,400}?histPhase=\{histPhase\}\s*histProgress=\{histProgress\}\s*histPartial=\{histPartial\}/.test(app));
   // ⚠️ 상단바 배지 부활 차단 — 구름 아이콘 옆 상시 문구는 정상 상태에서도 진행 중처럼 보인다(사용자 확정).
@@ -749,7 +749,8 @@ console.log('\n── 파트② 소스 텍스트 가드 — Phase 1 (순서·중
   ok('G23b 진행도 스로틀 타이머를 언마운트에서 정리한다',
     /useEffect\(\(\) => \(\) => \{ if \(progressTimerRef\.current\) clearTimeout\(progressTimerRef\.current\); \}, \[\]\);/.test(sd));
   ok('G23c 팝업은 total이 0이면 카운터를 감춘다("0/0"은 멈춘 것처럼 보인다)',
-    /progress\.total > 0 \? `과거 종가 동기화 중 \$\{progress\.done\}\/\$\{progress\.total\}` : '과거 종가 동기화 중'/.test(read('src/components/LoadingOverlay.tsx')));
+    /progress\.total > 0 \? `\$\{progress\.done\}\/\$\{progress\.total\}` : ''/.test(read('src/components/LoadingOverlay.tsx'))
+    && /\{step\.count && <span/.test(read('src/components/LoadingOverlay.tsx')));
 
   // G24 [in-flight] 겹친 패스의 중복 조회 축소 — 등록·해제가 짝이다.
   ok('G24 조회 시작 시 inFlight에 등록하고 스트림 종료 시 해제한다(KR·US는 passCodes, NAV는 allFundCodes)',

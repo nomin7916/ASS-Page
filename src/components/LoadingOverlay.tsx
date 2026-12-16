@@ -2,13 +2,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BG, NOTIFY_CLASS, RULED_BG_STYLE, Z, BORDER } from '../design';
 import type { NotificationEntry } from '../hooks/useToast';
+import LoadingMotto from './LoadingMotto';
 
 interface Props {
   visible: boolean;
   notificationLog: NotificationEntry[];
   onDismiss: () => void;
   autoCloseMs?: number;
-  // 부팅 상태 머신(useStockData) — 이 팝업이 '과거 종가 동기화'까지 표시하고, 정착되면 App이 닫는다.
+  // 부팅 상태 머신(useStockData) — 이 팝업이 종가 동기화까지 「좋은 투자는 기다림부터 · LOADING」(LoadingMotto)과 개수로 표시하고, 정착되면 App이 닫는다.
   // ⚠️ 상단바에는 같은 정보를 두지 않는다(사용자 확정 2026-09) — 표시는 여기 한 곳뿐이다.
   //    예외: 인트로 영상(IntroVideoOverlay)이 재생되는 동안은 이 팝업을 숨기고 영상 위 막대가 대신 표시한다(2026-11-02).
   histPhase?: 'loading' | 'hydrated' | 'hydrate-failed' | 'refreshing' | 'settled';
@@ -18,13 +19,13 @@ interface Props {
 
 // 현재 단계 한 줄 — 팝업이 닫히는 조건(정착)과 같은 신호를 쓰므로 "무엇을 기다리는 중인지"가 항상 정확하다.
 // ⚠️ total은 시세 조회(종목당 최대 10초)가 끝난 뒤에야 정해진다 → 그 전에는 카운터를 감춘다("0/0"은 멈춘 것처럼 보인다).
-function bootStepText(phase: string, progress: { done: number; total: number }, partial: boolean): { text: string; cls: string } {
-  if (phase === 'hydrate-failed') return { text: '종가 캐시를 불러오지 못했습니다 — 캐시 없이 조회합니다', cls: 'text-orange-400' };
-  if (phase === 'settled') return { text: partial ? '일부 미수집 — 새로고침으로 재시도할 수 있습니다' : '동기화 완료', cls: partial ? 'text-amber-400' : 'text-emerald-400' };
-  if (phase === 'hydrated' || phase === 'refreshing') {
-    return { text: progress.total > 0 ? `과거 종가 동기화 중 ${progress.done}/${progress.total}` : '과거 종가 동기화 중', cls: 'text-sky-300' };
-  }
-  return { text: '계좌·종가 캐시를 불러오는 중', cls: 'text-gray-400' };
+// 윗줄 문장·아랫줄 낱말(LOADING/READY)은 LoadingMotto, 개수·덧붙임만 여기서 정한다(사용자 확정 2026-12-16 — 시안 ③).
+function bootStepText(phase: string, progress: { done: number; total: number }, partial: boolean): { word: string; count: string; note: string; cls: string } {
+  const count = progress.total > 0 ? `${progress.done}/${progress.total}` : '';
+  if (phase === 'hydrate-failed') return { word: 'LOADING', count, note: '종가 캐시를 불러오지 못했습니다 — 캐시 없이 조회합니다', cls: 'text-orange-400' };
+  if (phase === 'settled') return { word: 'READY', count: '', note: partial ? '일부 미수집 — 새로고침으로 재시도할 수 있습니다' : '', cls: partial ? 'text-amber-400' : 'text-emerald-400' };
+  if (phase === 'hydrated' || phase === 'refreshing') return { word: 'LOADING', count, note: '', cls: 'text-sky-300' };
+  return { word: 'LOADING', count: '', note: '', cls: 'text-gray-400' };
 }
 
 export default function LoadingOverlay({ visible, notificationLog, onDismiss, autoCloseMs = 20000, histPhase = 'loading', histProgress = { done: 0, total: 0 }, histPartial = false }: Props) {
@@ -96,8 +97,10 @@ export default function LoadingOverlay({ visible, notificationLog, onDismiss, au
         </div>
 
         {/* ── 현재 단계 — 이 팝업이 닫히는 조건과 같은 신호(histPhase) ── */}
-        <div className={`px-4 py-1.5 border-b ${BORDER.subtle} text-[11px] font-mono ${step.cls}`}>
-          {step.text}
+        <div className={`px-4 py-3 border-b ${BORDER.subtle} flex flex-col items-center gap-1.5`}>
+          <LoadingMotto word={step.word} done={histPhase === 'settled'} size="sm" />
+          {step.count && <span className="text-[10px] text-gray-500 font-mono">{step.count}</span>}
+          {step.note && <span className={`text-[11px] font-mono text-center ${step.cls}`}>{step.note}</span>}
         </div>
 
         {/* ── 줄선 메모 영역 — 최근 알림 3개 표시 ── */}
