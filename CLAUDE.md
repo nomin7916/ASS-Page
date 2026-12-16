@@ -46,6 +46,7 @@ src/
 ├── aiProviders.ts       # AI 검색 창의 여러 AI: 회사 표(AI_PROVIDERS 10곳 — 서버 `api/_aiChat.ts` CHAT_PROVIDERS와 같은 id)·키 모양·고른 AI(aiPrefsOf)·「내 구독으로 묻기」 넘길 곳(AI_HANDS)·넘길 글(handPrompt)·주소(handUrl)·붙여넣기 다듬기 (⚠️ import 0 — verify:ai-chat)
 ├── pcAsk.ts             # 「내 PC가 구독 AI에 묻기」 화면 도구: PC 연결 문구(pcTaskPrompt — 열쇠·bash 기다리기·curl 답 넣기)·기다리는 자리(pcPending)·확인 간격·글 (⚠️ import 0 — verify:pc-ask가 문구 속 bash를 실제로 돌린다)
 ├── photoShrink.ts       # 사진을 기기에서 JPEG로 줄이기(shrinkPhotoToB64 — taxCalcPaste의 PHOTO_TRIES·photoFitSize 사용)
+├── ocrLog.ts            # 사진 인식 실패 기록(2026-12-16 — 아래 「사진 인식 실패 기록」): 남길 기록 `buildOcrIssue`(실패 문구가 있을 때만 · 사진 그림 없음 · 계좌번호 `maskAcct`) · 사진에 보이는데 못 읽은 종목 `visibleUnseen` · 보내기·목록·승인 · 예약 작업 열쇠 파일 `ensureOcrJobKeyFile` (⚠️ import 0 — verify:ocr-log)
 ├── dividendYear.ts      # 분배금 현황 연도 버튼(2026~작년, 최근 5개 + 드롭다운) (⚠️ import 0 — verify:dividend 직접 import)
 ├── userCategory.ts      # 사용자 구분(항목 userCategory)·보기 전환(자산군|사용자) 묶음 규칙 (⚠️ import 0 — verify:user-category)
 ├── introVideo.ts        # 인트로 영상(public/intro)·로딩 캐릭터 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 로딩 캐릭터 부엉이→황소→거북이→학→사슴→잉어(2026-12-16 · `char` 항목은 src 없음 — 로딩이 끝날 때까지 반복하다 스스로 대시보드로, `INTRO_CHAR_MIN_MS`·`INTRO_CHAR_MAX_MS`) 다음 「돈의 역사」 3부작 1부→2부→3부가 맨 앞(2026-11-30, `scripts/intro-maker`로 만듦) · `draft: true`면 처음엔 미게시 · 세로 9:16은 `portrait`)·관리자 설정 IntroSettings(켜기·처음 영상 최신/무작위/**순서대로**/영상·게시 — normalizeIntroSettings·introForBoot · ⚠️ `known`(저장 때 목록) 밖의 새 영상은 draft가 아니면 바로 게시 — 관리자 카드는 change마다 known을 지금 목록으로 채운다, 빼면 끈 영상이 다시 켜진다)·진행 막대 비율·상태 글씨(LOADING/READY + 개수 `introStatusParts`)·로딩 문구 `INTRO_MOTTO` 「좋은 투자는 기다림부터」와 한 흐름 키프레임 `mottoFlowCss`(사용자 확정 2026-12-16 시안 ③)·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
@@ -103,7 +104,7 @@ src/
     ├── PasteModal.tsx            # 붙여넣기 파싱 모달
     ├── CodeSuggestList.tsx       # 이름이 비슷한 종목코드 추천 목록(api.suggestKrStockCodes + 다른 계좌) — 사진 맞추기 「골라 주세요」·표의 노란 코드 칸 돋보기가 함께 씀
     ├── StockSuggest.tsx          # 종목 이름 찾기 목록(body 포털 · 줄 mousedown 막음): 보유(App `setStockSearchHeld` ← watchHoldings, 메모리만) + 국내 ETF 목록(api.krEtfCandidates) + 네이버 자동완성(api.searchStockSuggest — /api/proxy만 · 답은 탭 메모리 Map) → stockSearch.rankStockHits · 쓰는 곳 = 포트폴리오 표 종목명·코드 칸(고르면 코드·이름 + onBlur 조회 · 시장 = App `suggestMarkets` 국내 kr·해외 us·코인·간편 끔) · 관심종목 추가 · 수익률 차트 비교 칩(CompStockChips) · 종목 차트 창 비교 종목(useStockHits) · 백테스트 종목 추가 (⚠️ 이름 글자를 코드로 조회·저장하지 않는다 — 고르지 않고 나가면 앞 코드로 되돌림)
-    ├── HoldingsPhotoSync.tsx     # 「사진으로 맞추기」 창(z=1000 — 휴대폰 카메라·계좌 표 카메라·공유 캡처 · 2026-12-03 어떤 사진이든: 분배금 입금·주문·체결내역도 그 카드에, src/photoRoute.ts) — 큰 카메라 칸 하나 = 「프로그램으로 읽기」(누름·끌어 놓기·붙여넣기 · 설명·AI 칸은 ⓘ를 눌렀을 때만 — 사용자 요청 2026-11-28)(AI 없이 · `planHoldingsSync(…, {keepUnseen})` = 안 보인 종목 0으로 안 함 · 자체 검사 어긋난 종목 그대로) · 내 Gemini 키 칸·사진 고르기→/api/holdings-photo→바로 맞춤+되돌리기 · 프로그램이 잔고 표를 못 찾으면 AI 자동(관리자·내 키일 때 — OCR 1순위 · AI 2순위)
+    ├── HoldingsPhotoSync.tsx     # 「사진으로 맞추기」 창(z=1000 — 휴대폰 카메라·계좌 표 카메라·공유 캡처 · 2026-12-03 어떤 사진이든: 분배금 입금·주문·체결내역도 그 카드에, src/photoRoute.ts) — 큰 카메라 칸 하나 = 「프로그램으로 읽기」(누름·끌어 놓기·붙여넣기 · 설명·AI 칸은 ⓘ를 눌렀을 때만 — 사용자 요청 2026-11-28)(AI 없이 · 자체 검사 어긋난 종목 그대로) · ⚠️ 사진에 안 보인 종목은 **어느 길로도 0으로 하지 않는다**(2026-12-16 — 한 종목만 잘라 찍은 사진이 AI 길로 가 계좌 나머지가 모두 0이 됐다 · 줄 `{kind:'keep', unseen:true}` → 창의 「0으로」 두 번 누를 때만 `unseenZeroPlan`) · 관리자 본인이면 인식 실패 기록(`src/ocrLog.ts` — 아래 「사진 인식 실패 기록」) · 내 Gemini 키 칸·사진 고르기→/api/holdings-photo→바로 맞춤+되돌리기 · 프로그램이 잔고 표를 못 찾으면 AI 자동(관리자·내 키일 때 — OCR 1순위 · AI 2순위)
     ├── TradeMergeAsk.tsx         # 겹쳐 찍은 주문내역 사진 — 넣기 전 확인 카드(날짜별 매수·매도 합·줄마다 수량·「맞습니다」/「겹친 줄도 따로 세기」/「넣지 않음」 · 사진 맞추기 창·주문내역 창 공용 · 보여 주기·단추뿐)
     ├── PhotoExtraResult.tsx      # 사진 맞추기 창의 잔고·예수금 밖 결과 — 분배금 입금 줄(넣음·이미 같음·「넣을 종목」 단추·지난 해 「YYYY년에 넣기」) · 매매 줄(TRADE_STATUS_TEXT) · 과표 계산기 종목 줄(추가·채움·배당 과표 · 넣지 않은 까닭) (보여 주기·고르기뿐 — 저장·fetch 0)
     ├── TradePhotoSync.tsx        # 「주문내역 사진으로 매매 넣기」 창(z=1000, App 탭만) — **맨 위 = 프로그램 읽기**(주문내역 사진 → 매매 내역에만 기록 `runTradePhoto` — 계좌 수량·예수금은 그대로 · 확인 필요 줄은 넣지 않고 붙여넣기 칸으로) · 「AI로 읽기·검수」(접힘, 사용자 확정: AI는 최종 검수만) 안에 — 같은 키 규칙(관리자도 내 키 칸 — 사이트 키가 없어도 됨)·/api/holdings-photo(kind 'trades')→끝까지 받은 답만→바로 넣기+되돌리기 · 「구독 중인 AI로 읽기」(API 키 없이: 부탁 글 `tradeAskPrompt` 복사 → Gemini·Claude 앱에 사진 → 답 줄 붙여넣기 → 같은 applyText) · 「내 PC의 Claude로 읽기」(**관리자만** — PC 우편함 `/api/pc-ask` target claude + imgs → PC의 Claude가 읽어 답 → 같은 applyText) · ⚠️ 다른 사용자 = 「내 AI로 읽기」가 맨 위·펼침(무료 AI `PHOTO_AI_IDS` 7곳 · 휴대폰 공유) + 선택으로 내 무료 Gemini 키(사용자 확정 2026-11-26) · 프로그램이 표를 못 찾으면 AI 자동(쓸 수 있을 때) · 해외 계좌는 AI에 달러(cur usd)
@@ -117,6 +118,7 @@ src/
     ├── IntroVideoOverlay.tsx     # 로그인 뒤 로딩 중 인트로 영상(페이지당 1회·impersonation 제외) · 처음 = 관리자 설정(introForBoot — 꺼짐·게시 영상 없음이면 바로 닫혀 로딩 팝업) · 좌상단 막대 아래 영상 고르기 버튼(게시한 영상 수만큼, 고르면 처음부터·강조색도 그 영상 것, 저장 안 함) · 막대 클릭=대시보드 · Enter/Esc=영상만 닫기 · 로딩 캐릭터(`video.char`)는 가운데 캐릭터 + 로딩 문구(LoadingMotto)·막대·개수(누르면 대시보드) — histPhase 'settled'면 최소 1.8초 뒤 스스로 닫혀 대시보드, 60초 상한(⚠️ App이 닫지 않는다 — #A10)
     ├── IntroCharacter.tsx        # 로딩 캐릭터 SVG(2026-12-16 품격형 — 부엉이·황소·거북이·학(장수)·사슴(녹봉)·잉어(등용문), 남색·금·아이보리 `CHAR_COLORS`) · ⚠️ id·class·keyframe은 모두 `ic-`/`ic` 접두(앱 CSS와 안 겹치게) · 움직임 줄이기 설정이면 멈춤 (import 0 — verify:intro #CH)
     ├── LoadingMotto.tsx          # 로딩 문구(사용자 확정 2026-12-16 시안 ③ — 윗줄 「좋은 투자는 기다림부터」 + 아랫줄 LOADING/READY) — 빛 하나가 윗줄 첫 글자부터 아랫줄 끝까지 한 흐름(글자마다 키프레임 `lmK<n>`, 모두 같은 시작·같은 길이 · ⚠️ animation-delay로 돌리지 말 것 — 줄마다 따로 돌면 빛이 둘로 갈라진다) · READY면 멈춘 금빛 · 캐릭터 화면·로딩 팝업 공용 (verify:intro #S7~#S11·#LM)
+    ├── OcrIssuesCard.tsx         # 관리자 페이지 「사진 인식 실패」 카드(2026-12-16) — 기록 목록(할 일만/전체) · 실패 문구 · 분석(원인·고칠 것·파일·시험·주의) · 승인(분석이 「앱 수정」일 때만)·보류·다시 분석(메모)·닫기 · 고친 커밋 · 글자 인식 줄(src/ocrLog.ts)
     ├── IntroSettingsCard.tsx     # 관리자 페이지 「인트로 영상」 카드(2026-11-30) — 켜짐/꺼짐 · 처음 영상(최신·무작위·순서대로·영상(캐릭터) 하나) · 영상마다 게시/미게시 · ▶ 미리보기(캐릭터는 그림) · 저장 = /api/intro-settings(Redis `intro:settings:v1`, 모든 사용자 공통 · POST 관리자만 — `api/_introSettings.ts`)
     ├── ConfirmDialog.tsx         # window.confirm() 대체 모달
     ├── LoginGate.tsx             # 로그인 / PIN 인증 게이트
@@ -189,11 +191,22 @@ src/
   리밸런싱 목표 편집·비밀번호 변경·관리자 마스터 키가 늘 '틀림'이 된다. 관리자 초기화(RESET)는 안내 없이 PIN만 바뀐다. 검증: `verify:session #S14`.
 - 비활동 로그아웃은 자리 비움 안전장치로만 남긴다. 조작 = `ACTIVITY_EVENTS`(스크롤·휠·마우스 이동 포함). 검증: `verify:session`.
 
+## 사진 인식 실패 기록 → 매일 분석 → 승인 → 수정 (`src/ocrLog.ts`·`api/_ocrLog.ts`·`api/ocr-log.ts`·`api/ocr-job.ts`, ⚠️ 회귀 주의 — 2026-12-16)
+
+- 사용자 요청: 사진 맞추기에서 못 읽은 것을 기록 → 매일 Claude가 원인 분석 → 승인 → 앱 수정의 일련의 과정. 순서·명령은 `docs/ocr-fix-task/TASK.md`(예약 작업이 실행마다 읽는다 — 바꿀 때는 그 파일만).
+- 남기기: 사진 맞추기 창(HoldingsPhotoSync)이 시도마다 한 번, **관리자 본인(관리자 접속 아님)**·실패 문구가 있을 때만 `POST /api/ocr-log {op:'add'}`(관리자만 · 하루 40건 · Redis 60일).
+  ⚠️ **사진(그림)은 보내지 않는다** — 글자 인식 줄 `[글,확신,x0,y0,x1,y1]`·실패 문구·계획 줄·계좌 표 행(이름·코드·수량·투자금액)·답 줄뿐 · 계좌번호는 앱이 가린다(`maskAcct`) · 서버 `cleanIssue`는 모르는 칸을 버린다.
+  ⚠️ 키·한도 오류(`OCR_LOG_SKIP_CODES`)는 처음부터 AI 길이면 인식 실패가 아니다(남기지 않음).
+- 상태: `new` → (예약 작업 `op=report`) `analyzed` → (관리자 카드 승인) `approved` → `fixing` → `fixed`(커밋) / `failed` · 보류 `held` · 닫기 `dismissed` · 다시 분석 `new`(메모).
+  ⚠️ 승인 없이 고치지 않는다(`nextStatus` — `analyzed`에서 `done` 불가) · 승인 단추는 분석 종류가 `program`일 때만.
+- 열쇠: 관리자 앱이 세션마다 확인해 **관리자 Drive `ocr_fix_job.json`**(DRIVE_FILES.OCR_FIX_JOB · saveDriveFile만 · 20일마다 새로 · 앞 열쇠 3일 · Redis엔 해시만)에 둔다 — 펀드 우편함과 같은 방식 · 관리자 접속 중엔 안 한다.
+  예약 작업은 Drive 커넥터로 읽어 `x-job-key`로 `/api/ocr-job`(`JOB_SITE` 14ass-page-eea5 — `src/ocrLog.ts` OCR_JOB_SITE와 같아야 함). 검증: `verify:ocr-log`(가짜 구글·Redis로 처리부 끝까지).
+
 ## 서버 경로 로그인·승인 확인 (`api/_auth.ts` · `src/apiAuth.ts`, ⚠️ 회귀 주의 — 2026-11-05)
 
 - 모든 `api/*.ts` 경로는 처리부 **첫 줄**이 `const denied = await requireAuth(req); if (denied) return denied;`(새 경로도).
   예외는 `market-calendar`뿐(로그인 화면에서 부름·비밀 키 없음 — 대신 연도 범위를 작년-4~+10년으로 묶는다).
-  그리고 `ai-job`(Claude 예약 작업 전용) — 첫 줄이 `requireJobKey`(일마다의 열쇠, Redis엔 해시만) · `fund-job`(펀드 기준가 우편함 — 첫 줄 `requireFundJobKey`) · `pc-job`(`requirePcKey`) · `pc-cloud`(AI 검색 클라우드 Claude — `requireCloudKey`). verify:api-auth `JOB_GUARDS`.
+  그리고 `ai-job`(Claude 예약 작업 전용) — 첫 줄이 `requireJobKey`(일마다의 열쇠, Redis엔 해시만) · `fund-job`(펀드 기준가 우편함 — 첫 줄 `requireFundJobKey`) · `pc-job`(`requirePcKey`) · `pc-cloud`(AI 검색 클라우드 Claude — `requireCloudKey`) · `ocr-job`(사진 인식 실패 분석 — `requireOcrJobKey`). verify:api-auth `JOB_GUARDS`.
 - 헤더 `X-App-Token`(구글 로그인 액세스 토큰) → tokeninfo `aud`=GOOGLE_CLIENT_ID·`email_verified`(인스턴스 메모리 캐시: 통과 ≤10분·거부 1분).
   ⚠️ `Authorization`으로 바꾸지 말 것 — Vercel CDN이 그 요청은 캐시하지 않는다. CDN 캐시 적중은 토큰 없이 나간다(공개 시세·함수 미실행 = 키 한도 0).
 - 서버끼리(`history`·`indicators` → `fred`)는 `internalAuthHeaders()`(서버 비밀값 해시). `allowInternal`은 `fred`만.
@@ -230,7 +243,7 @@ src/
   (시세 조회만 닿지 않고 이름이 똑같은 후보가 하나면 코드만) → 구분 물려받기 + `handleSingleStockRefreshFor`(현재가·이력 스탬프). 메모에 어디서 찾았는지.
   ③ 못 찾음·여럿·연결 실패 = 메모에 까닭 + **표의 코드 칸이 노란 칸 「코드 입력」**(`photoCodeState` — 찾는 중이면 「찾는 중…」) → 사용자가 넣으면 메모 = 「직접 넣었습니다」.
   코드가 빈 채면 다음 접속 때 다시 찾는다. 대상 = 메모에 「사진에서 새로 추가한 종목」이 있고 코드가 빈 주식 행(해외·코인·금현물·간편·삭제 계좌 제외) · 관리자 접속 중 안 함.
-  ⚠️ 하나도 안 맞으면(다른 계좌 사진) 아무것도 안 바꾼다 · 잘린 줄이 남으면 안 보인 종목을 0으로 하지 않는다(keep)
+  ⚠️ 하나도 안 맞으면(다른 계좌 사진) 아무것도 안 바꾼다 · 안 보인 종목은 0으로 하지 않는다(늘 keep·unseen — 0은 사용자가 「0으로」를 고를 때만 · verify:holdings-photo #H2·#S20)
   · 숫자를 못 믿는 줄도 '사진에 있음'(0으로 안 함). ⚠️ `syncNote`는 Drive 구조 지문 항목 필드 + `handleUpdateFor` 글 필드(빈 글 = 삭제)에 있어야 저장된다.
 - 키(사용자 확정: 관리자 먼저, 다른 사용자는 자기 무료 한도): 관리자 = 내 키 → 사이트 키(GEMINI_API_KEY 2~9) · 다른 사용자 = 내 키만(없으면 `needkey`, 사이트 키 안 씀).
   내 키 = 사용자 Index_Data 폴더 `ai_settings.json`(DRIVE_FILES.AI_SETTINGS, `saveDriveFile`만 · STATE·버전 백업·브라우저 저장소 금지 · 관리자 접속 중 읽기/쓰기 안 함)

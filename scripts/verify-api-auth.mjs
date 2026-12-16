@@ -37,7 +37,7 @@ const INTERNAL_ROUTES = ['fred'];
 // 구글 토큰 대신 예약 작업 열쇠로 여는 경로 — Claude 예약 작업 전용. 경로마다 문(guard)과 그 문이 있는 공용 파일이 정해져 있다.
 //   ai-job: 과표 사진 맡기기(api/_aiTax.ts requireJobKey) · fund-job: 펀드 기준가 우편함(api/_fundFeed.ts requireFundJobKey, 2026-11-26)
 //   pc-job: 내 PC가 구독 AI에 묻기(api/_pcAsk.ts requirePcKey, 2026-11-26 — 사용자마다 PC 열쇠)
-const JOB_GUARDS = { 'ai-job': ['requireJobKey', '_aiTax'], 'fund-job': ['requireFundJobKey', '_fundFeed'], 'pc-job': ['requirePcKey', '_pcAsk'], 'pc-cloud': ['requireCloudKey', '_pcAsk'] };
+const JOB_GUARDS = { 'ai-job': ['requireJobKey', '_aiTax'], 'fund-job': ['requireFundJobKey', '_fundFeed'], 'pc-job': ['requirePcKey', '_pcAsk'], 'pc-cloud': ['requireCloudKey', '_pcAsk'], 'ocr-job': ['requireOcrJobKey', '_ocrLog'] };
 const JOB_ROUTES = Object.keys(JOB_GUARDS);
 
 // ── 파트① 소스 가드 ─────────────────────────────────────────

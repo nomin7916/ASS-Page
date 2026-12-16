@@ -18,7 +18,8 @@ import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
-import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup } from '../tradePhoto';
+import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup, TRADE_STATUS_TEXT } from '../tradePhoto';
+import { buildOcrIssue, sendOcrIssue } from '../ocrLog';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
 import TradeMergeAsk from './TradeMergeAsk';
@@ -148,6 +149,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   const [acctQ, setAcctQ] = useState(null);
   const [acctNote, setAcctNote] = useState('');
   const pendingRef = useRef(null);
+  // 인식 실패 기록(src/ocrLog.ts · 관리자 본인만) — 이번 시도의 길(ocr · ocr→ai · ai)·글자 인식 결과·맞추기 전 표
+  const logCtxRef = useRef(null);
+  const [logNote, setLogNote] = useState('');
   const processRef = useRef(null);
   useEffect(() => {
     const p = pendingRef.current;
@@ -212,6 +216,34 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   const [zeroAsk, setZeroAsk] = useState(false);
   useEffect(() => { if (!zeroAsk) return; const t = setTimeout(() => setZeroAsk(false), 4000); return () => clearTimeout(t); }, [zeroAsk]);
 
+  // 인식 실패 기록(사용자 요청 2026-12-16 — src/ocrLog.ts · api/ocr-log.ts) — 관리자 본인만(관리자 접속 중 아님) · 시도마다 한 번 ·
+  // 실패 문구가 있을 때만(오류 · AI로 넘어감 · 확인 필요 · 읽지 못한 줄 · 사진에 보이는데 못 읽은 종목 …) · 사진은 보내지 않는다.
+  useEffect(() => {
+    const ctx = logCtxRef.current;
+    if (!open || !ctx || ctx.logged || !isAdmin || viewingAs) return;
+    if (run.phase !== 'done' && run.phase !== 'error') return;
+    ctx.logged = true;
+    const acct = (portfoliosRef.current || []).find(p => p && p.id === accountId) || null;
+    const trade = run.ocr && run.ocr.trade;
+    const issue = buildOcrIssue({
+      path: ctx.path, phase: run.phase, model: run.model || '', host: typeof location !== 'undefined' ? location.host : '',
+      acct: { name: accountName || (acct && acct.name) || '', type: (acct && acct.accountType) || '', usd },
+      err: run.phase === 'error' ? { code: run.code || '', msg: run.msg || '', text: run.code === 'ocr' ? run.msg : holdErrorText(run.code) } : null,
+      plan: run.plan || null,
+      skipped: run.parsed ? run.parsed.skipped : [],
+      bad: ((run.ocr && run.ocr.bad) || []).map(h => [h.name, (h.flags || []).filter(f => f !== 'noname').map(f => OCR_FLAG_TEXT[f]).join(' · ')]),
+      unknown: (run.ocr && run.ocr.unknown) || 0,
+      trades: ((trade && trade.results) || []).filter(r => !['ok', 'dup', 'intable', 'dayedit'].includes(r.status))
+        .map(r => [`${r.date || r.rawDate || ''} ${r.name || r.code || ''} ${r.side === 'sell' ? '매도' : '매수'} ${r.qty || 0}주 @${r.price || 0}`, `${TRADE_STATUS_TEXT[r.status] || r.status}${r.reason ? ` (${r.reason})` : ''}`]),
+      text: run.text || '',
+      items: ctx.items || [],
+      photos: ctx.photos || [],
+    });
+    if (!issue) return;
+    setLogNote('saving');
+    sendOcrIssue(issue).then(r => setLogNote(r));
+  }, [open, run.phase]);
+
   if (!open) return null;
 
   const close = () => {
@@ -266,6 +298,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     abortRef.current = ac;
     const n = files.length;
+    if (fromOcr && logCtxRef.current) logCtxRef.current.path = 'ocr→ai';
+    else if (!fromOcr) logCtxRef.current = { path: 'ai', photos: [], items: itemsRef.current, logged: false };
+    if (!fromOcr) setLogNote('');
     setRun({ phase: 'shrink', n, fromOcr });
     let images = [];
     try {
@@ -415,6 +450,8 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     setAcctQ(null);
     setAcctNote('');
     setRun({ phase: 'ocr', stage: 'load', n, f: 0 });
+    logCtxRef.current = { path: 'ocr', photos: [], items: itemsRef.current, logged: false };
+    setLogNote('');
     try { await loadOcrEngine(f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'load' ? { ...r, f } : r)); }); }
     catch (err) {
       if (live()) setRun({ phase: 'error', n, code: 'ocr', msg: err && err.message === 'old' ? '이 브라우저는 너무 오래되어 글자 인식을 할 수 없습니다 — 크롬·사파리 최신판에서 열어 주세요.' : '글자 인식 엔진을 받지 못했습니다 — 인터넷 연결을 확인하고 다시 눌러 주세요.' });
@@ -430,6 +467,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       catch { unknown++; }
     }
     if (!live()) return;
+    if (logCtxRef.current) logCtxRef.current.photos = photos.map(p => ({ lines: p.lines, shot: p.shot }));
     // 넣을 계좌(src/photoRoute.ts) — 계좌에서 연 창은 그 계좌에만 · 첫 화면 카메라는 사진 속 계좌번호로(다르면 그 계좌로 바꿔 이어서) · 판별하기 어려우면 고르게
     const accts = photoAcctsOf(portfoliosRef.current);
     const per = photos.map(p => acctOfPhoto(p.lines, accts));
@@ -489,6 +527,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   // merge = 겹쳐 찍은 주문내역의 겹친 줄(확인 창에서 고른 것 — 'once' | 'all' · 없으면 겹친 줄이 있을 때 먼저 묻는다)
   const processPhotos = (photos, unknown0, files, merge) => {
     const n = Math.max(1, photos.length);
+    if (logCtxRef.current) Object.assign(logCtxRef.current, { photos: photos.map(p => ({ lines: p.lines, shot: p.shot })), items: itemsRef.current, logged: false });
     const cands = syncCandidates(itemsRef.current);
     const today = getTodayKST();
     const holds = [];
@@ -915,6 +954,12 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
               {(run.code === 'needkey' || run.code === 'badkey' || run.code === 'credit' || run.code === 'quota0') && <button onClick={() => setShowGuide(true)} className="text-[11.5px] text-amber-200 underline">키 받는 법 보기</button>}
               {run.code === 'ocr' && !more && <button onClick={() => setMore(true)} className="text-[11.5px] text-sky-300 underline">다른 방법(AI로 읽기)</button>}
             </div>
+          )}
+
+          {isAdmin && !viewingAs && logNote && logNote !== 'saving' && (run.phase === 'done' || run.phase === 'error') && (
+            <p className={`text-[10.5px] ${logNote === 'ok' ? 'text-gray-500' : 'text-amber-300/80'}`} title="관리자 페이지 「사진 인식 실패」에서 분석·승인">
+              {logNote === 'ok' ? '인식 실패 기록 남김' : logNote === 'day' ? '인식 실패 기록 — 오늘 한도 다 참' : '인식 실패 기록을 남기지 못함'}
+            </p>
           )}
 
           {(run.phase === 'done' || run.phase === 'undone') && run.cashPlan && (

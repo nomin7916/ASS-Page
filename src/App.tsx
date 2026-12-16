@@ -20,6 +20,7 @@ import { normalizeAiKeys } from './aiProviders';
 import { searchHoldings } from './aiSearch';
 import { DRIVE_FILES, saveDriveFile, loadDriveFile, MAX_BACKUPS, findUserIndexFolder, saveVersionedBackup, uploadHtmlStudyMaterial, deleteDriveFileById, driveFileExists, updateDriveFileIfExists, getOrCreateAdminFolder, listDriveFolderHtml } from './driveStorage';
 import { ensureFundJobKeyFile } from './fundFeed';
+import { ensureOcrJobKeyFile } from './ocrLog';
 import { MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationBackupName } from './accountMigration';
 import PortfolioTable from './components/PortfolioTable';
 import KrxGoldTable from './components/KrxGoldTable';
@@ -4124,6 +4125,29 @@ export default function App() {
         });
         if (r === 'fail') fundJobKeyDoneRef.current = ''; // 실패면 다음 새로고침(또는 로그인 상태가 바뀔 때) 다시 — 벨 알림 없음(시세 계층과 같은 정책)
       } catch { fundJobKeyDoneRef.current = ''; }
+    })();
+  }, [isRealAdmin, divLinksBootFor, authUser]);
+
+  // ── 사진 인식 실패 분석 열쇠(2026-12-16, src/ocrLog.ts) — 관리자 본인 Drive Index_Data 폴더의 ocr_fix_job.json ──
+  // Claude 예약 작업("[ASS-PAGE-사진 인식 실패 분석·수정]")이 Drive 커넥터로 이 파일의 열쇠를 읽어 /api/ocr-job에서 실패 기록을 받고 분석을 적는다.
+  // 펀드 기준가 열쇠와 같은 규칙 — 세션마다 한 번 · 20일마다 새로 · ⚠️ STATE·버전 백업에 넣지 않는다 · 관리자 접속 중에는 하지 않는다.
+  const ocrJobKeyDoneRef = useRef('');
+  useEffect(() => {
+    if (!isRealAdmin || ADMIN_VIEW_EMAIL || divLinksBootFor !== authUser.email.toLowerCase()) return;
+    const email = authUser.email.toLowerCase();
+    if (ocrJobKeyDoneRef.current === email) return;
+    const token = driveTokenRef.current;
+    if (!token) return;
+    ocrJobKeyDoneRef.current = email;
+    (async () => {
+      try {
+        const folderId = driveFolderIdRef.current || await ensureDriveFolderRef.current(token);
+        const r = await ensureOcrJobKeyFile({
+          load: () => loadDriveFile(token, folderId, DRIVE_FILES.OCR_FIX_JOB),
+          save: (data) => saveDriveFile(token, folderId, DRIVE_FILES.OCR_FIX_JOB, data).then(() => {}),
+        });
+        if (r === 'fail') ocrJobKeyDoneRef.current = '';
+      } catch { ocrJobKeyDoneRef.current = ''; }
     })();
   }, [isRealAdmin, divLinksBootFor, authUser]);
 

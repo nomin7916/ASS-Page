@@ -72,6 +72,7 @@
     "verify:ui-theme": "node scripts/verify-ui-theme.mjs",
     "verify:fund-gap": "node scripts/verify-fund-gap.mjs",
     "verify:fund-feed": "node scripts/verify-fund-feed.mjs",
+    "verify:ocr-log": "node scripts/verify-ocr-log.mjs",
     "verify:mobile-view": "node scripts/verify-mobile-view.mjs",
     "verify:mobile-dividend": "node scripts/verify-mobile-dividend.mjs",
     "verify:mobile-trades": "node scripts/verify-mobile-trades.mjs",

@@ -7,6 +7,7 @@ import { notebookNoticeMessage } from '../utils';
 import { SEMINAR_KIND_LABEL, visibleNotebookLinks, removeNotebookLink, moveVisibleLink, type SeminarReport } from '../seminarReports';
 import { callScript } from '../appsScript';
 import IntroSettingsCard from './IntroSettingsCard';
+import OcrIssuesCard from './OcrIssuesCard';
 
 const COLAB_URL = 'https://colab.research.google.com/drive/1hjCwtVjyKzooWly4AU_ufrMSV87FApzi#scrollTo=fe7b764e';
 const COLAB_PASSWORD = '0000';
@@ -1402,6 +1403,7 @@ export default function AdminPage({ adminEmail, onClose, onViewUser, onOpenPorta
 
         {/* 인트로 영상 — 켜기·처음 영상·게시(모든 사용자 공통, /api/intro-settings) */}
         <IntroSettingsCard />
+        <OcrIssuesCard />
 
         {/* YouTube 채널 링크 설정 */}
         {onSetYoutubeUrl && (
