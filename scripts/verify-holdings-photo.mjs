@@ -54,7 +54,7 @@ const ITEMS = () => [
 const kinds = (plan) => Object.fromEntries(plan.rows.filter(r => r.itemId).map(r => [r.itemId, r.kind]));
 
 if (H) {
-  const { parseHoldingsText, planHoldingsSync, applyHoldingsPlan, undoHoldingsPlan, holdCounts, syncCandidates, matchHolding, normName, zeroNote, holdErrorText, looksLikeGeminiKey, maskKey } = H;
+  const { parseHoldingsText, planHoldingsSync, applyHoldingsPlan, undoHoldingsPlan, holdCounts, syncCandidates, matchHolding, normName, zeroNote, holdErrorText, looksLikeGeminiKey, maskKey, unseenRows, unseenZeroPlan, markUnseenZero, mergeHoldUndo } = H;
 
   // #H1 사용자 사진 한 장(맨 아래 잘림) — 바뀐 것만 바꾸고, 안 보이는 종목은 0으로 하지 않는다
   const p1 = parseHoldingsText(PHOTO1);
@@ -70,15 +70,24 @@ if (H) {
   ok('#H1 다시 보유 중인 종목의 옛 메모는 지운다', !('syncNote' in by1.a1));
   eq('#H1 안 보인 KODEX 200 · 잘린 ACE는 그대로', [by1.a7.quantity, by1.a6.quantity], [10, 172]);
 
-  // #H2 맨 아래까지 찍은 사진을 함께 — 겹친 잘림 줄은 다 보이는 줄로 · 사진에 없는 종목 = 0 + 메모 · 새 종목 = 새 행
+  // #H2 맨 아래까지 찍은 사진을 함께 — 겹친 잘림 줄은 다 보이는 줄로 · 사진에 없는 종목 = 그대로(저절로 0 안 함) → 「0으로」를 누르면 0 + 메모 · 새 종목 = 새 행
   const both = PHOTO1 + '\n보유 | - | ACE K휴머노이드로봇 | 172 | 1,420,000 | 8,256\n보유 | - | KODEX 미국나스닥100 | 20 | 400,000 | 20,000\n보유 | - | TIGER 코리아원자력 | 93 | 1,380,975 | 14,849';
   const p2 = parseHoldingsText(both);
   eq('#H2 겹친 종목은 한 번 · 잘림이 사라짐', [p2.rows.length, p2.rows.some(r => r.cut), p2.skipped.length], [7, false, 0]);
   const plan2 = planHoldingsSync(p2, ITEMS());
-  eq('#H2 계획 — 사진에 없는 KODEX 200 = 0으로 · ACE 같음', kinds(plan2), { a1: 'update', a2: 'same', a3: 'update', a4: 'same', a5: 'update', a6: 'same', a7: 'zero' });
-  eq('#H2 개수', holdCounts(plan2), { update: 3, same: 3, zero: 1, keep: 0, add: 1, cut: 0, bad: 0, pick: 0 });
+  eq('#H2 계획 — 사진에 없는 KODEX 200 = 그대로(안 보임) · ACE 같음', kinds(plan2), { a1: 'update', a2: 'same', a3: 'update', a4: 'same', a5: 'update', a6: 'same', a7: 'keep' });
+  eq('#H2 개수', holdCounts(plan2), { update: 3, same: 3, zero: 0, keep: 1, add: 1, cut: 0, bad: 0, pick: 0 });
+  eq('#H2 안 보인 종목 = a7 하나(unseen)', unseenRows(plan2).map(r => [r.itemId, r.unseen]), [['a7', true]]);
   let n = 0;
-  const r2 = applyHoldingsPlan(ITEMS(), plan2, { newId: () => `N${++n}`, today: TODAY });
+  const r2a = applyHoldingsPlan(ITEMS(), plan2, { newId: () => `N${++n}`, today: TODAY });
+  eq('#H2 맞추기만으로는 a7 그대로(10주)', r2a.next.find(it => it.id === 'a7').quantity, 10);
+  // 사용자가 「0으로」를 누름 — 안 보인 종목만 0 · 되돌리기는 맞추기와 하나로
+  const zp2 = unseenZeroPlan(plan2);
+  eq('#H2 「0으로」 계획 = a7 zero 하나 · apply', [zp2.outcome, zp2.rows.map(r => [r.itemId, r.kind, r.after.qty])], ['apply', [['a7', 'zero', 0]]]);
+  const r2z = applyHoldingsPlan(r2a.next, zp2, { newId: () => 'X', today: TODAY });
+  const r2 = { next: r2z.next, undo: mergeHoldUndo(r2a.undo, r2z.undo) };
+  const shown2 = markUnseenZero(plan2, zp2);
+  eq('#H2 0으로 한 뒤 화면 계획 — zero 1 · keep 0 · apply', [holdCounts(shown2).zero, holdCounts(shown2).keep, shown2.outcome, unseenRows(shown2).length], [1, 0, 'apply', 0]);
   const by2 = Object.fromEntries(r2.next.map(it => [it.id, it]));
   eq('#H2 0으로 · 메모에 이전 수량·투자금액', [by2.a7.quantity, by2.a7.investAmount, by2.a7.syncNote], [0, 0, zeroNote(TODAY, { qty: 10, invest: 300000 })]);
   ok('#H2 메모 글 = 날짜 · 이전 10주 · 300,000원', /^11\/26 사진 맞추기 — .*이전 10주 · 300,000원/.test(by2.a7.syncNote));
@@ -91,6 +100,17 @@ if (H) {
   const byB = Object.fromEntries(back.map(it => [it.id, it]));
   eq('#H2 되돌리기 — 수량·투자금액·메모 복원 · 새 행 제거 · 시세 유지', [back.length, byB.a1.quantity, byB.a1.investAmount, byB.a1.syncNote, byB.a1.currentPrice, byB.a7.quantity, 'syncNote' in byB.a7, byB.N1 === undefined],
     [ITEMS().length, 5, 500000, '옛 메모', 999, 10, false, true]);
+
+  // #H2b 사용자 신고(2026-12-16) — 못 읽은 한 종목만 잘라 찍어 올림(머리줄 없음 → AI 길) → 나머지 종목은 그대로여야 한다(전에는 모두 0이 됐다)
+  const crop = parseHoldingsText('보유 | 069500 | KODEX 200 | 12 | 360,000 | 30,000');
+  const planC = planHoldingsSync(crop, ITEMS());
+  const kC = kinds(planC);
+  eq('#H2b 한 종목 사진 — 그 종목만 바꿈 · 나머지 6종목 그대로(0으로 하나도 없음)', [kC.a7, holdCounts(planC).zero, holdCounts(planC).keep, planC.outcome], ['update', 0, 6, 'apply']);
+  const rC = applyHoldingsPlan(ITEMS(), planC, { newId: () => 'X', today: TODAY });
+  const byC = Object.fromEntries(rC.next.map(it => [it.id, it]));
+  eq('#H2b 적용 — KODEX 200 12주 · 다른 종목 수량 그대로', [byC.a7.quantity, byC.a1.quantity, byC.a2.quantity, byC.a5.quantity, byC.a6.quantity], [12, 5, 113, 1000, 172]);
+  eq('#H2b 고르기로 이은 행은 「0으로」에서 뺀다(skip)', unseenZeroPlan(planC, new Set(['a1', 'a2'])).rows.map(r => r.itemId), ['a3', 'a4', 'a5', 'a6']);
+  eq('#H2b 다른 계좌 사진(mismatch)에는 「0으로」가 없다', unseenRows(planHoldingsSync(parseHoldingsText('보유 | - | 삼성전자 | 10 | 700,000 | 70,000'), ITEMS())).length, 0);
 
   // #H3 다른 계좌 사진 — 하나도 맞지 않으면 아무것도 바꾸지 않는다
   const p3 = parseHoldingsText('보유 | - | 삼성전자 | 10 | 700,000 | 70,000\n보유 | - | 카카오 | 5 | 250,000 | 50,000');
@@ -119,7 +139,7 @@ if (H) {
   eq('#H6 믿을 수 없는 줄 = unread(잘림 아님) · 알림 2', [p6.rows.map(r => !!r.unread), p6.rows.some(r => r.cut), p6.skipped.length], [[true, false, true], false, 2]);
   const plan6 = planHoldingsSync(p6, ITEMS());
   const k6 = kinds(plan6);
-  eq('#H6 읽지 못한 a1 = 그대로(cut) · 나머지 안 보인 종목은 0으로(잘림이 없으니)', [k6.a1, k6.a3, k6.a2, k6.a7], ['cut', 'update', 'zero', 'zero']);
+  eq('#H6 읽지 못한 a1 = 그대로(cut) · 나머지 안 보인 종목도 그대로(저절로 0 안 함)', [k6.a1, k6.a3, k6.a2, k6.a7], ['cut', 'update', 'keep', 'keep']);
   eq('#H6 이 계좌에 없는 종목의 못 읽은 줄 = bad(넣지 않음)', plan6.rows.filter(r => r.kind === 'bad').map(r => r.name), ['모르는 종목']);
 
   // #H7 맞추기 규칙
@@ -361,7 +381,7 @@ if (H) {
   const aiPlan = planHoldingsSync(ai, RET(), { pick: true });
   eq('#P10 고르기가 남으면 안 보인 종목은 0 대신 그대로', [aiPlan.rows.filter(r => r.kind === 'zero').length, aiPlan.rows.filter(r => r.kind === 'keep').length > 0, String((aiPlan.rows.find(r => r.kind === 'keep') || {}).note || '').includes('골라 주세요')], [0, true, true]);
   const aiPlan2 = planHoldingsSync(ai, RET());
-  eq('#P10b 예전 방식(고르기 아님) — 새 종목은 코드 빈 새 행 · 안 보인 종목은 0으로(그대로)', [holdCounts(aiPlan2).add, holdCounts(aiPlan2).zero > 0], [1, true]);
+  eq('#P10b 예전 방식(고르기 아님) — 새 종목은 코드 빈 새 행 · 안 보인 종목은 그대로(저절로 0 안 함 — 2026-12-16)', [holdCounts(aiPlan2).add, holdCounts(aiPlan2).zero, holdCounts(aiPlan2).keep > 0], [1, 0, true]);
   // 다른 계좌 사진 + 고르기 모드 — 아무것도 넣지 않고 새 종목(코드 확인된 것 포함)은 골라 주세요로
   const other = parseHoldingsText('보유 | - | 삼성전자 | 10 | 700,000 | 70,000\n보유 | - | 카카오 | 5 | 250,000 | 50,000');
   const op = planHoldingsSync(other, RET(), { pick: true, resolved: { [photoKey('삼성전자')]: { code: '005930', name: '삼성전자', price: 70000, changeRate: 0, from: 'search' } } });
@@ -547,10 +567,10 @@ ok('#S16 표 — 찾지 못한 코드 칸은 노란 칸 + 「코드 입력」 ·
   && /import \{ photoCodeState, codeTypedNote(, codeFoundNote)? \} from '\.\.\/holdingsPhoto';/.test(pt));
 const app2 = app;
 ok('#S17 사진 창 — 국내는 넣기 전에 이름으로 코드 확인(다른 계좌의 같은 이름 → 검색·공식 이름) → 고르기 모드로 계획 · 코드로 넣은 새 행은 현재가 부르기',
-  /const names = namesToResolve\(planHoldingsSync\(parsed, itemsRef\.current, \{ keepUnseen: !!ocr, pick: true \}\)\);/.test(hp)
+  /const names = namesToResolve\(planHoldingsSync\(parsed, itemsRef\.current, \{ pick: true \}\)\);/.test(hp)
   && /const known = knownCodeFor\(names\[i\], portfoliosRef\.current\);/.test(hp) && /await findCodeByName\(names\[i\], \{ search: searchKrStockCodes, info: fetchStockInfo \}\)/.test(hp)
   && /if \(!live\(\)\) return;\s*if \(f\) resolved\[photoKey\(names\[i\]\)\] = f;/.test(hp)
-  && /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ keepUnseen: !!ocr, usd \} : \{ keepUnseen: !!ocr, resolved, pick: true \}\)/.test(hp)
+  && /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd \} : \{ resolved, pick: true \}\)/.test(hp)
   && /plan\.rows\.filter\(r => r\.kind === 'add'\)\.forEach\(\(r, i\) => \{ if \(r\.code\) onCodeSet\(ids\[i\], r\.code\); \}\)/.test(hp)
   && /import \{ searchKrStockCodes, fetchStockInfo \} from '\.\.\/api';/.test(hp));
 ok('#S18 고르기 — 고른 것만 applyItems(최신 prev)로 · 되돌리기는 맞추기와 합침 · 추천 목록(CodeSuggestList) · 이 계좌 행(pickTargets)',
@@ -558,6 +578,14 @@ ok('#S18 고르기 — 고른 것만 applyItems(최신 prev)로 · 되돌리기�
   && /if \(res\.code && onCodeSet\) onCodeSet\(res\.id, res\.code\);/.test(hp) && /<CodeSuggestList name=\{title\}/.test(hp) && /targets=\{pickTargets\(p\.row, items, usedNow\)\}/.test(hp)
   && /import CodeSuggestList from '\.\/CodeSuggestList';/.test(hp)
   && /portfolios=\{portfolios\}\s*onCodeSet=\{\(id, code\) => \{ const pid = hpPid; if \(pid\) \{ inheritSharedCategoryFor\(pid, id\); handleSingleStockRefreshFor\(pid, id, code\); \} \}\}/.test(app2));
+ok('#S20 안 보인 종목 「0으로」(사용자 신고 2026-12-16) — 두 번 눌러야 · 안 보인 종목만(unseenZeroPlan) · applyItems(최신 prev) · 되돌리기는 맞추기와 하나 · 고르기가 남으면 없음',
+  /const unseenNow = run\.phase === 'done' && picksWait === 0 \? unseenRows\(run\.plan \|\| null, usedNow\) : \[\];/.test(hp)
+  && /if \(!zeroAsk\) \{ setZeroAsk\(true\); return; \}/.test(hp) && /const zp = unseenZeroPlan\(run\.plan, skip\);/.test(hp)
+  && /applyItems\(prev => applyHoldingsPlan\(prev, zp, \{ newId: \(\) => '', today, usd \}\)\.next\);/.test(hp)
+  && /const plan = markUnseenZero\(r\.plan, zp\); return \{ \.\.\.r, plan, counts: holdCounts\(plan\), undo: mergeHoldUndo\(r\.undo, res\.undo\) \};/.test(hp)
+  && /onClick=\{\(\) => zeroUnseen\(usedNow\)\}/.test(hp)
+  // 훅은 「if (!open) return null」 앞
+  && hp.indexOf('const [zeroAsk, setZeroAsk] = useState(false);') > 0 && hp.indexOf('const [zeroAsk, setZeroAsk] = useState(false);') < hp.indexOf('if (!open) return null;'));
 const sugList = stripComments(read('src/components/CodeSuggestList.tsx'));
 ok('#S19 표의 노란 코드 칸 — 추천(돋보기) → 고르면 코드 넣기·조회(onBlur)·구분 물려받기·메모 「추천에서 골랐습니다」 · 추천은 api.suggestKrStockCodes(/api/proxy)만',
   /\{codeState === 'miss' && \(\s*<button type="button" onClick=\{e => \{ const r = e\.currentTarget\.getBoundingClientRect\(\); setCodePop\(/.test(pt)

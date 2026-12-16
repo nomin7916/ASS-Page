@@ -10,7 +10,7 @@ import { generateId, formatNumber } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep, taxCalcOn } from '../taxCalcPaste';
 import { syncCandidates, parseHoldingsText, planHoldingsSync, applyHoldingsPlan, undoHoldingsPlan, holdCounts, holdErrorText, looksLikeGeminiKey, maskKey, planCashSync, applyCashPlan, undoCashPlan,
-  namesToResolve, photoKey, knownCodeFor, findCodeByName, planUsedIds, pickTargets, applyHoldingPick, mergeHoldUndo, rankCodeSuggestions, mergeCodeSuggestions, acctCodeCands, KR_CODE_RE } from '../holdingsPhoto';
+  namesToResolve, photoKey, knownCodeFor, findCodeByName, planUsedIds, pickTargets, applyHoldingPick, mergeHoldUndo, unseenRows, unseenZeroPlan, markUnseenZero, rankCodeSuggestions, mergeCodeSuggestions, acctCodeCands, KR_CODE_RE } from '../holdingsPhoto';
 import { searchKrStockCodes, fetchStockInfo } from '../api';
 import CodeSuggestList from './CodeSuggestList';
 import { shrinkPhotoToB64 } from '../photoShrink';
@@ -208,6 +208,10 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     if (ocrFilesRef.current) ocrFilesRef.current(list);
   }, [open, keyState.loaded, initialFiles]);
 
+  // 「0으로」 두 번 누르기 — 4초 안에 다시 누르지 않으면 처음으로
+  const [zeroAsk, setZeroAsk] = useState(false);
+  useEffect(() => { if (!zeroAsk) return; const t = setTimeout(() => setZeroAsk(false), 4000); return () => clearTimeout(t); }, [zeroAsk]);
+
   if (!open) return null;
 
   const close = () => {
@@ -333,7 +337,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const parsed = parseHoldingsText(text);
     const resolved = {};
     if (!usd) {
-      const names = namesToResolve(planHoldingsSync(parsed, itemsRef.current, { keepUnseen: !!ocr, pick: true }));
+      const names = namesToResolve(planHoldingsSync(parsed, itemsRef.current, { pick: true }));
       if (names.length) setRun({ phase: 'resolve', n, i: 0, m: names.length });
       for (let i = 0; i < names.length; i++) {
         const known = knownCodeFor(names[i], portfoliosRef.current);
@@ -344,7 +348,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
         setRun(r => (r.phase === 'resolve' ? { ...r, i: i + 1 } : r));
       }
     }
-    const plan = planHoldingsSync(parsed, itemsRef.current, usd ? { keepUnseen: !!ocr, usd } : { keepUnseen: !!ocr, resolved, pick: true });
+    const plan = planHoldingsSync(parsed, itemsRef.current, usd ? { usd } : { resolved, pick: true });
     let undo = null;
     if (plan.outcome === 'apply' && applyItems) {
       const today = getTodayKST();
@@ -373,6 +377,19 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     applyItems(prev => applyHoldingPick(prev, p.row, choice, { newId: () => nid, today }).next);
     if (res.code && onCodeSet) onCodeSet(res.id, res.code);
     setRun(r => ({ ...r, undo: mergeHoldUndo(r.undo, res.undo), picks: (r.picks || []).map(x => (x.key === key ? { ...x, status: 'done', label, doneId: res.id } : x)) }));
+  };
+
+  // 「0으로」 — 사진에 안 보인 종목을 판 종목으로 0으로(두 번 눌러야). 저절로는 0으로 하지 않는다(사용자 신고 2026-12-16 — 한 종목만 찍은 사진).
+  const zeroUnseen = (skip) => {
+    if (!zeroAsk) { setZeroAsk(true); return; }
+    setZeroAsk(false);
+    if (!applyItems || !run.plan) return;
+    const zp = unseenZeroPlan(run.plan, skip);
+    if (zp.outcome !== 'apply') return;
+    const today = getTodayKST();
+    const res = applyHoldingsPlan(itemsRef.current, zp, { newId: () => '', today, usd });
+    applyItems(prev => applyHoldingsPlan(prev, zp, { newId: () => '', today, usd }).next);
+    setRun(r => { const plan = markUnseenZero(r.plan, zp); return { ...r, plan, counts: holdCounts(plan), undo: mergeHoldUndo(r.undo, res.undo) }; });
   };
 
   // 프로그램 읽기(AI 없이 · 무료 · 사진은 이 기기에서만) — src/screenOcr.ts(학습 사이트의 PP-OCRv5) → src/tradeOcr.ts 잔고 해석.
@@ -705,6 +722,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     ? (run.plan.outcome === 'apply' ? !!run.undo : hasUndo(run.undo))
     : !!(run.cashPlan && !run.cashPlan.same));
   const usedNow = new Set([...planUsedIds(run.plan || null), ...picks.map(p => p.doneId).filter(Boolean)]);
+  const unseenNow = run.phase === 'done' && picksWait === 0 ? unseenRows(run.plan || null, usedNow) : [];
   const acctCands = picks.length ? acctCodeCands(portfoliosRef.current) : [];
   const extraOf = (row) => mergeCodeSuggestions([rankCodeSuggestions(row.photo || row.name, acctCands, 'acct'), row.found ? [{ code: row.found.code, name: row.found.name, score: 1, exact: true, from: row.found.from === 'acct' ? 'acct' : 'search' }] : []]);
   const summary = run.plan ? [
@@ -947,12 +965,17 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
                   </table>
                 </div>
               )}
+              {unseenNow.length > 0 && applyItems && (
+                <div className="flex items-center justify-between gap-2 flex-wrap rounded-md border border-amber-600/40 bg-amber-950/20 px-2.5 py-1.5">
+                  <p className="text-[12px] text-amber-200">사진에 안 보인 {unseenNow.length}종목 — 그대로</p>
+                  <button onClick={() => zeroUnseen(usedNow)} title="판 종목이면 — 보유수량·투자금액을 0으로(되돌리기로 돌릴 수 있음)" aria-label={`사진에 안 보인 ${unseenNow.length}종목 0으로`}
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-bold ${zeroAsk ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-gray-700 hover:bg-gray-600 text-amber-200'}`}>{zeroAsk ? '한 번 더 누르면 0으로' : '0으로'}</button>
+                </div>
+              )}
               {more && rows.some(r => r.note && (r.kind === 'add' || r.kind === 'bad' || r.kind === 'keep' || r.kind === 'cut')) && (
                 <ul className="text-[11.5px] text-gray-400 list-disc pl-4 space-y-0.5">
                   {c.add > 0 && <li>새로 추가한 종목은 <b className="text-gray-200">다른 계좌의 같은 이름 종목 → 이름 검색(공식 이름 확인) 순으로 찾은 종목코드로 넣고 현재가를 불러옵니다</b>(몇 초) — 코드 칸이 노란색인 종목은 6자리 코드를 넣어 주세요.</li>}
-                  {c.keep > 0 && (run.ocr
-                    ? <li>프로그램 읽기는 <b className="text-gray-200">사진에 안 보인 종목을 0으로 하지 않습니다</b>(한 줄을 놓쳤을 수 있어서) — 판 종목이면 표에서 직접 0으로 하거나 아래 AI로 읽어 주세요.</li>
-                    : <li>맨 아래 종목이 잘린 사진이라 <b className="text-gray-200">사진에 안 보인 종목은 0으로 하지 않았습니다</b> — 목록 끝까지 찍은 사진을 함께 올리면 판 종목도 0으로 맞춥니다.</li>)}
+                  {c.keep > 0 && <li><b className="text-gray-200">사진에 안 보인 종목은 0으로 하지 않습니다</b>(한 종목만 찍은 사진·놓친 줄일 수 있어서) — 판 종목이면 「0으로」를 두 번 누르세요.</li>}
                   {c.bad > 0 && <li>숫자가 잘렸거나 읽지 못한 새 종목은 넣지 않았습니다 — 그 종목이 다 보이게 한 장 더 찍어 함께 올려 주세요.</li>}
                 </ul>
               )}

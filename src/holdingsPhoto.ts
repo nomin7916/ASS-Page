@@ -34,6 +34,7 @@ export interface HoldPlanRow {
   match?: HoldMatch;    // 어떻게 이었나 — loose(잘린·짧은 이름)는 이름으로 확인한 코드가 다르면 끊는다
   photo?: string;       // 사진의 이름(고르기·추천 검색어)
   found?: CodeFound;    // 이름으로 확인한 코드 — 새 종목을 그 코드로 넣는다
+  unseen?: boolean;     // 사진에 안 보인 종목(keep) — 저절로 0으로 하지 않는다 · 사용자가 「0으로」를 누를 때만(unseenZeroPlan)
 }
 export type HoldOutcome = 'apply' | 'same' | 'none' | 'mismatch';
 export interface HoldPlan { rows: HoldPlanRow[]; outcome: HoldOutcome }
@@ -195,7 +196,9 @@ export function matchHolding(row: HoldRow, items: any[], used: Set<string>, reso
 // 사진 이름의 열쇠(resolved 표) — 띄어쓰기·꾸밈·끝의 … 를 걷은 이름
 export const photoKey = (name: unknown): string => normName(cleanPhotoName(name));
 
-// opts.keepUnseen — 프로그램 글자 인식(AI 없이, src/tradeOcr.ts)으로 읽었을 때: 한 줄을 놓쳤을 수 있으니 사진에 안 보인 종목을 0으로 하지 않는다.
+// ⚠️ 사진에 안 보인 종목은 어느 길(AI·프로그램 읽기)이든 저절로 0으로 하지 않는다 — 'keep' + unseen(사용자 신고 2026-12-16: 못 읽은 한 종목만
+//    잘라 찍어 올리자 AI 길이 나머지 12종목을 모두 0으로 만들었다). 판 종목이면 화면의 「0으로」(unseenZeroPlan)를 사용자가 누른다.
+//    opts.keepUnseen 은 예전 이름 — 지금은 늘 그렇다(받기만 한다).
 export function planHoldingsSync(parsed: HoldParsed, items: any[], opts?: HoldOpts): HoldPlan {
   const usd = !!(opts && opts.usd);
   const resolved = (opts && opts.resolved) || undefined;
@@ -245,8 +248,7 @@ export function planHoldingsSync(parsed: HoldParsed, items: any[], opts?: HoldOp
     rows.push({ kind: 'add', name: r.name, code: tk, photo: r.name, before: zero, after,
       note: usd ? (tk ? `새 종목 — 사진의 티커 ${tk}를 코드로 넣습니다(시세가 이상하면 코드 칸을 고쳐 주세요)` : '새 종목 — 티커를 못 읽어 코드 칸이 비어 있습니다(직접 넣어 주세요)') : '새 종목 — 종목코드는 다른 계좌의 같은 이름 종목 → 이름 검색 순으로 찾아 넣습니다' });
   }
-  const keepUnseen = !!(opts && opts.keepUnseen);
-  const listContinues = parsed.rows.some(r => r.cut) || keepUnseen;
+  const cutAny = parsed.rows.some(r => r.cut);
   const photoHasStock = parsed.rows.some(r => !r.fund);
   const pickStock = rows.some(r => r.kind === 'pick' && !r.fund);
   // 펀드만 찍은 사진(「금융상품/디폴트옵션」 탭)은 주식 행을 건드리지 않는다 · 펀드 행은 사진에 없어도 0으로 하지 않는다
@@ -254,12 +256,8 @@ export function planHoldingsSync(parsed: HoldParsed, items: any[], opts?: HoldOp
     if (used.has(it.id)) continue;
     const before = { qty: num(it.quantity), invest: costOf(it) };
     if (!(before.qty > 0)) continue;
-    if (listContinues || pickStock) {
-      rows.push({ kind: 'keep', itemId: it.id, name: String(it.name || it.code || ''), code: String(it.code || ''), before, after: before,
-        note: pickStock && !listContinues ? '사진에 안 보임 — 「골라 주세요」 종목이 이 종목일 수 있어 0으로 하지 않음' : keepUnseen && !parsed.rows.some(r => r.cut) ? '사진에 안 보임 — 프로그램 읽기(AI 없이)는 안 보인 종목을 0으로 하지 않음(판 종목이면 직접 0으로)' : '사진에 안 보임 — 목록이 사진 아래로 이어져(잘린 종목) 0으로 하지 않음' });
-      continue;
-    }
-    rows.push({ kind: 'zero', itemId: it.id, name: String(it.name || it.code || ''), code: String(it.code || ''), before, after: { qty: 0, invest: 0 }, note: '사진에 없음 — 판 종목으로 보고 0으로' });
+    rows.push({ kind: 'keep', unseen: true, itemId: it.id, name: String(it.name || it.code || ''), code: String(it.code || ''), before, after: before,
+      note: pickStock ? '사진에 안 보임 — 「골라 주세요」 종목이 이 종목일 수 있어 그대로' : cutAny ? '사진에 안 보임 — 목록이 사진 아래로 이어져(잘린 종목) 그대로' : '사진에 안 보임 — 그대로(판 종목이면 「0으로」)' });
   }
   let outcome: HoldOutcome;
   if (parsed.rows.length === 0) outcome = 'none';
@@ -295,6 +293,23 @@ export function holdCounts(plan: HoldPlan): Record<HoldKind, number> {
   const c: Record<HoldKind, number> = { update: 0, same: 0, zero: 0, keep: 0, add: 0, cut: 0, bad: 0, pick: 0 };
   for (const r of plan.rows) c[r.kind]++;
   return c;
+}
+
+// 사진에 안 보인 종목(keep·unseen) — skip = 그사이 「골라 주세요」로 이은 행 등. 다른 계좌 사진(mismatch)·못 읽음(none)이면 없음.
+export function unseenRows(plan: HoldPlan | null, skip?: Set<string>): HoldPlanRow[] {
+  if (!plan || (plan.outcome !== 'apply' && plan.outcome !== 'same')) return [];
+  return plan.rows.filter(r => r.kind === 'keep' && r.unseen && r.itemId && !(skip && skip.has(r.itemId)));
+}
+// 사용자가 「0으로」를 눌렀을 때 — 안 보인 종목만 0으로 하는 계획(applyHoldingsPlan 에 그대로 넘긴다)
+export function unseenZeroPlan(plan: HoldPlan | null, skip?: Set<string>): HoldPlan {
+  const rows: HoldPlanRow[] = unseenRows(plan, skip).map(r => ({ ...r, kind: 'zero', after: { qty: 0, invest: 0 }, note: '사진에 안 보임 — 판 종목으로 골라 0으로' }));
+  return { rows, outcome: rows.length ? 'apply' : 'same' };
+}
+// 0으로 한 뒤 화면의 계획 — 그 행들을 'zero'로 바꾸고 결과를 'apply'로(되돌리기 단추가 맞추기와 하나)
+export function markUnseenZero(plan: HoldPlan, zeroed: HoldPlan): HoldPlan {
+  const ids = new Set(zeroed.rows.map(r => r.itemId));
+  if (!ids.size) return plan;
+  return { outcome: 'apply', rows: plan.rows.map(r => (r.kind === 'keep' && r.unseen && ids.has(r.itemId) ? (zeroed.rows.find(z => z.itemId === r.itemId) || r) : r)) };
 }
 
 const mmdd = (today: string): string => {

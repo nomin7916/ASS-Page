@@ -671,10 +671,13 @@ function ptoks(lines: OcrLineIn[]): PTok[] {
 const TICKER_RE = /^[A-Z]{1,5}(\.[A-Z]{1,2})?$/;
 // 증권사 앱의 표 밖 글 — 지수 막대(「지수」「실시간」 꼬리표)·아래 단추 줄(낱말 둘 이상: 메뉴·관심종목·현재가·주문·차트·계좌·투자…). 종목 이름에는 이런 낱말이 둘씩 나오지 않는다.
 const TICKER_BAR_RE = /^(지수|실시간)$/;
-const CHROME_RE = /^(메뉴|전체메뉴|홈|관심|관심종목|현재가|주문|차트|계좌|투자|투지|더보기|검색|설정|알림|혜택|잔고|MY|마이)$/;
+// 국내주식·해외주식 = M-STOCK 아래 탭(사용자 사진 2026-12-16 — 「국내주식 홈」·「'잔고-> '주문 메뉴」가 종목으로 읽혀 「확인 필요」에 섞였다).
+//   낱말의 따옴표·화살표·꺾쇠는 떼고 본다(「'잔고->」 = 잔고).
+const CHROME_RE = /^(메뉴|전체메뉴|홈|관심|관심종목|현재가|주문|차트|계좌|투자|투지|더보기|검색|설정|알림|혜택|잔고|MY|마이|국내주식|해외주식)$/;
 export function isChromeName(parts: string[]): boolean {
   const ws = parts.join(' ').split(/\s+/).filter(Boolean);
-  return ws.some(w => TICKER_BAR_RE.test(w)) || ws.filter(w => CHROME_RE.test(w)).length >= 2;
+  const bare = (w: string): string => w.replace(/^['"‘’“”<>\-–—→←·•]+|['"‘’“”<>\-–—→←·•]+$/g, '');
+  return ws.some(w => TICKER_BAR_RE.test(w)) || ws.filter(w => CHROME_RE.test(bare(w))).length >= 2;
 }
 // ── 카드형 잔고(사용자 사진 2026-11-27 미래에셋 「연금계좌현황」: 종목 이름 줄(오른쪽 끝 「>」) 아래 왼쪽 이름표·오른쪽 값 —
 //    「매입금액 17,090,157원」 · 「보유수량/매입단가 1,342주/12,734원」 · 「평가금액 14,983,430원」 · 손익 줄 「2,106,727원(-12.33%)」 · 매수/매도 단추) ──

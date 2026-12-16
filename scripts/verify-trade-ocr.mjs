@@ -139,7 +139,7 @@ if (O && P && HP && U) {
   const text = h.holds.map(O.ocrHoldLine).join('\n');
   const plan = HP.planHoldingsSync(HP.parseHoldingsText(text), items, { keepUnseen: true });
   eq('#S1 잔고 맞추기(프로그램) — 바꿈 2 · 같음 1 · 사진에 없는 종목은 그대로(0으로 안 함)', [plan.rows.filter(r => r.kind === 'update').length, plan.rows.filter(r => r.kind === 'same').length, plan.rows.find(r => r.name === '사진에 없는 종목').kind], [2, 1, 'keep']);
-  eq('#S2 AI 길(옵션 없음)은 전처럼 0으로', HP.planHoldingsSync(HP.parseHoldingsText(text), items).rows.find(r => r.name === '사진에 없는 종목').kind, 'zero');
+  eq('#S2 AI 길(옵션 없음)도 안 보인 종목은 그대로(저절로 0 안 함 — 2026-12-16)', HP.planHoldingsSync(HP.parseHoldingsText(text), items).rows.find(r => r.name === '사진에 없는 종목').kind, 'keep');
 
 
   // ── 키움 해외(사용자 사진 2026-11-26) — 해외잔고 외화·원화 · 거래내역 ──
@@ -269,6 +269,9 @@ if (O && P && HP && U) {
   eq('#K16b 표에서 멀리 떨어진 글(광고 줄)도 종목 아님 — 앞 종목과 머리줄 높이 2배보다 멀면 표가 끝난 것', O.parseOcrHoldings([...L3('kw_hold_usd'), banner], GP).holds.map(h => h.code || h.name), ['GPIQ']);
   eq('#K17 표 밖 낱말 — 지수 막대·단추 줄만(종목 이름은 아님)', [['지수 실시간 나스닥'], ['관심종목 차트 투지 주문 계좌', '메뉴'], ['나스닥 100 코', '어 프리미엄 인', 'GPIQ'], ['KODEX 미국나스닥100'], ['TIGER 미국테크TOP10 INDXX'], ['한국투자 ACE 주문형']].map(p => O.isChromeName(p)),
     [true, true, false, false, false, false]);
+  eq("#K17b M-STOCK 아래 탭·단추 글(사용자 사진 2026-12-16) — 「국내주식 홈」·「'잔고-> '주문 메뉴」는 종목 아님 · 진짜 종목 이름은 그대로",
+    [['국내주스 국낸준식 국내주식 광식 홈'], ["'잔고-> '주문 메뉴"], ['KODEX 미국AI에이전트액티브'], ['TIME 미국나스닥100액티브'], ['KODEX 200 주문형']].map(p => O.isChromeName(p)),
+    [true, true, false, false, false]);
   // ── 키움 해외잔고 두 종목(사용자 사진 2026-12-03 — 1주 산 알파벳을 찍어 올렸더니 「원화 화면입니다」: 줄 간격이 좁아 두 종목 이름이 한 덩어리로 붙고
   //    매입금액·매입가를 못 읽어 금액 없는 줄이 원화로 세어졌다. 화면은 「외화」 — 「총 평가손익(원)」 합계 줄은 상관없다) ──
   const L8 = (k) => FX8[k].map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 }));
@@ -529,7 +532,7 @@ ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 �
   && /import \{ ocrTradePlan, tradeMergeAsk, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash, merge \}\);/.test(tw)
   && /patchAccount\(p => runTradePhoto\(p, tp\.apply,/.test(tw));
 ok('#W5 주문내역 창 — AI 방법은 접힘(showAi 기본 false) · 확인 필요한 줄은 붙여넣기 칸으로', /const \[showAi, setShowAi\] = useState\(false\)/.test(tw) && /if \(checks\.length\) \{ setPasteText\(/.test(tw));
-ok('#W6 잔고 창 — 프로그램 읽기는 keepUnseen(안 보인 종목 0으로 안 함) · AI 길은 그대로(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ keepUnseen: !!ocr, usd \} : \{ keepUnseen: !!ocr, resolved, pick: true \}\)/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw));
+ok('#W6 잔고 창 — 안 보인 종목은 어느 길이든 0으로 안 함(「0으로」는 사용자가) · AI 길(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd \} : \{ resolved, pick: true \}\)/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw) && /unseenZeroPlan\(run\.plan, skip\)/.test(hw));
 ok('#W7 App이 종가 표(stockHistoryMap)를 주문내역 창에 넘긴다', /<TradePhotoSync[\s\S]{0,600}stockHistoryMap=\{stockHistoryMap\}/.test(read('src/App.tsx')));
 const mxo = stripComments(read('src/components/KrEtfTaxMatrix.tsx'));
 const rfn = (mxo.match(/const readPhotosAndApply = async \(stock, files, opts = \{\}\) => \{[\s\S]*?\n  \};/) || [''])[0];
