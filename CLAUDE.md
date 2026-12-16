@@ -48,7 +48,7 @@ src/
 ├── photoShrink.ts       # 사진을 기기에서 JPEG로 줄이기(shrinkPhotoToB64 — taxCalcPaste의 PHOTO_TRIES·photoFitSize 사용)
 ├── dividendYear.ts      # 분배금 현황 연도 버튼(2026~작년, 최근 5개 + 드롭다운) (⚠️ import 0 — verify:dividend 직접 import)
 ├── userCategory.ts      # 사용자 구분(항목 userCategory)·보기 전환(자산군|사용자) 묶음 규칙 (⚠️ import 0 — verify:user-category)
-├── introVideo.ts        # 인트로 영상(public/intro)·로딩 캐릭터 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 로딩 캐릭터 부엉이→황소→거북이(2026-12-16 · `char` 항목은 src 없음 — 로딩이 끝날 때까지 반복하다 스스로 대시보드로, `INTRO_CHAR_MIN_MS`·`INTRO_CHAR_MAX_MS`) 다음 「돈의 역사」 3부작 1부→2부→3부가 맨 앞(2026-11-30, `scripts/intro-maker`로 만듦) · `draft: true`면 처음엔 미게시 · 세로 9:16은 `portrait`)·관리자 설정 IntroSettings(켜기·처음 영상 최신/무작위/**순서대로**/영상·게시 — normalizeIntroSettings·introForBoot · ⚠️ `known`(저장 때 목록) 밖의 새 영상은 draft가 아니면 바로 게시 — 관리자 카드는 change마다 known을 지금 목록으로 채운다, 빼면 끈 영상이 다시 켜진다)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
+├── introVideo.ts        # 인트로 영상(public/intro)·로딩 캐릭터 목록 INTRO_VIDEOS(⚠️ 최신이 맨 앞 — 로딩 캐릭터 부엉이→황소→거북이→학→사슴→잉어(2026-12-16 · `char` 항목은 src 없음 — 로딩이 끝날 때까지 반복하다 스스로 대시보드로, `INTRO_CHAR_MIN_MS`·`INTRO_CHAR_MAX_MS`) 다음 「돈의 역사」 3부작 1부→2부→3부가 맨 앞(2026-11-30, `scripts/intro-maker`로 만듦) · `draft: true`면 처음엔 미게시 · 세로 9:16은 `portrait`)·관리자 설정 IntroSettings(켜기·처음 영상 최신/무작위/**순서대로**/영상·게시 — normalizeIntroSettings·introForBoot · ⚠️ `known`(저장 때 목록) 밖의 새 영상은 draft가 아니면 바로 게시 — 관리자 카드는 change마다 known을 지금 목록으로 채운다, 빼면 끈 영상이 다시 켜진다)·진행 막대 비율·상태 글씨·Enter/Esc 판정 (⚠️ import 0 — verify:intro · 영상 음량은 −22.3 LUFS로 맞춰 INTRO_VOLUME 하나)
 ├── introSettingsApi.ts  # 관리자 인트로 설정 읽기(로딩 때 최대 3초 — 401이면 잠깐 뒤 다시 → 이 기기 마지막 설정 `introSettingsCache_v1`(공통 설정만) → 기본값)·관리자 저장(/api/intro-settings · known 함께)·「순서대로」용 지난번 튼 영상 `introLastPlayed_v1`
 ├── apiAuth.ts           # /api/… fetch 관문(로그인 토큰 탑재·401 재발급 1회·별도 창 토큰 전달) (⚠️ import 0 — verify:api-auth)
 ├── sessionKeepAlive.ts  # 로그인 유지: 비활동 로그아웃(4시간)·조작 목록·토큰 미리 받기(40분) 판정·별도 창 활동/토큰 중계 (⚠️ import 0 — verify:session)
@@ -115,7 +115,7 @@ src/
     ├── CustomDatePicker.tsx      # 날짜 선택기
     ├── LoadingOverlay.tsx        # 앱 시작 블로킹 오버레이 (z-1100) — 인트로 재생 중엔 숨김
     ├── IntroVideoOverlay.tsx     # 로그인 뒤 로딩 중 인트로 영상(페이지당 1회·impersonation 제외) · 처음 = 관리자 설정(introForBoot — 꺼짐·게시 영상 없음이면 바로 닫혀 로딩 팝업) · 좌상단 막대 아래 영상 고르기 버튼(게시한 영상 수만큼, 고르면 처음부터·강조색도 그 영상 것, 저장 안 함) · 막대 클릭=대시보드 · Enter/Esc=영상만 닫기 · 로딩 캐릭터(`video.char`)는 가운데 캐릭터 + 상태 글씨·막대(누르면 대시보드) — histPhase 'settled'면 최소 1.8초 뒤 스스로 닫혀 대시보드, 60초 상한(⚠️ App이 닫지 않는다 — #A10)
-    ├── IntroCharacter.tsx        # 로딩 캐릭터 SVG(2026-12-16 품격형 — 부엉이·황소·거북이, 남색·금·아이보리 `CHAR_COLORS`) · ⚠️ id·class·keyframe은 모두 `ic-`/`ic` 접두(앱 CSS와 안 겹치게) · 움직임 줄이기 설정이면 멈춤 (import 0 — verify:intro #CH)
+    ├── IntroCharacter.tsx        # 로딩 캐릭터 SVG(2026-12-16 품격형 — 부엉이·황소·거북이·학(장수)·사슴(녹봉)·잉어(등용문), 남색·금·아이보리 `CHAR_COLORS`) · ⚠️ id·class·keyframe은 모두 `ic-`/`ic` 접두(앱 CSS와 안 겹치게) · 움직임 줄이기 설정이면 멈춤 (import 0 — verify:intro #CH)
     ├── IntroSettingsCard.tsx     # 관리자 페이지 「인트로 영상」 카드(2026-11-30) — 켜짐/꺼짐 · 처음 영상(최신·무작위·순서대로·영상(캐릭터) 하나) · 영상마다 게시/미게시 · ▶ 미리보기(캐릭터는 그림) · 저장 = /api/intro-settings(Redis `intro:settings:v1`, 모든 사용자 공통 · POST 관리자만 — `api/_introSettings.ts`)
     ├── ConfirmDialog.tsx         # window.confirm() 대체 모달
     ├── LoginGate.tsx             # 로그인 / PIN 인증 게이트

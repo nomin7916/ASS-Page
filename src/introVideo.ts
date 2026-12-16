@@ -8,11 +8,11 @@
 // draft = 처음엔 미게시(관리자가 게시해야 보임) — 설정을 저장한 적이 없을 때, 그리고 저장 뒤 새로 넣은 영상(known에 없음)에만 쓰는 기본값.
 //   draft가 아닌 새 영상은 저장한 설정이 있어도 바로 게시된다(사용자 확정 2026-11-30 「적용해줘」 — 3부작은 곧바로 나와야 한다).
 // portrait = 세로(9:16) 영상 — 넓은 화면에선 양옆이 비므로 바탕에 강조색 빛을 깐다. 만든 도구: scripts/intro-maker(README).
-// char = 영상 대신 로딩 캐릭터(components/IntroCharacter.tsx — 'owl'·'bull'·'turtle') — 주소(src) 없음 · 로딩이 끝날 때까지 반복해 움직이고
+// char = 영상 대신 로딩 캐릭터(components/IntroCharacter.tsx — 'owl'·'bull'·'turtle'·'crane'·'deer'·'carp') — 주소(src) 없음 · 로딩이 끝날 때까지 반복해 움직이고
 //   로딩이 끝나면 스스로 닫혀 대시보드로(영상은 끝까지 재생 — 그대로). 사용자 확정 2026-12-16: 품격형 시안 D·E·F를 모두 넣고 관리자가 고른다.
-export type IntroChar = 'owl' | 'bull' | 'turtle';
+export type IntroChar = 'owl' | 'bull' | 'turtle' | 'crane' | 'deer' | 'carp';
 export type IntroVideo = { id: string; name: string; added: string; src?: string; char?: IntroChar; label: string; accent: string; accentTo: string; accentRgb: string; draft?: boolean; portrait?: boolean };
-export const INTRO_CHARS: IntroChar[] = ['owl', 'bull', 'turtle'];
+export const INTRO_CHARS: IntroChar[] = ['owl', 'bull', 'turtle', 'crane', 'deer', 'carp'];
 // 로딩 캐릭터 시간 — 너무 빨리 끝나도 이만큼은 보여 주고(번쩍임 방지), 이만큼 지나도 로딩이 안 끝나면 로딩 팝업에 넘긴다.
 export const INTRO_CHAR_MIN_MS = 1800;
 export const INTRO_CHAR_MAX_MS = 60000;
@@ -21,6 +21,9 @@ export const INTRO_VIDEOS: IntroVideo[] = [
   { id: 'owl', name: '부엉이', added: '2026-12-16', char: 'owl', label: '노민파이 로딩 캐릭터 — 금테 안경 부엉이(지혜·재물)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
   { id: 'bull', name: '황소', added: '2026-12-16', char: 'bull', label: '노민파이 로딩 캐릭터 — 금빛 뿔 황소(상승장)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
   { id: 'turtle', name: '거북이', added: '2026-12-16', char: 'turtle', label: '노민파이 로딩 캐릭터 — 금화를 쌓는 거북이(장기·복리)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
+  { id: 'crane', name: '학', added: '2026-12-16', char: 'crane', label: '노민파이 로딩 캐릭터 — 금빛 해 앞의 학(장수·노후)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
+  { id: 'deer', name: '사슴', added: '2026-12-16', char: 'deer', label: '노민파이 로딩 캐릭터 — 뿔 끝에 엽전이 빛나는 사슴(녹·봉록)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
+  { id: 'carp', name: '잉어', added: '2026-12-16', char: 'carp', label: '노민파이 로딩 캐릭터 — 금빛 문을 향해 오르는 잉어(등용문·연년유여)', accent: '#D9B56E', accentTo: '#F3DFA8', accentRgb: '217, 181, 110' },
   { id: 'money-p1', name: '돈의 역사 1부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p1.mp4', label: '노민파이 × 돈의 역사 1부 — 조개껍데기에서 금까지', accent: '#FFE14D', accentTo: '#FF9F1C', accentRgb: '255, 225, 77', portrait: true },
   { id: 'money-p2', name: '돈의 역사 2부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p2.mp4', label: '노민파이 × 돈의 역사 2부 — 달러는 어떻게 왕이 됐나', accent: '#FFC233', accentTo: '#FF8A00', accentRgb: '255, 194, 51', portrait: true },
   { id: 'money-p3', name: '돈의 역사 3부', added: '2026-11-30', src: '/intro/nominfi-intro-money-p3.mp4', label: '노민파이 × 돈의 역사 3부 — 달러에 도전하는 자들', accent: '#FF9F1C', accentTo: '#FF6B00', accentRgb: '255, 159, 28', portrait: true },

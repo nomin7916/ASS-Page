@@ -43,9 +43,9 @@ if (I) {
   ok('#D3 강조색 accentRgb = accent 와 같은 색', VIDS.every(v => v.accentRgb === [1, 3, 5].map(i => parseInt(v.accent.slice(i, i + 2), 16)).join(', ')));
   ok(`#D4 목록은 최신이 맨 앞(넣은 날 내림차순 — 버튼 순서·기본 영상) (${VIDS.map(v => v.added).join(' ≥ ')})`, VIDS.every((v, i) => i === 0 || VIDS[i - 1].added >= v.added));
   eq('#D5 지금 목록: 로딩 캐릭터 부엉이 → 황소 → 거북이(2026-12-16 품격형 시안) → 돈의 역사 1부 → 2부 → 3부(3부작, 2026-11-30 「적용해줘」) → 돈의 역사(단편) → 네온형광 → 빨간색', VIDS.map(v => [v.id, v.name]),
-    [['owl', '부엉이'], ['bull', '황소'], ['turtle', '거북이'], ['money-p1', '돈의 역사 1부'], ['money-p2', '돈의 역사 2부'], ['money-p3', '돈의 역사 3부'], ['money', '돈의 역사'], ['flow', '네온형광'], ['v3', '빨간색']]);
-  eq('#D5b 캐릭터 셋·3부작은 바로 게시(draft 아님) · 3부작은 세로 · 옛 영상 셋(단편·네온·빨강)은 처음엔 미게시(draft)', VIDS.map(v => [v.id, !!v.draft, !!v.portrait]),
-    [['owl', false, false], ['bull', false, false], ['turtle', false, false], ['money-p1', false, true], ['money-p2', false, true], ['money-p3', false, true], ['money', true, true], ['flow', true, false], ['v3', true, false]]);
+    [['owl', '부엉이'], ['bull', '황소'], ['turtle', '거북이'], ['crane', '학'], ['deer', '사슴'], ['carp', '잉어'], ['money-p1', '돈의 역사 1부'], ['money-p2', '돈의 역사 2부'], ['money-p3', '돈의 역사 3부'], ['money', '돈의 역사'], ['flow', '네온형광'], ['v3', '빨간색']]);
+  eq('#D5b 캐릭터 여섯·3부작은 바로 게시(draft 아님) · 3부작은 세로 · 옛 영상 셋(단편·네온·빨강)은 처음엔 미게시(draft)', VIDS.map(v => [v.id, !!v.draft, !!v.portrait]),
+    [['owl', false, false], ['bull', false, false], ['turtle', false, false], ['crane', false, false], ['deer', false, false], ['carp', false, false], ['money-p1', false, true], ['money-p2', false, true], ['money-p3', false, true], ['money', true, true], ['flow', true, false], ['v3', true, false]]);
   eq('#D6 로딩 때 처음 트는 방식 = 최신(사용자 확정 — 무작위는 영상이 많아지면)', MODE, 'latest');
   eq('#D7 기본 호출 = 최신(맨 앞)', pick().id, VIDS[0].id);
   eq('#D8 최신 방식은 난수와 무관하게 맨 앞', [pick('latest', () => 0.99).id, pick('latest', () => 0).id], [VIDS[0].id, VIDS[0].id]);
@@ -77,16 +77,18 @@ if (I) {
   eq('#G15 「순서대로」 보관', norm({ live: [], pick: 'sequence' }, L).pick, 'sequence');
   const SQ = S({ pick: 'sequence' });
   eq('#G16 순서대로: 처음·다음·끝 다음은 처음·모르는(미게시) 영상 다음은 처음', ['', 'a', 'b', 'c', 'zz', 'new'].map(last => boot(SQ, () => 0.9, L, last).id), ['a', 'b', 'c', 'a', 'a', 'a']);
-  eq('#G17 지금 목록·저장한 적 없음 → 캐릭터 셋·3부작 게시 · 「순서대로」 = 부엉이 → 황소 → 거북이 → 1부 → 2부 → 3부 → 부엉이',
-    ['', 'owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3'].map(last => boot(dflt(), () => 0, undefined, last).id), ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3', 'owl']);
-  eq('#G18 지금 목록·3부작 전에 저장한 설정(known 없음) → 캐릭터·3부작이 저절로 게시 + 저장한 영상 그대로', norm({ on: true, pick: 'latest', live: ['money', 'flow'], at: 1 }).live, ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3', 'money', 'flow']);
+  eq('#G17 지금 목록·저장한 적 없음 → 캐릭터 여섯·3부작 게시 · 「순서대로」 = 부엉이 → 황소 → 거북이 → 학 → 사슴 → 잉어 → 1부 → 2부 → 3부 → 부엉이',
+    ['', 'owl', 'bull', 'turtle', 'crane', 'deer', 'carp', 'money-p1', 'money-p2', 'money-p3'].map(last => boot(dflt(), () => 0, undefined, last).id), ['owl', 'bull', 'turtle', 'crane', 'deer', 'carp', 'money-p1', 'money-p2', 'money-p3', 'owl']);
+  eq('#G18 지금 목록·3부작 전에 저장한 설정(known 없음) → 캐릭터·3부작이 저절로 게시 + 저장한 영상 그대로', norm({ on: true, pick: 'latest', live: ['money', 'flow'], at: 1 }).live, ['owl', 'bull', 'turtle', 'crane', 'deer', 'carp', 'money-p1', 'money-p2', 'money-p3', 'money', 'flow']);
   const OLD6 = ['money-p1', 'money-p2', 'money-p3', 'money', 'flow', 'v3'];
-  eq('#G19 캐릭터 전에 저장한 설정(known = 영상 6편) → 캐릭터 셋이 저절로 게시 + 영상은 관리자가 둔 대로', norm({ on: true, pick: 'sequence', live: ['money-p1', 'money-p2', 'money-p3'], known: OLD6, at: 1 }).live, ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3']);
-  const ALL9 = VIDS.map(v => v.id);
+  eq('#G19 캐릭터 전에 저장한 설정(known = 영상 6편) → 캐릭터 여섯이 저절로 게시 + 영상은 관리자가 둔 대로', norm({ on: true, pick: 'sequence', live: ['money-p1', 'money-p2', 'money-p3'], known: OLD6, at: 1 }).live, ['owl', 'bull', 'turtle', 'crane', 'deer', 'carp', 'money-p1', 'money-p2', 'money-p3']);
+  const OLD9 = ['owl', 'bull', 'turtle', ...OLD6];
+  eq('#G22 시안 2만 있을 때 저장한 설정(known = 캐릭터 셋 + 영상 6편, 황소는 미게시) → 학·사슴·잉어만 저절로 게시 · 황소는 꺼진 그대로', norm({ on: true, pick: 'sequence', live: ['owl', 'turtle', 'money-p1'], known: OLD9, at: 1 }).live, ['owl', 'turtle', 'crane', 'deer', 'carp', 'money-p1']);
+  const ALLV = VIDS.map(v => v.id);
   eq('#G20 관리자 선택: 캐릭터만 게시 → 「순서대로」는 셋만 차례로 · 하나만(황소) → 늘 황소 · 무작위 → 게시한 것 안에서',
-    [['', 'owl', 'turtle'].map(last => boot(norm({ on: true, pick: 'sequence', live: ['owl', 'bull', 'turtle'], known: ALL9 }), () => 0, undefined, last).id),
-     boot(norm({ on: true, pick: 'bull', live: ['owl', 'bull', 'turtle', 'money-p1'], known: ALL9 }), () => 0.9).id,
-     [0, 0.5, 0.99].map(r => boot(norm({ on: true, pick: 'random', live: ['owl', 'bull', 'turtle'], known: ALL9 }), () => r).id)],
+    [['', 'owl', 'turtle'].map(last => boot(norm({ on: true, pick: 'sequence', live: ['owl', 'bull', 'turtle'], known: ALLV }), () => 0, undefined, last).id),
+     boot(norm({ on: true, pick: 'bull', live: ['owl', 'bull', 'turtle', 'money-p1'], known: ALLV }), () => 0.9).id,
+     [0, 0.5, 0.99].map(r => boot(norm({ on: true, pick: 'random', live: ['owl', 'bull', 'turtle'], known: ALLV }), () => r).id)],
     [['owl', 'bull', 'owl'], 'bull', ['owl', 'bull', 'turtle']]);
   ok('#G21 캐릭터 시간: 최소 1~3초 보이고(번쩍임 방지) · 30~120초가 지나도 로딩이 안 끝나면 로딩 팝업에 넘긴다', I.INTRO_CHAR_MIN_MS >= 1000 && I.INTRO_CHAR_MIN_MS <= 3000 && I.INTRO_CHAR_MAX_MS >= 30000 && I.INTRO_CHAR_MAX_MS <= 120000);
 
@@ -343,7 +345,7 @@ console.log('\n── 파트⑩ 로딩 캐릭터 그림(IntroCharacter) ──')
   const raw = read('src/components/IntroCharacter.tsx');
   const ch = stripComments(raw);
   const keys = [...ch.matchAll(/^  (\w+): \(size\) => \(/gm)].map(m => m[1]);
-  eq('#CH1 그림 = 목록의 캐릭터 셋(owl·bull·turtle)', keys, I ? I.INTRO_CHARS : ['owl', 'bull', 'turtle']);
+  eq('#CH1 그림 = 목록의 캐릭터 여섯(owl·bull·turtle·crane·deer·carp)', keys, I ? I.INTRO_CHARS : ['owl', 'bull', 'turtle', 'crane', 'deer', 'carp']);
   const ids = [...ch.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
   const classes = [...ch.matchAll(/className="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/));
   ok(`#CH2 id·class는 모두 ic- 로 시작(앱 CSS와 섞이지 않는다) (id ${ids.length} · class ${classes.length})`, ids.length > 0 && classes.length > 0 && ids.every(x => x.startsWith('ic-')) && classes.every(x => x.startsWith('ic-')) && new Set(ids).size === ids.length);
