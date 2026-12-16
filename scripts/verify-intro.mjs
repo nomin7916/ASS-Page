@@ -35,16 +35,17 @@ if (I) {
   console.log('\n── 파트⓪-2 영상 목록 · 기본 = 최신 · 고르기 버튼(사용자 확정 2026-11-08) ──');
   const { INTRO_VIDEOS: VIDS, INTRO_PICK_MODE: MODE, pickIntroVideo: pick } = I;
   const uniq = (k) => new Set(VIDS.map(v => v[k])).size === VIDS.length;
-  ok(`#D1 영상 1편 이상, id·주소·버튼 이름이 모두 다르다 (${VIDS.length}편: ${VIDS.map(v => v.name).join(' · ')})`, VIDS.length >= 1 && uniq('id') && uniq('src') && uniq('name'));
-  ok('#D2 각 영상은 주소·이름·버튼 이름·넣은 날(YYYY-MM-DD)·강조색(#rrggbb ×2, "r, g, b")을 갖는다', VIDS.every(v => /^\/intro\/[\w.-]+\.mp4$/.test(v.src)
+  const MOVIES = VIDS.filter(v => !v.char);
+  ok(`#D1 영상 1편 이상, id·주소·버튼 이름이 모두 다르다 (${VIDS.length}편: ${VIDS.map(v => v.name).join(' · ')})`, VIDS.length >= 1 && uniq('id') && uniq('name') && new Set(MOVIES.map(v => v.src)).size === MOVIES.length);
+  ok('#D2 각 항목은 (영상 = 주소 / 로딩 캐릭터 = char, 주소 없음)·이름·버튼 이름·넣은 날(YYYY-MM-DD)·강조색(#rrggbb ×2, "r, g, b")을 갖는다', VIDS.every(v => (v.char ? I.INTRO_CHARS.includes(v.char) && v.src === undefined : /^\/intro\/[\w.-]+\.mp4$/.test(v.src))
     && v.label && typeof v.name === 'string' && v.name.trim().length > 0 && v.name.length <= 8 && /^\d{4}-\d{2}-\d{2}$/.test(v.added)
     && /^#[0-9A-Fa-f]{6}$/.test(v.accent) && /^#[0-9A-Fa-f]{6}$/.test(v.accentTo) && /^\d{1,3}, \d{1,3}, \d{1,3}$/.test(v.accentRgb)));
   ok('#D3 강조색 accentRgb = accent 와 같은 색', VIDS.every(v => v.accentRgb === [1, 3, 5].map(i => parseInt(v.accent.slice(i, i + 2), 16)).join(', ')));
   ok(`#D4 목록은 최신이 맨 앞(넣은 날 내림차순 — 버튼 순서·기본 영상) (${VIDS.map(v => v.added).join(' ≥ ')})`, VIDS.every((v, i) => i === 0 || VIDS[i - 1].added >= v.added));
-  eq('#D5 지금 목록: 돈의 역사 1부 → 2부 → 3부(3부작, 2026-11-30 「적용해줘」) → 돈의 역사(단편) → 네온형광 → 빨간색', VIDS.map(v => [v.id, v.name]),
-    [['money-p1', '돈의 역사 1부'], ['money-p2', '돈의 역사 2부'], ['money-p3', '돈의 역사 3부'], ['money', '돈의 역사'], ['flow', '네온형광'], ['v3', '빨간색']]);
-  eq('#D5b 3부작은 바로 게시(draft 아님)·세로 · 옛 영상 셋(단편·네온·빨강)은 처음엔 미게시(draft)', VIDS.map(v => [v.id, !!v.draft, !!v.portrait]),
-    [['money-p1', false, true], ['money-p2', false, true], ['money-p3', false, true], ['money', true, true], ['flow', true, false], ['v3', true, false]]);
+  eq('#D5 지금 목록: 로딩 캐릭터 부엉이 → 황소 → 거북이(2026-12-16 품격형 시안) → 돈의 역사 1부 → 2부 → 3부(3부작, 2026-11-30 「적용해줘」) → 돈의 역사(단편) → 네온형광 → 빨간색', VIDS.map(v => [v.id, v.name]),
+    [['owl', '부엉이'], ['bull', '황소'], ['turtle', '거북이'], ['money-p1', '돈의 역사 1부'], ['money-p2', '돈의 역사 2부'], ['money-p3', '돈의 역사 3부'], ['money', '돈의 역사'], ['flow', '네온형광'], ['v3', '빨간색']]);
+  eq('#D5b 캐릭터 셋·3부작은 바로 게시(draft 아님) · 3부작은 세로 · 옛 영상 셋(단편·네온·빨강)은 처음엔 미게시(draft)', VIDS.map(v => [v.id, !!v.draft, !!v.portrait]),
+    [['owl', false, false], ['bull', false, false], ['turtle', false, false], ['money-p1', false, true], ['money-p2', false, true], ['money-p3', false, true], ['money', true, true], ['flow', true, false], ['v3', true, false]]);
   eq('#D6 로딩 때 처음 트는 방식 = 최신(사용자 확정 — 무작위는 영상이 많아지면)', MODE, 'latest');
   eq('#D7 기본 호출 = 최신(맨 앞)', pick().id, VIDS[0].id);
   eq('#D8 최신 방식은 난수와 무관하게 맨 앞', [pick('latest', () => 0.99).id, pick('latest', () => 0).id], [VIDS[0].id, VIDS[0].id]);
@@ -76,8 +77,18 @@ if (I) {
   eq('#G15 「순서대로」 보관', norm({ live: [], pick: 'sequence' }, L).pick, 'sequence');
   const SQ = S({ pick: 'sequence' });
   eq('#G16 순서대로: 처음·다음·끝 다음은 처음·모르는(미게시) 영상 다음은 처음', ['', 'a', 'b', 'c', 'zz', 'new'].map(last => boot(SQ, () => 0.9, L, last).id), ['a', 'b', 'c', 'a', 'a', 'a']);
-  eq('#G17 지금 목록·저장한 적 없음 → 3부작만 게시 · 1부 → 2부 → 3부 → 1부', ['', 'money-p1', 'money-p2', 'money-p3'].map(last => boot(dflt(), () => 0, undefined, last).id), ['money-p1', 'money-p2', 'money-p3', 'money-p1']);
-  eq('#G18 지금 목록·3부작 전에 저장한 설정(known 없음) → 3부작이 저절로 게시 + 저장한 영상 그대로', norm({ on: true, pick: 'latest', live: ['money', 'flow'], at: 1 }).live, ['money-p1', 'money-p2', 'money-p3', 'money', 'flow']);
+  eq('#G17 지금 목록·저장한 적 없음 → 캐릭터 셋·3부작 게시 · 「순서대로」 = 부엉이 → 황소 → 거북이 → 1부 → 2부 → 3부 → 부엉이',
+    ['', 'owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3'].map(last => boot(dflt(), () => 0, undefined, last).id), ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3', 'owl']);
+  eq('#G18 지금 목록·3부작 전에 저장한 설정(known 없음) → 캐릭터·3부작이 저절로 게시 + 저장한 영상 그대로', norm({ on: true, pick: 'latest', live: ['money', 'flow'], at: 1 }).live, ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3', 'money', 'flow']);
+  const OLD6 = ['money-p1', 'money-p2', 'money-p3', 'money', 'flow', 'v3'];
+  eq('#G19 캐릭터 전에 저장한 설정(known = 영상 6편) → 캐릭터 셋이 저절로 게시 + 영상은 관리자가 둔 대로', norm({ on: true, pick: 'sequence', live: ['money-p1', 'money-p2', 'money-p3'], known: OLD6, at: 1 }).live, ['owl', 'bull', 'turtle', 'money-p1', 'money-p2', 'money-p3']);
+  const ALL9 = VIDS.map(v => v.id);
+  eq('#G20 관리자 선택: 캐릭터만 게시 → 「순서대로」는 셋만 차례로 · 하나만(황소) → 늘 황소 · 무작위 → 게시한 것 안에서',
+    [['', 'owl', 'turtle'].map(last => boot(norm({ on: true, pick: 'sequence', live: ['owl', 'bull', 'turtle'], known: ALL9 }), () => 0, undefined, last).id),
+     boot(norm({ on: true, pick: 'bull', live: ['owl', 'bull', 'turtle', 'money-p1'], known: ALL9 }), () => 0.9).id,
+     [0, 0.5, 0.99].map(r => boot(norm({ on: true, pick: 'random', live: ['owl', 'bull', 'turtle'], known: ALL9 }), () => r).id)],
+    [['owl', 'bull', 'owl'], 'bull', ['owl', 'bull', 'turtle']]);
+  ok('#G21 캐릭터 시간: 최소 1~3초 보이고(번쩍임 방지) · 30~120초가 지나도 로딩이 안 끝나면 로딩 팝업에 넘긴다', I.INTRO_CHAR_MIN_MS >= 1000 && I.INTRO_CHAR_MIN_MS <= 3000 && I.INTRO_CHAR_MAX_MS >= 30000 && I.INTRO_CHAR_MAX_MS <= 120000);
 
   console.log('\n── 파트① 진행 막대 비율 ──');
   eq('#P1 계좌 로드 시작 = 0', ratio('loading', { done: 0, total: 0 }, 0), 0);
@@ -165,7 +176,7 @@ ok('#C12 처음 영상 = 관리자 설정(loadIntroSettings → introForBoot · 
   && /const \[video, setVideo\] = useState\(null\);/.test(comp)
   && /import \{ loadIntroSettings, readLastIntro, writeLastIntro \} from '\.\.\/introSettingsApi';/.test(comp.replace(/import \{ loadIntroSettings \} from '\.\.\/introSettingsApi';/, ''))
   && /loadIntroSettings\(\)\.then\(\(\{ settings \}\) => \{\s*if \(!alive \|\| closedRef\.current\) return;\s*const first = introForBoot\(settings, Math\.random, INTRO_VIDEOS, readLastIntro\(\)\);\s*if \(!first\) \{ finish\('close'\); return; \}\s*writeLastIntro\(first\.id\);\s*setChoices\(liveIntroVideos\(settings\)\);\s*setVideo\(first\);/.test(comp)
-  && /\{video && \(\s*<video[\s\S]*?src=\{video\.src\}/.test(comp) && !/pickIntroVideo/.test(comp));
+  && /\{video && !video\.char && \(\s*<video[\s\S]*?src=\{video\.src\}/.test(comp) && !/pickIntroVideo/.test(comp));
 ok('#C13 강조색은 고른 영상 것(정해지기 전엔 중립색 · 코랄 고정값이 남아 있지 않다)', /const acc = video \|\| WAIT_ACCENT;/.test(comp) && /acc\.accent\b/.test(comp) && /acc\.accentTo\b/.test(comp) && /acc\.accentRgb\b/.test(comp)
   && !/#FF494D|#FF7A6B|255,\s*73,\s*77/i.test(comp));
 const playFx = comp.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[video\?\.src\]\);/);
@@ -181,6 +192,18 @@ ok('#C15 영상 고르기 버튼: 좌측 묶음 안 · 진행 막대 아래 · �
   && /role="radio"/.test(leftCol) && /aria-checked=\{on\}/.test(leftCol) && /onClick=\{\(\) => chooseVideo\(v\)\}/.test(leftCol) && /\{v\.name\}/.test(leftCol));
 const chooseDef = comp.match(/const chooseVideo = \(next\) => \{([\s\S]*?)\n  \};/);
 ok('#C16 chooseVideo: 닫힌 뒤·영상 전·같은 영상은 무시, 아니면 setVideo', !!chooseDef && /if \(closedRef\.current \|\| !video \|\| next\.id === video\.id\) return;/.test(chooseDef[1]) && /setVideo\(next\)/.test(chooseDef[1]));
+
+const charFx = comp.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[video\?\.char, histPhase\]\);/);
+ok('#C18 로딩 캐릭터: 영상 대신 가운데 캐릭터(IntroCharacter) + 로딩 글씨·막대(클릭 = 대시보드) · 소리·우측 글씨·좌측 막대 없음',
+  /import IntroCharacter, \{ CHAR_COLORS \} from '\.\/IntroCharacter';/.test(comp) && /const isChar = !!video\?\.char;/.test(comp)
+  && /\{isChar && \([\s\S]*?<IntroCharacter kind=\{video\.char\}[\s\S]*?onClick=\{\(\) => finish\('dashboard'\)\}[\s\S]*?\{status\}[\s\S]*?width: `\$\{pct\}%`/.test(comp)
+  && /\{!isChar && <button\s+type="button"\s+onClick=\{\(\) => finish\('dashboard'\)\}/.test(comp) && /\{!isChar && <div\s+className="absolute font-mono/.test(comp)
+  && /backgroundColor: isChar \? CHAR_COLORS\.bg : C\.bg/.test(comp));
+ok('#C19 로딩 캐릭터는 로딩이 끝나면(settled) 최소 시간 뒤 스스로 닫혀 대시보드 · 너무 오래면 닫고 로딩 팝업(영상 쪽 동작은 그대로)', !!charFx
+  && /if \(!video\?\.char \|\| closedRef\.current\) return;/.test(charFx[1])
+  && /if \(histPhase === 'settled'\) \{[\s\S]*?setLeaving\(true\); setTimeout\(\(\) => finish\('dashboard'\), 400\);[\s\S]*?INTRO_CHAR_MIN_MS - since/.test(charFx[1])
+  && /const cap = setTimeout\(\(\) => finish\('close'\), Math\.max\(0, INTRO_CHAR_MAX_MS - since\)\);/.test(charFx[1])
+  && /animation: leaving \? 'introFadeOut/.test(comp));
 
 ok('#C17 세로 영상(portrait)은 넓은 화면 양옆에 강조색 빛 바탕 · 영상 바탕은 투명', /backgroundImage: video\?\.portrait \? `radial-gradient\(/.test(comp) && /backgroundColor: video\.portrait \? 'transparent' : C\.bg/.test(comp));
 
@@ -311,7 +334,25 @@ console.log('\n── 파트⑨ 관리자 인트로 설정: 화면(읽기·관�
     && /liveVids\.map\(v => pickBtn\(v\.id, v\.name\)\)/.test(card) && /INTRO_VIDEOS\.map\(v => \{/.test(card)
     && /onClick=\{\(\) => toggleLive\(v\.id\)\}/.test(card) && /onClick=\{\(\) => setPreview\(v\)\}/.test(card));
   ok('#U7 미리보기 음량도 INTRO_VOLUME', /e\.currentTarget\.volume = INTRO_VOLUME;/.test(card));
+  ok('#U9 카드 미리보기: 캐릭터면 영상 대신 캐릭터(남색 바탕)', /\{preview\.char \? \([\s\S]*?<IntroCharacter kind=\{preview\.char\}/.test(card) && /import IntroCharacter, \{ CHAR_COLORS \} from '\.\/IntroCharacter';/.test(card));
   ok('#U8 카드는 벨 알림·브라우저 저장소를 쓰지 않는다', !/\bnotify\s*\(/.test(card) && !/localStorage|sessionStorage/.test(card));
+}
+
+console.log('\n── 파트⑩ 로딩 캐릭터 그림(IntroCharacter) ──');
+{
+  const raw = read('src/components/IntroCharacter.tsx');
+  const ch = stripComments(raw);
+  const keys = [...ch.matchAll(/^  (\w+): \(size\) => \(/gm)].map(m => m[1]);
+  eq('#CH1 그림 = 목록의 캐릭터 셋(owl·bull·turtle)', keys, I ? I.INTRO_CHARS : ['owl', 'bull', 'turtle']);
+  const ids = [...ch.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  const classes = [...ch.matchAll(/className="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/));
+  ok(`#CH2 id·class는 모두 ic- 로 시작(앱 CSS와 섞이지 않는다) (id ${ids.length} · class ${classes.length})`, ids.length > 0 && classes.length > 0 && ids.every(x => x.startsWith('ic-')) && classes.every(x => x.startsWith('ic-')) && new Set(ids).size === ids.length);
+  const used = [...ch.matchAll(/animation:(ic\w+)/g)].map(m => m[1]);
+  const defined = new Set([...ch.matchAll(/@keyframes (ic\w+)/g)].map(m => m[1]));
+  ok(`#CH3 쓰는 움직임은 모두 정의돼 있다 (${used.length}개)`, used.length >= 15 && used.every(n => defined.has(n)));
+  ok('#CH4 url(#…)은 그 파일의 id만', [...ch.matchAll(/url\(#([^)]+)\)/g)].every(m => ids.includes(m[1])));
+  ok('#CH5 JSX 속성(stroke-width 같은 SVG 글자 속성·class= 없음) · 움직임 줄이기 설정을 따른다', !/\s(stroke|clip|stop)-[a-z]+="|\sclass="/.test(ch) && /prefers-reduced-motion: reduce/.test(ch));
+  ok('#CH6 저장소·벨 알림·외부 주소 없음', !/localStorage|sessionStorage|\bnotify\s*\(|https?:\/\//.test(ch));
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

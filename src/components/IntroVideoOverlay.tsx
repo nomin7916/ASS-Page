@@ -6,10 +6,13 @@
 // 설정을 받는 동안(최대 INTRO_SETTINGS_WAIT_MS)은 막대만 보이고, 꺼져 있거나 게시한 영상이 없으면 바로 닫는다(로딩 팝업이 이어받음).
 // 막대 아래 작은 버튼(게시한 영상 수만큼)으로 다른 영상을 고르면 처음부터 튼다.
 // Enter·Esc·영상 끝 → onClose(로딩이 남았으면 App이 기존 로딩 팝업을 띄운다), 막대 클릭 → onSkipToDashboard.
+// 로딩 캐릭터(목록 항목에 char — 2026-12-16): 영상 대신 남색 바탕 가운데 캐릭터 + 로딩 글씨·막대(클릭 = 대시보드).
+// 로딩이 끝나면(histPhase 'settled') 최소 INTRO_CHAR_MIN_MS는 보이고 스스로 닫혀 대시보드로 · INTRO_CHAR_MAX_MS가 지나도 안 끝나면 닫고 로딩 팝업에 넘긴다.
 import React, { useEffect, useRef, useState } from 'react';
 import { Z } from '../design';
-import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
+import { INTRO_VIDEOS, INTRO_VOLUME, INTRO_START_TIMEOUT_MS, INTRO_CHAR_MIN_MS, INTRO_CHAR_MAX_MS, introForBoot, liveIntroVideos, bootProgressRatio, ratchetProgress, introStatusText, introKeyAction } from '../introVideo';
 import { loadIntroSettings, readLastIntro, writeLastIntro } from '../introSettingsApi';
+import IntroCharacter, { CHAR_COLORS } from './IntroCharacter';
 
 const C = {
   bg: '#060606',
@@ -26,6 +29,7 @@ const WAIT_ACCENT = { accent: '#F3F1EF', accentTo: '#BDBBC0', accentRgb: '243, 2
 
 const KEYFRAMES = `
 @keyframes introFadeIn { from { opacity: 0 } to { opacity: 1 } }
+@keyframes introFadeOut { from { opacity: 1 } to { opacity: 0 } }
 @keyframes introShimmer { 0% { transform: translateX(-120%) } 100% { transform: translateX(320%) } }
 @keyframes introReady { 0%, 100% { opacity: 1 } 50% { opacity: 0.55 } }
 `;
@@ -43,6 +47,8 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
   const [elapsed, setElapsed] = useState(0);
   const [muted, setMuted] = useState(false);
   const [hover, setHover] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const charAtRef = useRef(0);
 
   const finish = (kind) => {
     if (closedRef.current) return;
@@ -88,6 +94,19 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
     return () => { alive = false; clearTimeout(startTimer); };
   }, [video?.src]);
 
+  // 로딩 캐릭터: 로딩이 끝나면 스스로 닫혀 대시보드로(영상은 끝까지 — 그대로) · 너무 오래면 로딩 팝업에 넘긴다.
+  useEffect(() => {
+    if (!video?.char || closedRef.current) return;
+    if (!charAtRef.current) charAtRef.current = Date.now();
+    const since = Date.now() - charAtRef.current;
+    if (histPhase === 'settled') {
+      const t = setTimeout(() => { setLeaving(true); setTimeout(() => finish('dashboard'), 400); }, Math.max(0, INTRO_CHAR_MIN_MS - since));
+      return () => clearTimeout(t);
+    }
+    const cap = setTimeout(() => finish('close'), Math.max(0, INTRO_CHAR_MAX_MS - since));
+    return () => clearTimeout(cap);
+  }, [video?.char, histPhase]);
+
   const chooseVideo = (next) => {
     if (closedRef.current || !video || next.id === video.id) return;
     setVideo(next);
@@ -115,16 +134,17 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
   const ready = histPhase === 'settled';
   const status = introStatusText(histPhase, histProgress, histPartial);
   const acc = video || WAIT_ACCENT;
+  const isChar = !!video?.char;
 
   return (
     <div
       className="fixed inset-0 select-none"
-      style={{ zIndex: Z.overlay, backgroundColor: C.bg, backgroundImage: video?.portrait ? `radial-gradient(ellipse at 50% 50%, rgba(${video.accentRgb}, 0.16) 0%, rgba(${video.accentRgb}, 0.04) 38%, ${C.bg} 70%)` : 'none', animation: 'introFadeIn .35s ease-out' }}
+      style={{ zIndex: Z.overlay, backgroundColor: isChar ? CHAR_COLORS.bg : C.bg, backgroundImage: video?.portrait ? `radial-gradient(ellipse at 50% 50%, rgba(${video.accentRgb}, 0.16) 0%, rgba(${video.accentRgb}, 0.04) 38%, ${C.bg} 70%)` : 'none', animation: leaving ? 'introFadeOut .4s ease-in forwards' : 'introFadeIn .35s ease-out' }}
       onMouseDown={e => e.stopPropagation()}
       onClick={e => e.stopPropagation()}
     >
       <style dangerouslySetInnerHTML={{ __html: KEYFRAMES }} />
-      {video && (
+      {video && !video.char && (
         <video
           ref={videoRef}
           src={video.src}
@@ -138,8 +158,26 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
         />
       )}
 
+      {isChar && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center" style={{ gap: 30, padding: 16 }}>
+          <IntroCharacter kind={video.char} size="min(236px, 58vw)" />
+          <button
+            type="button"
+            onClick={() => finish('dashboard')}
+            title="클릭하면 바로 대시보드"
+            className="flex flex-col items-center"
+            style={{ gap: 14, padding: '6px 10px', background: 'transparent', border: 'none', cursor: 'pointer' }}
+          >
+            <span style={{ fontSize: 15, fontWeight: 500, letterSpacing: '-0.2px', lineHeight: 1.4, color: CHAR_COLORS.ink, fontVariantNumeric: 'tabular-nums' }}>{status}</span>
+            <span style={{ display: 'block', width: 200, height: 3, borderRadius: 2, background: CHAR_COLORS.track, overflow: 'hidden' }}>
+              <span style={{ display: 'block', width: `${pct}%`, height: '100%', borderRadius: 2, background: `linear-gradient(90deg, ${CHAR_COLORS.gold}, ${CHAR_COLORS.goldHi})`, transition: 'width .45s ease-out' }} />
+            </span>
+          </button>
+        </div>
+      )}
+
       <div className="absolute flex flex-col items-start gap-1.5" style={{ top: 16, left: 16, width: 'min(280px, calc(58vw - 16px))' }}>
-        <button
+        {!isChar && <button
           type="button"
           onClick={() => finish('dashboard')}
           onMouseEnter={() => setHover(true)}
@@ -175,7 +213,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
           <div style={{ marginTop: 7, fontSize: 9.5, letterSpacing: '0.06em', lineHeight: 1.45, color: hover || ready ? C.ink : C.mute, transition: 'color .2s' }}>
             {ready ? '준비 완료 — 클릭하면 대시보드' : '클릭하면 바로 대시보드'}<span className="hidden sm:inline">{ready ? ' · Enter / Esc' : ' · Enter / Esc 건너뛰기'}</span>
           </div>
-        </button>
+        </button>}
 
         {video && choices.length > 1 && (
           <div
@@ -209,7 +247,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
         )}
       </div>
 
-      <div
+      {!isChar && <div
         className="absolute font-mono flex flex-col items-end gap-1 text-right"
         style={{ top: 16, right: 16, maxWidth: 'calc(42vw - 32px)', padding: '6px 10px', background: C.panel, borderRadius: 6, backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
       >
@@ -225,7 +263,7 @@ export default function IntroVideoOverlay({ histPhase = 'loading', histProgress 
         >
           SOUND {muted ? 'OFF' : 'ON'}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

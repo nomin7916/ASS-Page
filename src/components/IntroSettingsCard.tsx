@@ -1,10 +1,12 @@
 // @ts-nocheck
 // 관리자 페이지 「인트로 영상」 카드(2026-11-30 사용자 요청) — 인트로 켜기·끄기 · 처음 영상(최신·무작위·순서대로·영상 하나) · 영상마다 게시 · 미리보기.
+// 로딩 캐릭터(목록 항목에 char — 2026-12-16)도 같은 줄 · 같은 게시 단추 — 미리보기는 영상 대신 캐릭터(남색 바탕).
 // 저장 = /api/intro-settings(모든 사용자 공통 한 칸). 모양·기본값은 src/introVideo.ts(IntroSettings).
 import React, { useEffect, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import { INTRO_VIDEOS, INTRO_VOLUME, normalizeIntroSettings } from '../introVideo';
 import { fetchIntroSettingsAdmin, saveIntroSettingsAdmin } from '../introSettingsApi';
+import IntroCharacter, { CHAR_COLORS } from './IntroCharacter';
 
 const same = (a, b) => !!a && !!b && a.on === b.on && a.pick === b.pick && a.live.join(',') === b.live.join(',');
 
@@ -138,7 +140,13 @@ export default function IntroSettingsCard() {
       {preview && (
         <div className="fixed inset-0 z-[1100] bg-black/90 flex items-center justify-center p-4" onClick={() => setPreview(null)}>
           <div className="relative w-full max-w-3xl" onClick={e => e.stopPropagation()}>
-            <video key={preview.src} src={preview.src} controls autoPlay playsInline onLoadedMetadata={e => { e.currentTarget.volume = INTRO_VOLUME; }} className="w-full max-h-[85vh] rounded-lg bg-black" />
+            {preview.char ? (
+              <div className="w-full rounded-lg flex items-center justify-center py-10" style={{ background: CHAR_COLORS.bg }}>
+                <IntroCharacter kind={preview.char} size="min(280px, 70vw)" />
+              </div>
+            ) : (
+              <video key={preview.src} src={preview.src} controls autoPlay playsInline onLoadedMetadata={e => { e.currentTarget.volume = INTRO_VOLUME; }} className="w-full max-h-[85vh] rounded-lg bg-black" />
+            )}
             <button
               type="button"
               onClick={() => setPreview(null)}
