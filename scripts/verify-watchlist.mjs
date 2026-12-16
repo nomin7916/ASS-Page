@@ -1703,9 +1703,9 @@ if (C) {
     && /fetchWatchCandles\(market, code\)/.test(MSC) && /const candleCache = new Map\(\);/.test(MSC) && !/localStorage|sessionStorage|saveDriveFile/.test(MSC)
     && /const data = d && Array\.isArray\(d\.rows\) && d\.rows\.length >= 2 \? d : null;/.test(MSC) && /const adjusted = !!feed && feed\.basis === 'adjusted';/.test(MSC)
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
-    && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{false\} onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
+    && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{!!multiAcct\} onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',

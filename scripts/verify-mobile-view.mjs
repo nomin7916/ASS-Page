@@ -566,7 +566,7 @@ if (M) {
   const wl = read('src/components/WatchlistPopup.tsx').replace(/\r\n/g, '\n');
   const row = (wl.match(/\{compact \? \(\n\s*\/\/ 휴대폰 줄\(시안 B\)[\s\S]*?\n\s*\) : \(\n\s*<div\n\s*data-watch-row/) || [''])[0];
   ok('#WL1 App이 휴대폰 화면일 때만 compact를 넘긴다(별도 창·PC 팝업은 그대로)',
-    /variant=\{mobile\.active \? 'page' : 'popup'\}\s*compact=\{mobile\.active\}/.test(app4) && /\n  compact = false,\n\}\) \{/.test(wl));
+    /variant=\{mobile\.active \? 'page' : 'popup'\}\s*compact=\{mobile\.active\}/.test(app4) && /\n  compact = false,\n/.test(wl) && /\n  onOpenChart = null,\n\}\) \{/.test(wl));
   ok('#WL2 휴대폰은 그룹 목록을 닫은 채 열고, 휴대폰으로 바뀌면 닫는다 · 접힌 세로 막대 없음',
     /useState\(\(\) => !\(compact \|\| \(isPage &&/.test(wl) && /useEffect\(\(\) => \{ if \(compact\) setSidebarOpen\(false\); \}, \[compact\]\);/.test(wl)
     && /\) : !compact && \(\s*\/\* 접힌 사이드바/.test(wl));
@@ -576,9 +576,9 @@ if (M) {
     && /onClick=\{\(\) => \{ setActiveGroupId\(g\.id\); if \(compact\) setSidebarOpen\(false\); \}\}/.test(wl)
     && /\$\{compact && sidebarOpen \? 'hidden' : ''\}/.test(wl));
   ok('#WL4 휴대폰 줄 = 첫 줄 종목명 전체 폭 · 둘째 줄 미니차트(72) · 현재가·기준가 · 등락율 칸 — 값은 PC와 같은 v(viewByCode)·q·hold',
-    !!row && /flex-1 min-w-0 truncate text-\[15px\]/.test(row) && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} width=\{72\} height=\{26\} \/>/.test(row)
+    !!row && /flex-1 min-w-0 truncate text-left text-\[15px\]/.test(row) && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} width=\{72\} height=\{26\} \/>/.test(row)
     && /formatChangeRate\(v\.rate\)/.test(row) && /fmtPrice\(s\.market, v\.base\.price\)/.test(row) && /onClick=\{\(\) => viewStock\(s, q\)\}/.test(row)
-    && /onClick=\{\(\) => refreshRow\(s\)\}/.test(row) && /onClick=\{\(\) => openChartWindow\(s, q\)\}/.test(row)
+    && /onClick=\{\(\) => refreshRow\(s\)\}/.test(row) && (row.match(/onClick=\{\(\) => openChart\(s, q\)\}/g) || []).length === 2 && !/openChartWindow\(s, q\)/.test(row)
     && !/windowRate\(|watchPeriodWindow\(|\.reduce\(/.test(row));
   ok('#WL5 휴대폰 지우기는 두 번(삭제 확인 칸) · 입력 칸 글자 16px(아이폰 확대 막기)',
     /onClick=\{\(\) => setRmConfirmId\(s\.id\)\}/.test(row) && /onClick=\{\(\) => \{ removeStock\(s\.id\); setRmConfirmId\(null\); \}\}/.test(row)
@@ -586,6 +586,34 @@ if (M) {
   ok('#WL6 휴대폰 머리 한 줄 = 종목 수 · 기간 · 등락율 정렬(cycleSort) · 분배금(toggleDiv) · 안내 문구 없음',
     /\{activeStocks\.length >= 1 && \(compact \? \([\s\S]{0,400}?\{sortedStocks\.length\}종목 · \{periodShort\}[\s\S]{0,300}?onClick=\{cycleSort\}[\s\S]{0,700}?onClick=\{toggleDiv\}/.test(wl)
     && /\{isHoldGroup \? \(!compact && \(/.test(wl) && /isAutoGroup \? \(!compact && \(/.test(wl));
+}
+{
+  // 관심종목 → 종목 차트(사용자 확정 2026-12-16 시안 A — 보유종목 차트처럼 앱 안에서) · 대시보드 「관심종목」 단추
+  const app5 = read('src/App.tsx').replace(/\r\n/g, '\n');
+  const wl = read('src/components/WatchlistPopup.tsx').replace(/\r\n/g, '\n');
+  const mv5 = read('src/components/MobileView.tsx').replace(/\r\n/g, '\n');
+  const sc = read('src/components/MobileStockChart.tsx').replace(/\r\n/g, '\n');
+  ok('#WL7 휴대폰(compact)에서 종목 누름 = onOpenChart(앱 안 차트) · 비교 차트·종목 상세는 같은 openChartWindow·viewStock · PC·별도 창은 그대로 차트 창',
+    /const openChart = \(s, q\) => \{\n\s*if \(compact && typeof onOpenChart === 'function' && s\?\.code\) \{/.test(wl)
+    && /compare: \(\) => openChartWindow\(s, q\), detail: \(\) => viewStock\(s, q\),/.test(wl)
+    && /onOpenChart=\{mobile\.active \? setWatchChart : null\}/.test(app5)
+    && /useEffect\(\(\) => \{ if \(!\(showWatchlist && mobile\.active\)\) setWatchChart\(null\); \}, \[showWatchlist, mobile\.active\]\);/.test(app5));
+  ok('#WL8 차트 = 같은 MobileStockChart를 관심종목 위(z 1060, body 포털) · 보유 = holdingsFor·holdingAvg(관심종목과 같은 함수) · 매매 = watchTrades · 여러 계좌면 매매 내역 없음',
+    /const WATCH_CHART_Z = 1060;/.test(mv5) && /import \{ holdingsFor, holdingAvg, tradeMarksFor \} from '\.\.\/watchlistChart';/.test(mv5)
+    && /createPortal\(\s*<div data-watch-chart style=\{\{ position: 'fixed', inset: 0, zIndex: WATCH_CHART_Z,/.test(mv5)
+    && /avg=\{holdingAvg\(wchHold\)\?\.avg \|\| 0\}/.test(mv5) && /trades=\{watchTrades\}/.test(mv5)
+    && /sub=\{wch\.sub\} hold=\{wchHold\} multiAcct=\{wchAccts\.length > 1\} noTrade=\{wchAccts\.length > 1\}/.test(mv5)
+    && /watchChart=\{showWatchlist \? watchChart : null\}\s*onCloseWatchChart=\{\(\) => setWatchChart\(null\)\}\s*watchHoldings=\{watchHoldings\}\s*watchTrades=\{watchTrades\}/.test(app5));
+  ok('#WL9 뒤로 가기 = 창(매매·메뉴) → 차트 → 관심종목 · 둘을 함께 닫을 때 history.go 한 번(popstate 한 번)',
+    /if \(wchPushedRef\.current\) \{\n\s*if \(wchBackRef\.current\?\.\(\)\) \{/.test(mv5)
+    && /if \(n\) \{\s*ignorePopRef\.current = true;\s*try \{ window\.history\.go\(-n\); \}/.test(mv5)
+    && /if \(menuOpen\) \{ setMenuOpen\(false\); return true; \}/.test(sc));
+  ok('#WL10 시안 A 머리 = 코드·시장 · 큰 현재가 · 「내 보유」(계좌별 펼침은 여러 계좌일 때만) · ⋯ 메뉴 · 금액 가리기',
+    /data-watch-price/.test(sc) && /data-watch-hold/.test(sc) && /aria-label="더보기"/.test(sc) && /role="menuitem"/.test(sc)
+    && /const holdSum = useMemo\(\(\) => holdingAvg\(holdList\), \[holdList\]\);/.test(sc) && /const multiHold = holdList\.length > 1;/.test(sc)
+    && /hideAmounts \? '••••'/.test(sc));
+  ok('#WL11 대시보드(내 자산)에 「관심종목」 단추 — 계좌 화면과 같은 openWatch',
+    /data-dash-btn="watch" onClick=\{openWatch\}/.test(mv5) && /data-acct-btn="watch" onClick=\{openWatch\}/.test(mv5));
 }
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);

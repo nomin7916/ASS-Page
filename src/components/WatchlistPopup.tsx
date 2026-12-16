@@ -181,6 +181,9 @@ export default function WatchlistPopup({
   //   그룹 = 위쪽 칩 줄(관리는 연필 → 그룹 목록을 화면 가득) · 종목 줄 = 첫 줄 전체가 종목명, 둘째 줄 코드·보유 | 미니차트 | 현재가·기준가 | 등락율 칸.
   //   ⚠️ 숫자는 PC와 같은 viewByCode·quotes·holdings에서만 읽는다(여기서 따로 계산 금지). 별도 창·PC 팝업은 compact 없이 그대로.
   compact = false,
+  // 휴대폰 화면에서 미니차트·종목명을 누르면 앱 안의 종목 차트 화면(사용자 확정 2026-12-16 시안 A — 보유종목 차트와 같은 MobileStockChart)
+  //   onOpenChart({ code, market, name, sub, price, chg, compare, detail }) · 없으면(PC·별도 창) 전처럼 차트 창.
+  onOpenChart = null,
 }) {
   const isPage = variant === 'page';
   const [pos, setPos] = useState(() => ({
@@ -692,6 +695,19 @@ export default function WatchlistPopup({
     chartWinsRef.current[name] = w;
     setChartBlocked(false);
     try { w.focus(); } catch {}
+  };
+
+  // 휴대폰(compact)에서 누름 = 앱 안 종목 차트 화면(onOpenChart) · 비교 차트·종목 상세는 그 화면의 ⋯ 메뉴(같은 openChartWindow·viewStock)
+  const openChart = (s, q) => {
+    if (compact && typeof onOpenChart === 'function' && s?.code) {
+      onOpenChart({
+        code: s.code, market: s.market, name: q?.name || s.name || s.code, sub: `${s.code} · ${MARKET_LABEL[s.market] || s.market}`,
+        price: q ? Number(q.price) : 0, chg: q ? Number(q.changeRate) : NaN,
+        compare: () => openChartWindow(s, q), detail: () => viewStock(s, q),
+      });
+      return;
+    }
+    openChartWindow(s, q);
   };
 
   // 분배금 열 펼치기/접기 — 보기 상태(chartPrefs.watchlistView.showDiv)로 저장돼 다음에 열어도 그대로다.
@@ -1537,9 +1553,9 @@ export default function WatchlistPopup({
                             </button>
                           )}
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls(st)}`} />
-                          <span className="flex-1 min-w-0 truncate text-[15px] font-medium leading-snug text-gray-100" title={q?.name || s.name || s.code}>
+                          <button type="button" onClick={() => openChart(s, q)} className="flex-1 min-w-0 truncate text-left text-[15px] font-medium leading-snug text-gray-100" title={q?.name || s.name || s.code}>
                             {q?.name || s.name || s.code}
-                          </span>
+                          </button>
                           {!readOnly && !s.virtual && (rmConfirmId === s.id ? (
                             <span className="shrink-0 flex items-center gap-1">
                               <button onClick={() => { removeStock(s.id); setRmConfirmId(null); }} className="rounded px-2.5 py-1 text-[12px] bg-red-900/40 border border-red-600/50 text-red-200">삭제</button>
@@ -1563,7 +1579,7 @@ export default function WatchlistPopup({
                             )}
                           </div>
                           <button
-                            onClick={() => openChartWindow(s, q)}
+                            onClick={() => openChart(s, q)}
                             title={`${q?.name || s.name || s.code} — 차트${held ? `\n${holdTitle(s, hold, q)}` : ''}${tradeTitle(tm, s.market)}`}
                             aria-label="차트"
                             className="shrink-0 rounded"

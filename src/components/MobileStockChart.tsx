@@ -11,10 +11,12 @@
 //   이 조각의 메모리 10분(브라우저 저장소·Drive·stockHistoryMap 금지) ·
 // 매매 = 앱 탭 activeTrades(PC 계좌 차트와 같은 값) · 평균단가·현재가·등락률 = 잔고 표 값 그대로.
 // 깃발 창의 수량을 누르면 「매매 내역」 창(사용자 요청 2026-12-14 — MobileTradeSheet · 이 계좌 과표 계산기 행 = PC와 같은 값 · 뒤로 가기 = 창 먼저).
+// 관심종목에서 열 때(사용자 확정 2026-12-16 시안 A — sub가 있으면): 머리 둘째 줄 = 코드·시장 · 아래 큰 현재가 줄 · 「내 보유」 칸(hold — 계좌마다 [{acct, avg, qty}],
+//   합산 평균 = holdingAvg · 누르면 계좌별) · ⋯ 메뉴(menu — 비교 차트·종목 상세) · 매매 = 모든 계좌(깃발 창에 계좌 줄 multiAcct) · noTrade면 「매매 내역」 없음(계좌가 여럿이면 섞이지 않게).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check } from 'lucide-react';
+import { ChevronLeft, ChevronDown, ChevronUp, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check, MoreHorizontal } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates } from '../watchlistChart';
+import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf } from '../mobileView';
 import { useMobileChartMa } from '../hooks/useMobileView';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
@@ -39,6 +41,7 @@ const candleCache = new Map();   // `${market}:${code}` → { at, data } — 메
 const FMT_INT = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
 const FMT_USD = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const FMT_PCT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const FMT_QTY = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
 const RESET = { border: 0, margin: 0, padding: 0, background: 'none', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' };
 const ELLIPSIS = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
@@ -97,7 +100,7 @@ function AxisTag({ x, y, lines, bg, fg = '#ffffff' }) {
   );
 }
 
-export default function MobileStockChart({ code, name, market, avg, price, chg, trades, C, onClose, acct, hideAmounts, backRef }) {
+export default function MobileStockChart({ code, name, market, avg, price, chg, trades, C, onClose, acct, hideAmounts, backRef, sub = '', hold = null, menu = null, multiAcct = false, noTrade = false }) {
   const key = `${market}:${code}`;
   const [unit, setUnit] = useState('day');
   const [feed, setFeed] = useState(() => { const hit = candleCache.get(key); return hit && Date.now() - hit.at < CACHE_MS ? hit.data : undefined; });
@@ -109,6 +112,8 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const [maOpen, setMaOpen] = useState(false);
   const [trade, setTrade] = useState(null);   // 매매 내역 창 — { m(누른 깃발) } · MobileTradeSheet
   const [ma, setMa] = useMobileChartMa();
+  const [holdOpen, setHoldOpen] = useState(false);   // 「내 보유」 계좌별 펼침(관심종목에서 열 때)
+  const [menuOpen, setMenuOpen] = useState(false);   // ⋯ 메뉴(관심종목에서 열 때)
   const [size, setSize] = useState({ w: 0, h: 0 });
   const boxRef = useRef(null);
   const daily = feed ? feed.rows : feed;   // undefined = 받는 중 · null = 못 받음
@@ -137,6 +142,12 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
     return () => ro.disconnect();
   }, []);
   useEffect(() => { setView({ count: VIEW0, end: null }); setPop(null); setCross(null); }, [unit]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const key = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [menuOpen]);
 
   const candles = useMemo(() => groupCandles(daily || [], unit), [daily, unit]);
   const closeOnly = useMemo(() => !!daily && daily.length > 0 && daily.every(candleCloseOnly), [daily]);
@@ -159,9 +170,9 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)
   useEffect(() => {
     if (!backRef) return undefined;
-    backRef.current = () => { if (trade) { setTrade(null); return true; } return false; };
+    backRef.current = () => { if (trade) { setTrade(null); return true; } if (menuOpen) { setMenuOpen(false); return true; } return false; };
     return () => { backRef.current = null; };
-  }, [backRef, trade]);
+  }, [backRef, trade, menuOpen]);
   const n = candles.length;
   const count = clampCount(view.count, n);
   const end = view.end == null ? n : clampEnd(view.end, count, n);
@@ -174,6 +185,9 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const atEnd = end >= n;
   const ref = chartRefPrice(candles, end, cur);
   const tone = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
+  // 「내 보유」(관심종목에서 열 때) — 계좌마다 PC 표의 구매단가(buildHoldings) · 합산 = holdingAvg(관심종목 미니차트와 같은 함수) · 손익 = (현재가 − 평균) × 수량
+  const holdList = useMemo(() => (Array.isArray(hold) ? hold.filter((h) => h && h.avg > 0 && h.qty > 0) : []), [hold]);
+  const holdSum = useMemo(() => holdingAvg(holdList), [holdList]);
 
   // ── 그림 좌표 ──
   const W = size.w, H = size.h, plotW = Math.max(0, W - AX);
@@ -323,6 +337,15 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const labelStep = Math.max(1, Math.ceil(66 / Math.max(sw, 0.1)));
   const g = geom;
   const sPct = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${FMT_PCT.format(v)}%`);
+  const won = market === 'kr' ? '원' : '';
+  const unitWord = market === 'fund' ? '좌' : '주';
+  const qtyText = (q) => (hideAmounts ? '••••' : FMT_QTY.format(q));
+  const plText = (v) => (hideAmounts ? '••••••' : `${v > 0 ? '+' : v < 0 ? '-' : ''}${market === 'us' ? `$${FMT_USD.format(Math.abs(v))}` : `${FMT_INT.format(Math.round(Math.abs(v)))}원`}`);
+  const rateOf = (a) => (cur > 0 && a > 0 ? (cur / a - 1) * 100 : null);
+  const holdPct = holdSum ? rateOf(holdSum.avg) : null;
+  const holdPl = holdSum && cur > 0 && market !== 'fund' ? (cur - holdSum.avg) * holdSum.qty : null;   // 펀드는 좌·기준가 단위가 달라 금액 손익을 내지 않는다
+  const chgOk = chg != null && Number.isFinite(chg);
+  const multiHold = holdList.length > 1;
   const tagV = atEnd ? cur : ref;
   const tagChg = atEnd ? chg : candleChange(candles, end - 1);
   let avgY = null, priceY = null;
@@ -356,13 +379,57 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         <button type="button" aria-label="뒤로" title="뒤로" onClick={onClose} style={{ ...RESET, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ChevronLeft size={26} /></button>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span style={{ fontSize: 16, fontWeight: 700, ...ELLIPSIS }}>{name}</span>
-          {price > 0 && (
+          {sub ? <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{sub}</span> : price > 0 && (
             <span style={{ fontSize: 13.5, fontWeight: 600, color: tone(chg) }}>
-              {px(price)}{market === 'kr' ? '원' : ''}{chg != null && Number.isFinite(chg) ? ` ${chg > 0 ? '+' : ''}${FMT_PCT.format(chg)}%` : ''}
+              {px(price)}{won}{chgOk ? ` ${chg > 0 ? '+' : ''}${FMT_PCT.format(chg)}%` : ''}
             </span>
           )}
         </div>
+        {Array.isArray(menu) && menu.length > 0 && (
+          <button type="button" aria-label="더보기" title="더보기" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => { setMenuOpen((v) => !v); setPop(null); }}
+            style={{ ...RESET, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><MoreHorizontal size={22} /></button>
+        )}
       </div>
+
+      {/* 관심종목에서 열 때(시안 A) — 큰 현재가 · 「내 보유」 칸 */}
+      {sub && price > 0 && (
+        <div data-watch-price style={{ flex: 'none', display: 'flex', alignItems: 'baseline', gap: 8, padding: '10px 16px 6px', minWidth: 0 }}>
+          <span style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.5px', ...ELLIPSIS }}>{px(price)}{won}</span>
+          {chgOk && <span style={{ flex: 'none', fontSize: 15, fontWeight: 700, color: tone(chg) }}>{chg > 0 ? '▲ ' : chg < 0 ? '▼ ' : ''}{FMT_PCT.format(Math.abs(chg))}%</span>}
+          {chgOk && <span style={{ flex: 'none', fontSize: 12.5, color: C.sub }}>전일 대비</span>}
+        </div>
+      )}
+      {sub && holdSum && (() => {
+        const Tag = multiHold ? 'button' : 'div';
+        return (
+          <Tag data-watch-hold {...(multiHold ? { type: 'button', 'aria-expanded': holdOpen, onClick: () => setHoldOpen((v) => !v) } : {})}
+            style={{ ...RESET, cursor: multiHold ? 'pointer' : 'default', flex: 'none', display: 'block', margin: '2px 12px 8px', padding: '10px 14px', borderRadius: 14, background: C.card, border: `1px solid ${C.line}`, textAlign: 'left' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: C.sub }}>
+              <span style={{ flex: 1, minWidth: 0, ...ELLIPSIS }}>{`내 보유${multiHold ? ` · ${holdList.length}계좌` : ''} ${qtyText(holdSum.qty)}${unitWord}`}</span>
+              {multiHold && <span style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 2 }}>계좌별{holdOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</span>}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4, minWidth: 0 }}>
+              <span style={{ fontSize: 15, fontWeight: 700, ...ELLIPSIS }}>평균 {px(holdSum.avg)}{won}</span>
+              {holdPct != null && <span style={{ flex: 'none', fontSize: 14, fontWeight: 600, color: tone(holdPct) }}>{sPct(holdPct)}</span>}
+              {holdPl != null && <span style={{ flex: 'none', marginLeft: 'auto', fontSize: 15, fontWeight: 700, color: hideAmounts ? C.text : tone(holdPl) }}>{plText(holdPl)}</span>}
+            </div>
+            {multiHold && holdOpen && (
+              <div style={{ marginTop: 8, paddingTop: 4, borderTop: `1px solid ${C.line}` }}>
+                {holdList.map((h, i) => {
+                  const r = rateOf(h.avg);
+                  return (
+                    <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr) auto', gap: 8, alignItems: 'baseline', padding: '5px 0', fontSize: 13 }}>
+                      <span style={{ ...ELLIPSIS }}>{h.acct} <span style={{ color: C.sub }}>{qtyText(h.qty)}{unitWord}</span></span>
+                      <span style={{ textAlign: 'right', color: C.sub, ...ELLIPSIS }}>{px(h.avg)}{won}</span>
+                      <span style={{ textAlign: 'right', fontWeight: 600, color: r == null ? C.sub : tone(r) }}>{r == null ? '-' : sPct(r)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Tag>
+        );
+      })()}
 
       <div style={{ height: 44, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '0 8px 0 14px', borderBottom: `1px solid ${C.line}` }}>
         {avg > 0 ? (
@@ -539,7 +606,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <button type="button" aria-label="축소" title="축소" onClick={() => zoom(1.5)} style={roundBtn}><Minus size={20} /></button>
               <button type="button" aria-label={showMarks ? '매수·매도 숨기기' : '매수·매도 보기'} title={showMarks ? '매수·매도 숨기기' : '매수·매도 보기'} aria-pressed={showMarks} onClick={() => { setShowMarks((v) => !v); setPop(null); }}
                 style={{ ...roundBtn, color: showMarks ? C.text : C.sub, opacity: showMarks ? 1 : 0.55 }}><Flag size={19} /></button>
-              {marksAll.length > 0 && (
+              {marksAll.length > 0 && !noTrade && (
                 <button type="button" aria-label="매매 내역" title="매매 내역" onClick={() => { setTrade({ m: null }); setPop(null); }} style={roundBtn}><List size={19} /></button>
               )}
             </div>
@@ -579,7 +646,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             })}
           </div>
         )}
-        {pop && <TradeMarkPop pop={pop} onClose={() => setPop(null)} acct={false} onQty={(m) => { setTrade({ m }); setPop(null); }} />}
+        {pop && <TradeMarkPop pop={pop} onClose={() => setPop(null)} acct={!!multiAcct} onQty={noTrade ? null : (m) => { setTrade({ m }); setPop(null); }} />}
       </div>
 
       <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '10px 14px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${C.line}` }}>
@@ -590,6 +657,17 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         </div>
       </div>
       {maOpen && <MaSheet lines={ma} setLines={setMa} C={C} onClose={() => setMaOpen(false)} />}
+      {menuOpen && Array.isArray(menu) && (
+        <div onClick={() => setMenuOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 35 }}>
+          <div role="menu" aria-label="더보기" onClick={(e) => e.stopPropagation()}
+            style={{ position: 'absolute', top: 50, right: 8, minWidth: 160, padding: '6px 0', borderRadius: 12, background: C.sheet, border: `1px solid ${C.line2}`, boxShadow: '0 8px 24px rgba(0,0,0,0.3)' }}>
+            {menu.map((m) => (
+              <button key={m.label} type="button" role="menuitem" onClick={() => { setMenuOpen(false); m.onClick?.(); }}
+                style={{ ...RESET, display: 'block', width: '100%', textAlign: 'left', padding: '12px 18px', fontSize: 15 }}>{m.label}</button>
+            ))}
+          </div>
+        </div>
+      )}
       {trade && tradeView && (
         <MobileTradeSheet C={C} name={name} acctName={acct && acct.name ? String(acct.name) : ''} market={market} view={tradeView} focus={tradeFocus}
           hideAmounts={hideAmounts} onClose={() => setTrade(null)} />

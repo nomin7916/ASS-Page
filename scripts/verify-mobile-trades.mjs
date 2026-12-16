@@ -300,8 +300,8 @@ ok('#MT21 종목 차트 = 이 계좌 과표 계산기(taxCalcStocks · buildTaxS
   && /row = st \? buildTaxStockRows\(acct, \[st\], \[\]\)\[0\] \|\| null : null;/.test(MSC)
   && /const mk = tradeMarksFor\(trades, code, market\);/.test(MSC) && /return mobileTradeView\(row, mk, price, daily, markLedgerStart\(acct, code, mk\)\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
 ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = 창 먼저(backRef)',
-  /onQty=\{\(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
-  && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \} return false; \};/.test(MSC)
+  /onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
+  && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \} if \(menuOpen\) \{ setMenuOpen\(false\); return true; \} return false; \};/.test(MSC)
   && /export function TradeMarkPop\(\{ pop, onClose, acct = true, onQty = null \}\)/.test(TM) && /onClick=\{\(\) => onQty\(m\)\}/.test(TM));
 ok('#MT23 매매 내역 창 = 보여 주기만(서버·저장 없음) · 금액 가리기는 MASK',
   !/fetch\(|localStorage|sessionStorage|saveDriveFile/.test(SH) && /hideAmounts/.test(SH) && /MASK/.test(SH) && /import \{ MASK \} from '\.\.\/mobileView';/.test(SH)
@@ -314,7 +314,7 @@ ok('#MT47 휴대폰 매매 내역 창 — 줄마다 평균단가(avgAfter) · �
   && /const top = sum\.realized != null/.test(SH));
 ok('#MT48 휴대폰 종목 차트 — 매매가 있으면 「매매 내역」 단추(깃발 없이 바로 창)',
   /const marksAll = useMemo\(\(\) => tradeMarksFor\(trades, code, market\), \[trades, code, market\]\);/.test(MSC)
-  && /marksAll\.length > 0 && \(/.test(MSC) && /aria-label="매매 내역"[^>]*onClick=\{\(\) => \{ setTrade\(\{ m: null \}\); setPop\(null\); \}\}/.test(MSC));
+  && /marksAll\.length > 0 && !noTrade && \(/.test(MSC) && /aria-label="매매 내역"[^>]*onClick=\{\(\) => \{ setTrade\(\{ m: null \}\); setPop\(null\); \}\}/.test(MSC));
 ok('#MT49 PC 해외 계좌 분배금 현황 「매매 계산」 탭 = OverseasTradeLedger(markLedgerStocks · buildTradeMarks — 휴대폰과 같은 함수)',
   /import OverseasTradeLedger from '\.\/OverseasTradeLedger';/.test(DST)
   && /const tradeTabOn = !compact && nonGoldPortfolios\.length === 1 && nonGoldPortfolios\[0\]\?\.accountType === 'overseas';/.test(DST)

@@ -3,6 +3,7 @@
 // ⚠️ PC 화면(App 본문)은 그대로 마운트된 채 이 덮개(z=MOBILE_Z) 아래에 있다 — 저장·시세·기록 효과가 PC와 똑같이 돈다.
 //    여기서는 같은 App 상태(통합 대시보드 ↔ 활성 계좌)와 같은 핸들러만 부른다. 숫자 계산 금지(src/mobileView.ts 머리말).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronDown, ChevronUp, Camera, MoreHorizontal, Eye, EyeOff, Info, Check, RefreshCw, Monitor, LogOut, CandlestickChart } from 'lucide-react';
 import { PASTE_PHOTO_ACCEPT } from '../taxCalcPaste';
 import { platformOf } from '../brokerApps';
@@ -15,6 +16,7 @@ import {
 import { rebalCashSummary } from '../rebalPreview';
 import { cleanNum } from '../utils';
 import { detectMarket } from '../watchlistQuote';
+import { holdingsFor, holdingAvg, tradeMarksFor } from '../watchlistChart';
 import MobileStockChart from './MobileStockChart';
 import MobileReturnChart from './MobileReturnChart';
 import MobileDividend from './MobileDividend';
@@ -33,6 +35,8 @@ const ICON_BTN = { ...RESET, flex: 'none', width: 44, height: 44, display: 'flex
 const ELLIPSIS = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 // 계좌 화면 둥근 단추(수익률 · 분배금 · 매매내역 · 관심종목) — 넷이어도 좁은 휴대폰에서 한 줄(칸이 줄어든다)
 const ACCT_BTN = (C) => ({ ...RESET, flex: '0 1 88px', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' });
+// 관심종목에서 연 종목 차트(시안 A) — 관심종목 칸(App, z 1050) 위에 body로 띄운다
+const WATCH_CHART_Z = 1060;
 const ACCT_ICON = (C) => ({ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' });
 
 // 계좌 「수익률」(사용자 요청 2026-12-15) — 행은 App이 PC 계좌 차트와 같은 함수(buildAcctChart)로 만든다(get). 화면을 열 때 한 번만 부른다(무겁다).
@@ -67,6 +71,7 @@ export default function MobileView({
   rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
   div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
+  watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -118,9 +123,20 @@ export default function MobileView({
   const watchPushedRef = useRef(false);   // 관심종목(App WatchlistPopup — 휴대폰은 화면 가득)이 쌓은 기록 한 칸 — 뒤로 가기 = 관심종목 닫기
   const closeWatchRef = useRef(null);
   closeWatchRef.current = onCloseWatchlist;
+  const wchPushedRef = useRef(false);     // 관심종목에서 연 종목 차트(시안 A)가 쌓은 기록 한 칸 — 뒤로 가기 = 창 → 차트 → 관심종목
+  const wchBackRef = useRef(null);
+  const closeWchRef = useRef(null);
+  closeWchRef.current = onCloseWatchChart;
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) { ignorePopRef.current = false; return; }
+      if (wchPushedRef.current) {
+        if (wchBackRef.current?.()) {
+          try { window.history.pushState(window.history.state, ''); } catch { wchPushedRef.current = false; }
+          return;
+        }
+        wchPushedRef.current = false; closeWchRef.current?.(); return;
+      }
       if (watchPushedRef.current) { watchPushedRef.current = false; closeWatchRef.current?.(); return; }
       if (chartPushedRef.current) {
         if (chartBackRef.current?.()) {
@@ -238,13 +254,34 @@ export default function MobileView({
       try { window.history.pushState(window.history.state, ''); watchPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
     }
   };
+  // 관심종목 → 종목 차트(시안 A — 사용자 확정 2026-12-16): 차트를 열면 기록 한 칸 · 닫으면(‹·창 닫힘) 그 칸을 거둔다.
+  //    관심종목과 차트가 한꺼번에 닫히면 두 칸을 한 번에(go(-2) = popstate 한 번 — 따로 두 번 돌리면 두 번째가 계좌 화면까지 되돌린다).
+  const wchOn = !!(watchOpen && watchChart);
   useEffect(() => {
-    if (!watchOpen && watchPushedRef.current) {
-      watchPushedRef.current = false;
+    let n = 0;
+    if (!wchOn && wchPushedRef.current) { wchPushedRef.current = false; n++; }
+    if (!watchOpen && watchPushedRef.current) { watchPushedRef.current = false; n++; }
+    if (n) {
       ignorePopRef.current = true;
-      try { window.history.back(); } catch { ignorePopRef.current = false; }
+      try { window.history.go(-n); } catch { ignorePopRef.current = false; }
+    } else if (wchOn && !wchPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); wchPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
     }
-  }, [watchOpen]);
+  }, [watchOpen, wchOn]);
+  // 관심종목 차트의 「내 보유」·평균단가·매매 = PC 관심종목과 같은 watchHoldings·watchTrades(모든 계좌 — buildHoldings·buildTradeMarks) ·
+  //   매매 내역(과표 계산기 행)은 계좌가 하나일 때만(여럿이면 섞이지 않게 noTrade)
+  const wch = wchOn ? watchChart : null;
+  const wchHold = useMemo(() => (wch ? holdingsFor(watchHoldings, wch.code, wch.market) : []), [wch, watchHoldings]);
+  const wchAccts = useMemo(() => {
+    if (!wch) return [];
+    const set = new Set(wchHold.map((h) => h.acct));
+    for (const m of tradeMarksFor(watchTrades, wch.code, wch.market)) set.add(m.acct);
+    return [...set];
+  }, [wch, wchHold, watchTrades]);
+  const wchAcct = useMemo(() => {
+    if (wchAccts.length !== 1) return null;
+    return (portfolios || []).find((p) => p && !p.deletedAt && (typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : '계좌') === wchAccts[0]) || null;
+  }, [wchAccts, portfolios]);
   const chartMarketOf = (r) => {
     if (!r || r.kind !== 'stock' || !r.code || activeAccountType === 'gold' || activeAccountType === 'crypto') return '';
     if (r.usd) return 'us';
@@ -459,6 +496,14 @@ export default function MobileView({
                     <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><circle cx="9" cy="9" r="5.5" /><path d="M15.6 9.6a5.5 5.5 0 1 1-6 6" /><path d="M9 6.8v4.4M7.4 9h3.2" /></svg>
                   </span>
                   <span style={{ fontSize: 15, fontWeight: 500 }}>분배금</span>
+                </button>
+              )}
+              {typeof onOpenWatchlist === 'function' && (
+                <button type="button" aria-haspopup="dialog" data-dash-btn="watch" onClick={openWatch} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                  <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" /></svg>
+                  </span>
+                  <span style={{ fontSize: 15, fontWeight: 500 }}>관심종목</span>
                 </button>
               )}
             </div>
@@ -704,6 +749,19 @@ export default function MobileView({
           </div>
         )}
       </div>
+      {wch && typeof document !== 'undefined' && createPortal(
+        <div data-watch-chart style={{ position: 'fixed', inset: 0, zIndex: WATCH_CHART_Z, display: 'flex', justifyContent: 'center', background: C.bg, color: C.text, fontFamily: FONT, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.2px', WebkitFontSmoothing: 'antialiased', colorScheme: C.scheme, fontSize: 14 }}>
+          <div style={{ position: 'relative', width: '100%', maxWidth: MOBILE_COL_MAX, minWidth: 0 }}>
+            <ErrorBoundary label="종목 차트">
+              <MobileStockChart key={`${wch.market}:${wch.code}`} code={wch.code} name={wch.name} market={wch.market} avg={holdingAvg(wchHold)?.avg || 0} price={wch.price} chg={wch.chg}
+                trades={watchTrades} C={C} onClose={() => onCloseWatchChart?.()} acct={wchAcct} hideAmounts={hideAmounts} backRef={wchBackRef}
+                sub={wch.sub} hold={wchHold} multiAcct={wchAccts.length > 1} noTrade={wchAccts.length > 1}
+                menu={[{ label: '비교 차트', onClick: () => wch.compare?.() }, { label: '종목 상세', onClick: () => wch.detail?.() }]} />
+            </ErrorBoundary>
+          </div>
+        </div>,
+        document.body,
+      )}
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
           trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} />

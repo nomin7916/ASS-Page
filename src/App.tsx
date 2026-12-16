@@ -651,6 +651,9 @@ export default function App() {
   const [showCashTransfer, setShowCashTransfer] = useState(false);
   const [calendarMemos, setCalendarMemos] = useState<Record<string, any[]>>({});
   const [showWatchlist, setShowWatchlist] = useState(false);
+  // 휴대폰 관심종목에서 누른 종목(시안 A — 사용자 확정 2026-12-16) → MobileView가 보유종목 차트와 같은 MobileStockChart로 띄운다 · 관심종목을 닫으면 같이 닫힘
+  const [watchChart, setWatchChart] = useState(null);
+  useEffect(() => { if (!(showWatchlist && mobile.active)) setWatchChart(null); }, [showWatchlist, mobile.active]);
   const [watchlistGroups, setWatchlistGroups] = useState<any[]>([]);
   // 관심종목 보기 상태(조회 기간 · 직접 선택 시작/종료일 · 등락율 정렬) — 사용자가 마지막으로 고른 상태.
   // chartPrefs.watchlistView로 Drive 저장(영속화 5지점 — state 리터럴·chartPrefsUpdatedAt deps·
@@ -6149,6 +6152,10 @@ export default function App() {
             watchOpen={showWatchlist}
             onOpenWatchlist={() => setShowWatchlist(true)}
             onCloseWatchlist={() => setShowWatchlist(false)}
+            watchChart={showWatchlist ? watchChart : null}
+            onCloseWatchChart={() => setWatchChart(null)}
+            watchHoldings={watchHoldings}
+            watchTrades={watchTrades}
           />
         </ErrorBoundary>
       )}
@@ -6255,6 +6262,7 @@ export default function App() {
         onOpenWindow={openWatchlistWindow}
         holdings={watchHoldings}
         trades={watchTrades}
+        onOpenChart={mobile.active ? setWatchChart : null}
         readOnly={!!adminViewingAs}
         notice={
           adminViewingAs ? '관리자 접속 중이라 읽기 전용입니다.'
