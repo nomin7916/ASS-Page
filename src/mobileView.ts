@@ -355,6 +355,19 @@ export function mobileHoldingRows(calcPortfolio: any[], accountType: string) {
   return { rows, depositEval, depositUsd, depositKrw, holdInvest, holdEval, today, hasChange };
 }
 
+// 계좌 잔고 줄 밀어서 지우기(사용자 요청 2026-12-17 — 다 판 종목을 수량 0으로 바꾼 뒤 그 줄을 오른쪽 → 왼쪽으로 밀면 「삭제」):
+//   수량이 0인 주식 줄만(보유 중인 종목·펀드·예적금·현금 줄은 밀리지 않는다 — 잘못 밀어 지우지 않게).
+//   지우기는 PC 종목 표와 같은 handleDeleteStock(확인 창 → 계좌 portfolio에서 그 행 삭제 → Drive 저장) 하나.
+export function swipeDeletable(row: any): boolean {
+  return !!row && row.kind === 'stock' && !(num(row.qty) > 0);
+}
+// 민 거리(px, 왼쪽이 음수) → 줄이 멈출 자리: 삭제 단추 폭의 절반 넘게 밀면 열림, 아니면 닫힘.
+export const SWIPE_DEL_W = 88;
+export function swipeSettle(dx: number, wasOpen: boolean): boolean {
+  const pos = (wasOpen ? -SWIPE_DEL_W : 0) + (Number(dx) || 0);
+  return pos < -SWIPE_DEL_W / 2;
+}
+
 export type MobileRebalRow = {
   id: string; code: string; name: string; fixed: boolean;
   qty: number; expQty: number; move: number; unit: string; expEval: number; usd: boolean;

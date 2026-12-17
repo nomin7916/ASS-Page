@@ -11,7 +11,7 @@ import {
   MOBILE_THEMES, MOBILE_THEME_OPTIONS, MOBILE_HTML_CLASS, MOBILE_Z, MOBILE_COL_MAX, MASK,
   badgeOf, fmtWon, fmtSigned, fmtPct, fmtUsd, fmtQty, toneOf,
   mobileAccountList, mobileHoldingRows, holdingAccountNames, mobileMergedHoldings, todayOf, shortDate,
-  mobileRebalRows, rebalModeLabel,
+  mobileRebalRows, rebalModeLabel, swipeDeletable, swipeSettle, SWIPE_DEL_W,
 } from '../mobileView';
 import { rebalCashSummary } from '../rebalPreview';
 import { cleanNum } from '../utils';
@@ -68,7 +68,7 @@ export default function MobileView({
   showDashboard, activePortfolioId, activeTitle, activeTotals, activeAccountType,
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
-  rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct,
+  rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct, onDeleteItem = null,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
   div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
   watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null,
@@ -78,6 +78,41 @@ export default function MobileView({
   const [tab, setTab] = useState('accounts');
   const [more, setMore] = useState(false);
   const [openRow, setOpenRow] = useState('');
+  // 수량 0인 종목 줄 밀어서 지우기(사용자 요청 2026-12-17 — src/mobileView.ts swipeDeletable): 열린 줄 id · 끄는 중의 거리
+  const [swOpen, setSwOpen] = useState('');
+  const [swDrag, setSwDrag] = useState(null);   // { id, dx }
+  const swRef = useRef(null);   // { id, x0, y0, dir: ''|'h'|'v', dx, pid }
+  const swClickBlock = useRef(0);
+  const swDown = (e, r) => {
+    if (!onDeleteItem || !swipeDeletable(r) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    swRef.current = { id: r.id, x0: e.clientX, y0: e.clientY, dir: '', dx: 0, pid: e.pointerId };
+  };
+  const swMove = (e) => {
+    const g = swRef.current;
+    if (!g || g.pid !== e.pointerId) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.dir) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      g.dir = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+      if (g.dir === 'h') { try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }
+    }
+    if (g.dir !== 'h') return;
+    g.dx = dx;
+    setSwDrag({ id: g.id, dx });
+  };
+  const swUp = (e) => {
+    const g = swRef.current;
+    if (!g || g.pid !== e.pointerId) return;
+    swRef.current = null;
+    if (g.dir !== 'h') return;
+    swClickBlock.current = Date.now();
+    setSwDrag(null);
+    setSwOpen(swipeSettle(g.dx, swOpen === g.id) ? g.id : '');
+  };
+  const swDelete = async (r) => {
+    setSwOpen('');
+    if (activePortfolioId) await onDeleteItem?.(activePortfolioId, r.id);
+  };
   const [chartId, setChartId] = useState('');   // 종목 차트 화면(잔고 줄 id) — MobileStockChart
   const [retOpen, setRetOpen] = useState(false);   // 대시보드 「투자수익」 화면 — MobileReturnChart
   const [divOpen, setDivOpen] = useState(false);   // 대시보드 「분배금」 화면 — MobileDividend(관리자·feature3만 — App이 div를 넘길 때만)
@@ -685,9 +720,25 @@ export default function MobileView({
 
               {(detail?.rows || []).map(r => {
                 const open = openRow === r.id;
+                const canSw = !!onDeleteItem && swipeDeletable(r);
+                const swX = !canSw ? 0 : swDrag && swDrag.id === r.id
+                  ? Math.max(-SWIPE_DEL_W * 1.4, Math.min(0, (swOpen === r.id ? -SWIPE_DEL_W : 0) + swDrag.dx))
+                  : (swOpen === r.id ? -SWIPE_DEL_W : 0);
                 return (
-                  <div key={r.id} style={{ borderBottom: `1px solid ${C.line}` }}>
-                    <button type="button" aria-expanded={open} onClick={() => setOpenRow(open ? '' : r.id)} style={{ ...RESET, width: '100%', display: 'grid', gridTemplateColumns: GRID, alignItems: 'stretch', background: open ? C.head : 'transparent', color: C.text, textAlign: 'right' }}>
+                  <div key={r.id} data-hold-row={r.id} style={{ borderBottom: `1px solid ${C.line}` }}>
+                    <div style={{ position: 'relative', overflow: 'hidden' }}>
+                    {canSw && (
+                      <button type="button" data-swipe-del={r.id} aria-label={`${r.name} 삭제`} tabIndex={swOpen === r.id ? 0 : -1} onClick={() => swDelete(r)}
+                        style={{ ...RESET, position: 'absolute', top: 0, right: 0, bottom: 0, width: SWIPE_DEL_W, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#e5484d', color: '#fff', fontSize: 15, fontWeight: 700 }}>삭제</button>
+                    )}
+                    <button type="button" aria-expanded={open}
+                      onPointerDown={canSw ? (e) => swDown(e, r) : undefined} onPointerMove={canSw ? swMove : undefined} onPointerUp={canSw ? swUp : undefined} onPointerCancel={canSw ? swUp : undefined}
+                      onClick={() => {
+                        if (Date.now() - swClickBlock.current < 400) return;
+                        if (swOpen) { setSwOpen(''); return; }
+                        setOpenRow(open ? '' : r.id);
+                      }}
+                      style={{ ...RESET, position: 'relative', width: '100%', display: 'grid', gridTemplateColumns: GRID, alignItems: 'stretch', background: open ? C.head : C.bg, color: C.text, textAlign: 'right', touchAction: canSw ? 'pan-y' : undefined, transform: swX ? `translateX(${swX}px)` : undefined, transition: swDrag && swDrag.id === r.id ? 'none' : 'transform .2s ease' }}>
                       <span style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, padding: '12px 8px 12px 16px', textAlign: 'left', borderRight: `1px solid ${C.line}`, minWidth: 0 }}>
                         <span style={{ fontSize: 15, fontWeight: 600, ...ELLIPSIS }}>{r.name}</span>
                         <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{qtyLine(r)}</span>
@@ -705,6 +756,7 @@ export default function MobileView({
                         <span style={ELLIPSIS}>{priceText(r, r.avg)}</span>
                       </span>
                     </button>
+                    </div>
                     {open && (
                       <div style={{ padding: '4px 16px 14px', background: C.head, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5 }}>
                         <span style={{ fontSize: 15, fontWeight: 600 }}>{r.name}</span>

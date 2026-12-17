@@ -120,6 +120,14 @@ if (M) {
   const stalePp = { ...noPp, purchasePrice: 28460, investAmount: 10409848, quantity: 300 };
   ok('#H9 평균단가 = PC 구매단가(국내 = 투자금액 ÷ 수량 반올림 · purchasePrice 무시)', M.mobileHoldingRows([noPp], 'isa').rows[0].avg === 103920 && M.mobileHoldingRows([stalePp], 'isa').rows[0].avg === Math.round(10409848 / 300));
   ok('#H10 해외 평균단가 = 저장된 달러 단가', M.mobileHoldingRows([{ ...noPp, purchasePrice: 182.4, quantity: 20, investAmount: 5052480 }], 'overseas').rows[0].avg === 182.4);
+  // 수량 0인 종목 줄 밀어서 지우기(사용자 요청 2026-12-17)
+  ok('#SW1 수량 0인 주식 줄만 밀어서 지울 수 있다', M.swipeDeletable({ kind: 'stock', qty: 0 }) && !M.swipeDeletable({ kind: 'stock', qty: 64 }) && !M.swipeDeletable({ kind: 'fund', qty: 0 }) && !M.swipeDeletable({ kind: 'cash', qty: 0 }) && !M.swipeDeletable(null));
+  ok('#SW2 절반 넘게 밀면 열림 · 덜 밀거나 오른쪽으로 밀면 닫힘', M.swipeSettle(-60, false) && !M.swipeSettle(-30, false) && !M.swipeSettle(60, true) && M.swipeSettle(-10, true));
+  {
+    const mvSw = read('src/components/MobileView.tsx').replace(/\r\n/g, '\n');
+    const appSw = read('src/App.tsx').replace(/\r\n/g, '\n');
+    ok('#SW3 삭제 단추 → onDeleteItem(활성 계좌) → App handleDeleteStock(PC와 같은 확인 창·삭제)', /data-swipe-del/.test(mvSw) && /onDeleteItem\?\.\(activePortfolioId, r\.id\)/.test(mvSw) && /swipeDeletable, swipeSettle, SWIPE_DEL_W/.test(mvSw) && /onDeleteItem=\{\(pid, id\) => \(pid === activePortfolioId \? handleDeleteStock\(id\) : null\)\}/.test(appSw));
+  }
   // 해외 예수금 = 달러 예수금(달러 그대로) · 원화 예수금(있을 때만) — 원화로 바꿔 더하지 않는다(사용자 확정 2026-12-04 — 사진: $1,533.66 · 10원)
   const fxDep = { id: 7, type: 'deposit', depositAmount: 1533.66, depositAmountKrw: 10, evalAmount: 1533.66 * 1315.18 + 10, investAmount: 1533.66 * 1315.18 + 10 };
   const od = M.mobileHoldingRows([calc[0], fxDep], 'overseas');
