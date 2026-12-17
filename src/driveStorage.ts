@@ -39,6 +39,7 @@ export const DRIVE_FILES = {
   RATE_HIST_KR:      'rate_hist_kr.json',
   RATE_HIST_BR:      'rate_hist_br.json',
   RATE_HIST_MISC:    'rate_hist_misc.json',
+  SYNC_SHADOW:       'sync_shadow.json',             // 여러 기기 동시 사용 ②-b 그림자 실행 기록(관리자만 — 자리 이름·개수·시간뿐, 값 없음) — 버전 백업 없음 · STATE에 넣지 않는다
 };
 
 // 동시 호출 중복 방지 — 이메일 기준 캐시 (토큰 교체 시에도 폴더 중복 생성 방지)
@@ -510,6 +511,69 @@ export async function loadDriveFile(
     throw new Error(`[Drive] 파일 읽기 실패 ${res.status}: ${err?.error?.message || res.statusText}`);
   }
   return await res.json();
+}
+
+// ── 여러 기기 동시 사용 ②-b(그림자 실행) — 서명(md5Checksum·headRevisionId)을 보는 확인·읽기·쓰기 ──
+// ⚠️ saveDriveFile·loadDriveFile(옛 저장·받기 길)은 그대로 둔다. 아래 셋에는 지우는 동작이 없다.
+export type DriveSig = { id: string; md5: string; rev: string; modifiedTime: string; size: number };
+const SIG_FIELDS = 'id,md5Checksum,headRevisionId,modifiedTime,size,trashed';
+const sigOf = (d: any): DriveSig => ({
+  id: String(d?.id || ''),
+  md5: String(d?.md5Checksum || ''),
+  rev: String(d?.headRevisionId || ''),
+  modifiedTime: String(d?.modifiedTime || ''),
+  size: Number(d?.size) || 0,
+});
+
+// 파일의 지금 서명(내용은 받지 않는다). fileId를 알면 검색 없이 그 파일만 본다 — 없거나 휴지통이면 null
+export async function driveFileStat(token: string, folderId: string, fileName: string, fileId = ''): Promise<DriveSig | null> {
+  const id = fileId || (await findFileId(token, folderId, fileName));
+  if (!id) return null;
+  const res = await fetch(`${DRIVE_API}/files/${id}?fields=${SIG_FIELDS}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`[Drive] 파일 확인 실패 ${res.status}`);
+  const d = await res.json();
+  return d?.trashed ? null : sigOf(d);
+}
+
+// 파일 내용을 글자 그대로(JSON으로 풀지 않는다)
+export async function driveFileText(token: string, fileId: string): Promise<string> {
+  const res = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`[Drive] 파일 읽기 실패 ${res.status}`);
+  return await res.text();
+}
+
+// JSON 저장 + 올린 직후의 서명을 돌려준다(saveDriveFile과 같은 루트 가드를 지난다)
+export async function saveDriveFileSig(token: string, folderId: string, fileName: string, data: unknown, fileId = ''): Promise<DriveSig> {
+  _assertNotRootFolder(folderId, fileName);
+  const id = fileId || (await findFileId(token, folderId, fileName));
+  const boundary = 'drive_boundary_xyz';
+  const meta = id ? { name: fileName, mimeType: 'application/json' } : { name: fileName, mimeType: 'application/json', parents: [folderId] };
+  const body = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    JSON.stringify(meta),
+    `--${boundary}`,
+    'Content-Type: application/json',
+    '',
+    JSON.stringify(data),
+    `--${boundary}--`,
+  ].join('\r\n');
+  const res = await fetch(`${UPLOAD_API}/files${id ? '/' + id : ''}?uploadType=multipart&fields=${SIG_FIELDS}`, {
+    method: id ? 'PATCH' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`[Drive] 파일 ${id ? '덮어쓰기' : '생성'}(${fileName}) 실패 ${res.status}: ${(err as any)?.error?.message || res.statusText}`);
+  }
+  return sigOf(await res.json());
 }
 
 // 폴더 안에 그 이름의 파일이 있는가(메타 조회만). 관리자 '계정 이전' 미리보기가 '갱신 가능/건너뜀'을 가르는 데 쓴다.

@@ -44,3 +44,6 @@ export const ADMIN_EMAIL = 'arui114501@gmail.com';
 export const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyfIO3_P3012idLq6Gms9vASO1c-LMD4bbWykL-ns4XFKEBMK_UGHuxBsX1e7f4hr3L1A/exec';
 export const APPROVED_SHEET_ID = '1Fy_LEhXkSNkv1lIihKdoFWu6mopEM00EdpadmTXGeds';
 export const APPROVED_SHEET_NAME = 'approved_users';
+
+// ── 여러 기기 동시 사용(②-b) 스위치 — 'off' | 'shadow' | 'admin' | 'all' (src/syncSwitch.ts) ──
+export const SYNC_MODE = 'shadow';

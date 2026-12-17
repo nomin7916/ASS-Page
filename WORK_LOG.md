@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-12-17 (넷째) — 여러 기기 동시 사용 ②-b 첫 배포: 그림자 실행(저장·받기는 옛 방식 그대로 · 화면·저장 데이터 변화 없음)
+- 사용자 확인: 「다음 진행해」 → ②-b 시작. 첫 배포는 그림자 실행만(엔진을 저장·받기에 연결하는 것은 그림자 기록을 본 뒤 다음 배포).
+- 스위치 `src/config.ts` `SYNC_MODE = 'shadow'` + `src/syncSwitch.ts`(`syncPathFor` — 관리자 본인만 shadow · `?sync=classic`·관리자 접속 중·다른 사용자는 옛 방식).
+- 계산 `src/syncShadow.ts`(작업자 `src/syncShadowWorker.ts` 안에서): 제자리 합치기(first) · Drive ↔ 이 탭 차이(gap) · 앞 내용 → 지금 내용·세 갈래(changed) · 판정 flag(bad = 중단 조건 1). 줄에는 자리 이름(열쇠 `[*]`)·개수·시간만.
+- 차례 `src/syncShadowRun.ts`: 4초 뒤 첫 읽기 · 보일 때만 20초 확인 · 서명이 달라지고 60초 지나면 읽기(세션 12번) · 정착 15초 뒤 차이 한 번 · 실패하면 그 탭만 끝.
+- 연결 `src/hooks/useSyncShadow.ts`(App은 import 한 줄 + 호출 한 곳 — 관문 = 관리자 본인 · `divLinksBootFor`): STATE는 확인·읽기만, 쓰는 파일은 `sync_shadow.json`(최근 60줄) 하나. `src/driveStorage.ts`에 도우미 3개(`driveFileStat`·`driveFileText`·`saveDriveFileSig` — 옛 `saveDriveFile`·`loadDriveFile`은 그대로).
+- 시험: `verify:sync-shadow` 89건(스위치 12 · 줄에 값 없음 12 · 계산 21 · 차례 19 · 소스 대조 25) · 사본에서 35가지로 망가뜨려 전부 잡음 · `verify:state-merge` 164 · `verify:sync-engine` 75 그대로.
+- 올리기 전 확인(명세 §7.2): 저장소 밖 사본에서 `npm install` + `npm run build` 통과(작업자 조각 28KB) · 빌드한 화면을 브라우저로(PC·휴대폰 크기) — 로그인 화면·화면 오류 0 · 빌드한 작업자가 실제 브라우저에서 계산 · 빌드한 훅을 가짜 Drive에 물려 16가지(STATE에 쓰지 않음 · 기록에 값 없음 · 다른 사용자·`?sync=classic`은 요청 0 · 작업자가 안 뜨면 까닭 한 줄 뒤 끝).
+- 배포 직전 사본(결정 E): Drive `되돌리기보관_2026-12-17_10시20분_그림자실행전.json`(1,626,015바이트 · STATE 마지막 저장 07:30 — 사용 중 아님).
+- 되돌리는 법: `SYNC_MODE`를 `'off'`로 → ship. 급하면 그 탭 주소에 `?sync=classic`. STATE에 쓰지 않으므로 데이터를 되돌릴 것은 없다.
+- 다음: `sync_shadow.json`을 읽어 실제 데이터에서 깨끗한지 확인(읽는 법 = 설계 문서 §9) → ②-b 둘째 배포(`admin`).
+
 ## 2026-12-17 (셋째) — 여러 기기 동시 사용 ②-a 저장·받기 순서 모듈(앱이 부르지 않음 · 화면·저장 데이터 변화 없음)
 - 사용자 확인: 「2단계 이어서 하기」 → ②-a 시작.
 - `src/syncEngine.ts`(import = stateMerge뿐 · Drive 읽기·쓰기·시계·번호·화면은 밖에서 넣음): `createSyncEngine(io, host)` → `adopt`·`run({save})`·`resetWrite`·`state`. 한 차례 = 확인(서명) → 같으면 쓰기 / 다르면 받기·합치기·자체 검사·넣기 뒤 다시 확인 · 받기 3번까지 · 한 번에 하나.

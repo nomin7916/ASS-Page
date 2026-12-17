@@ -48,6 +48,7 @@ import { useMobileView } from './hooks/useMobileView';
 import { resolveMobileTheme } from './mobileView';
 import { takeSharedPhotos, withoutShareParam } from './shareTarget';
 import { usePhotoCodeFill } from './hooks/usePhotoCodeFill';
+import { useSyncShadow } from './hooks/useSyncShadow';
 import PortfolioSummaryPanel from './components/PortfolioSummaryPanel';
 import PortfolioStatsPanel from './components/PortfolioStatsPanel';
 import AccountTabBar from './components/AccountTabBar';
@@ -4150,6 +4151,15 @@ export default function App() {
       } catch { ocrJobKeyDoneRef.current = ''; }
     })();
   }, [isRealAdmin, divLinksBootFor, authUser]);
+
+  // ── 여러 기기 동시 사용 ②-b 그림자 실행(hooks/useSyncShadow) — 관리자 본인·이 계정 STATE를 정상으로 읽은 뒤에만 · 저장·받기는 옛 방식 그대로 ──
+  // ⚠️ 위 두 효과와 같은 관문(isRealAdmin · ADMIN_VIEW_EMAIL 아님 · divLinksBootFor) — 빼면 읽기 전 빈 화면 상태를 Drive 것과 견준다.
+  useSyncShadow({
+    ready: isRealAdmin && !ADMIN_VIEW_EMAIL && !!authUser && divLinksBootFor === authUser.email.toLowerCase(),
+    email: authUser ? authUser.email.toLowerCase() : '',
+    settled: histPhase === 'settled',
+    driveTokenRef, driveFolderIdRef, saveStateRef, syncStatusRef, adminViewingAsRef,
+  });
 
   // ── 분배금 링크 공유 ② 설정 시트 → 분배금 사용자(feature3) — 칸별 병합(utils.mergeSharedDividendLinks) ──
   // 결과 seen(dividendLinksSeen)은 STATE에 저장된다 — 다음 접속에서 '관리자가 바꾼 칸'만 골라 덮는 기준이다.
