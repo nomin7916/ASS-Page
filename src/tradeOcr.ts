@@ -935,8 +935,10 @@ export interface OcrTaxBase { date: string; rawDate: string; taxBase: number; co
 type TCol = 'tax' | 'ex' | 'guess' | 'date' | 'other';
 const tcolOf = (t: string): TCol => {
   const s = t.replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, '').replace(/[\s()·:]/g, '');
-  if (/당전.*과표|전일.*과표|배당.*과표/.test(s)) return 'ex';
-  if (/^(과표|과세표준)(기준가격?|기준가)?$/.test(s)) return 'tax';
+  // 배당 과표 = 「전일배당전과표기준가격」(이름에 배당·당전이 있을 때만). ⚠️ 미래에셋 새 과세 화면의 「전일과표기준가격」은 그날의 과표다(사용자 신고 2026-12-17 —
+  //   「전일」만 보고 배당 과표로 읽어 매매 과표가 비고 「배당 과표가 이미 다른 값」만 떴다)
+  if (/당전.*과표|배당.*과표/.test(s)) return 'ex';
+  if (/^(전일)?(과표|과세표준)(기준가격?|기준가)?$/.test(s)) return 'tax';
   if (/^기준가격?$/.test(s)) return 'guess';
   if (/일자|날짜|기준일/.test(s)) return 'date';
   return 'other';
