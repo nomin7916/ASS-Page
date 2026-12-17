@@ -9,7 +9,7 @@
 // 구성 ②  안전 파일(처음 사본·합치기 전 사본·기록) · 실패(검사 실패·깨진 파일·연결 끊김·응답 유실).
 // 구성 ③  무작위 — 기기 3대가 저장 걸음을 마구 섞는다: 빠진 칸 0 · 모든 기기가 Drive와 같음 · 다 맞춘 뒤 다시 쓰지 않음.
 //          기본 300판(게이트가 느려지지 않게) · 깊게: SYNC_ENGINE_ROUNDS=10 npm run verify:sync-engine (3,000판)
-// 구성 ④  소스 대조 — 이 모듈은 파일을 지우지 않고, 시계·번호·Drive를 스스로 부르지 않고, 아직 앱이 부르지 않는다.
+// 구성 ④  소스 대조 — 이 모듈은 파일을 지우지 않고, 시계·번호·Drive를 스스로 부르지 않고, 연결 모듈(src/syncLink.ts)만 부른다.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -961,7 +961,7 @@ console.log('\n[4] 소스 대조');
   ok('#G8 자체 검사를 통과하지 못하면 화면에 넣는 줄까지 가지 않는다', code.indexOf("if (!chk.ok) {") > 0 && code.indexOf("if (!chk.ok) {") < code.indexOf("host.apply(r.merged") && /if \(!chk\.ok\) \{[\s\S]{0,500}?return out;\s*\n\s*\}/.test(code));
   const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => { const p = `${dir}/${n}`; return statSync(join(ROOT, p)).isDirectory() ? walk(p) : [p]; });
   const users = walk('src').concat(walk('api')).filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncEngine.ts').filter((p) => /syncEngine/.test(read(p)));
-  ok('#G9 아직 앱이 부르지 않는다(②-b에서 연결할 때 이 줄을 고친다)', users.length === 0);
+  ok('#G9 이 모듈을 부르는 곳은 연결 모듈(src/syncLink.ts)뿐', users.every((p) => p === 'src/syncLink.ts'));
   const sm = read('src/stateMerge.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   ok('#G10 합치기 모듈은 여전히 import 0', !/^import\s/m.test(sm));
   const pkg = JSON.parse(read('package.json'));

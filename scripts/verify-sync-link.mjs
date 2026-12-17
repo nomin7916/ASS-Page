@@ -1,0 +1,539 @@
+#!/usr/bin/env node
+// 여러 기기 동시 사용 ②-b 둘째 배포 — 저장·받기 순서를 앱에 잇는 자리(src/syncLink.ts) 검증.   실행: npm run verify:sync-link
+//
+// 발단(사용자 요청 2026-12-17): PC와 휴대폰을 같이 쓴다. 저장·받기 순서 모듈(syncEngine.ts)을 앱의 저장 묶음·Drive 도우미에 잇는다.
+//   사용자 조건: 「데이터 오류·저장 기록 문제가 생기고 되돌릴 수 없으면 중단」 · 「사이트가 안 열리거나 못 쓰게 되면 안 된다」
+//   → 새 길에 문제가 생기면 그 탭은 스스로 예전 방식으로 물러선다. 명세 = 저장소 루트 「다기기_동시사용_설계_2026-12.md」 §5·§7.2.
+//
+// 구성 ①  src/syncLink.ts 를 **직접 import**(import = syncEngine.ts·stateMerge.ts뿐) — 가짜 Drive(파일 id·서명)와 가짜 기기(저장 묶음·타이머·벨).
+// 구성 ②  두 기기가 같이 쓰는 장면 · 저장 표시 · 벨 · 스스로 물러서기 · 되풀이 멈춤 · 통째 교체.
+// 구성 ③  무작위 — 기기 3대가 고치기·저장·받기를 마구 섞는다: 모든 기기가 Drive와 같고 빠진 칸이 없다.
+// 구성 ④  소스 대조 — 이 모듈은 파일을 지우지 않고, 시계·번호·Drive·화면을 스스로 부르지 않는다.
+
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+
+let pass = 0, fail = 0;
+const ok = (label, cond) => { if (cond) { pass++; console.log(`  ✓ ${label}`); } else { fail++; console.log(`  ✗ ${label}`); } };
+const T = async (label, fn) => { let r = false; try { r = await fn(); } catch (e) { console.log(`    (오류) ${String((e && e.stack) || e).split('\n').slice(0, 4).join(' | ')}`); } ok(label, r === true); };
+
+let M, E, L;
+try {
+  M = await import(pathToFileURL(join(ROOT, 'src/stateMerge.ts')).href);
+  E = await import(pathToFileURL(join(ROOT, 'src/syncEngine.ts')).href);
+  L = await import(pathToFileURL(join(ROOT, 'src/syncLink.ts')).href);
+} catch (e) {
+  if (e && e.code === 'ERR_UNKNOWN_FILE_EXTENSION') {
+    console.log('  (건너뜀) 이 Node는 .ts 를 직접 읽지 못합니다 — Node 22.18 이상에서 실행하세요');
+    process.exit(0);
+  }
+  throw e;
+}
+const { sameData, syncOf, resetOf, NON_STATE_KEYS, VIEW_PREF_FIELDS } = M;
+const { SAFE_ORIGIN, SAFE_LOG, SAFE_FILES, SYNC_LIMITS } = E;
+const { createSyncLink, snapshotOf, sameSlice, remergeSlice, mixer, sigText, LINK_BRAKE, LINK_OFF, LINK_PAUSED, LINK_TEXT } = L;
+
+const STATE = 'portfolio_state.json';
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const tick = () => new Promise((r) => setImmediate(r));
+const acc = (s, id) => s.portfolios.find((p) => p.id === id);
+const item = (s, aid, iid) => acc(s, aid).portfolio.find((x) => x.id === iid);
+const bundle = (raw) => { const out = { ...raw }; delete out._sync; return out; };
+const unkeep = (k) => { const out = { ...k }; delete out._keep; return out; };
+
+// ── 실제 저장 모양을 줄인 가짜 STATE (값은 전부 지어낸 것) ──
+function mini() {
+  const stock = (id, name, code, extra = {}) => ({ id, type: 'stock', category: '주식', code, name, quantity: 10, purchasePrice: 1000, investAmount: 10000, targetRatio: 10, currentPrice: 1100, changeRate: 1.2, ...extra });
+  const account = (id, name, accountType, portfolio, extra = {}) => ({ id, name, accountType, startDate: '2024-01-02', portfolio, principal: 1000000, history: [{ date: '2026-12-10', evalAmount: 1000000, principal: 1000000, isFixed: true }], depositHistory: [], depositHistory2: [], settings: { mode: 'rebalance', amount: 0 }, holdingSnapshots: [], tradeLog: [], investmentNotes: [], memo: '', ...extra });
+  return {
+    portfolios: [
+      account('A1', '연금계좌', 'pension', [stock('s1', 'KODEX 200', '069500'), stock('s2', 'TIGER 미국S&P500', '360750'), { id: 'c1', type: 'deposit', category: '예수금', name: '예수금', depositAmount: 500000 }]),
+      account('A2', '해외계좌', 'overseas', [stock('u1', 'SCHD', 'SCHD', { investAmountUsd: 2500, investAmount: 0, purchasePrice: 25, quantity: 100 }), { id: 'uc', type: 'deposit', category: '예수금', name: '예수금', depositAmount: 120.5 }]),
+    ],
+    activePortfolioId: 'A1',
+    customLinks: [{ name: '금융', url: 'https://example.com/a' }],
+    chartPrefs: { showKospi: true, showSp500: false, intChartPeriod: '1y', indicatorScales: { gold: 1 } },
+    calendarMemos: {},
+    portfolioUpdatedAt: 1000, chartPrefsUpdatedAt: 1000,
+  };
+}
+
+// ── 가짜 Drive — 파일마다 id·내용(글)·서명. 지우는 동작은 시험만 쓴다(앱 쪽 인터페이스에는 없다) ──
+class Drive {
+  constructor(initial) { this.byName = new Map(); this.n = 0; this.idN = 0; this.log = []; this.versions = []; this.fail = null; if (initial !== undefined) this.put(STATE, initial); }
+  put(name, data) {
+    const cur = this.byName.get(name);
+    const f = cur || { id: `f${++this.idN}`, name };
+    f.text = typeof data === 'string' ? data : JSON.stringify(data);
+    f.n = ++this.n;
+    this.byName.set(name, f);
+    return f;
+  }
+  drop(name) { this.byName.delete(name); }
+  byId(id) { for (const f of this.byName.values()) if (f.id === id) return f; return null; }
+  sig(f) { return { id: f.id, md5: `m${f.n}`, rev: `r${f.n}` }; }
+  get(name) { const f = this.byName.get(name); return f ? JSON.parse(f.text) : null; }
+  state() { return this.get(STATE); }
+  count(re) { return this.log.filter((x) => re.test(x)).length; }
+  api(dev) {
+    const step = async (op) => { await tick(); this.log.push(`${dev} ${op}`); const f = this.fail ? this.fail(dev, op) : null; if (f) throw (f instanceof Error ? f : new Error(f)); };
+    return {
+      stat: async (name, id) => { await step(`stat ${name}`); const f = id ? this.byId(id) : this.byName.get(name); return f ? this.sig(f) : null; },
+      text: async (id) => { await step('text'); const f = this.byId(id); if (!f) throw new Error('[Drive] 파일 읽기 실패 404'); return f.text; },
+      save: async (name, data, id) => {
+        await step(`save ${name}`);
+        if (id && !this.byId(id)) throw new Error(`[Drive] 파일 덮어쓰기(${name}) 실패 404: File not found`);
+        return this.sig(this.put(name, data));
+      },
+      saveVersion: async (at) => { await step('version'); this.versions.push(at); },
+    };
+  }
+}
+
+const keepView = (live, merged) => ({
+  ...merged,
+  activePortfolioId: live.activePortfolioId,
+  ...(live.compStocks !== undefined ? { compStocks: live.compStocks } : {}),
+  chartPrefs: { ...(merged.chartPrefs || {}), ...Object.fromEntries(VIEW_PREF_FIELDS.filter((k) => live.chartPrefs && k in live.chartPrefs).map((k) => [k, live.chartPrefs[k]])) },
+});
+
+// ── 가짜 기기 — 저장 묶음(live = saveStateRef.current 자리)·타이머·벨. 화면에 넣기 = 저장 묶음을 새 객체로 ──
+function mkDev(drive, name, o = {}) {
+  const d = {
+    name, live: null, now: 1_000_000_000, revN: 0, timers: [], bells: [], synced: [], fallbacks: [], gaps: 0, applies: [], results: [], visible: true, idle: 0, prepared: 0,
+    applyImpl: null, liveImpl: null,
+  };
+  d.deps = {
+    stateName: STATE,
+    drive: drive.api(name),
+    dev: name,
+    now: () => d.now,
+    rand: () => `${name}-${++d.revN}`,
+    getLive: () => (d.liveImpl ? d.liveImpl() : d.live),
+    prepare: () => { d.prepared++; if (o.prepare) o.prepare(d); },
+    apply: (merged, live, info) => {
+      d.applies.push({ kind: info.kind, conflicts: info.conflicts.length, liveWas: live });
+      if (d.applyImpl) return d.applyImpl(merged, live, info);
+      d.live = { ...keepView(d.live, merged), stockHistoryMap: d.live.stockHistoryMap };
+    },
+    onSynced: (m) => d.synced.push(m),
+    onGap: () => { d.gaps++; },
+    onResult: (r, x) => d.results.push({ ...r, save: x.save }),
+    notify: (text, type) => d.bells.push({ text, type }),
+    onFallback: (why) => d.fallbacks.push(why),
+    timer: (fn, ms) => { const t = { fn, ms, on: true }; d.timers.push(t); return t; },
+    clearTimer: (t) => { if (t) t.on = false; },
+    visible: () => d.visible,
+    idleMs: () => d.idle,
+    engineOpts: o.engineOpts,
+  };
+  d.link = createSyncLink(d.deps);
+  d.boot = async () => {
+    const f = drive.byName.get(STATE);
+    if (!f) { d.live = o.fresh ? o.fresh() : mini(); d.link.boot(null, null, ''); return; }
+    const sig = sigText(drive.sig(f));
+    d.live = { ...bundle(JSON.parse(f.text)), stockHistoryMap: { x: { '2026-12-01': 1 } } };
+    d.link.boot(f.text, sig, f.id);
+  };
+  // 사용자가 고침 — 저장 묶음은 늘 새 객체(앱의 저장 효과와 같다)
+  d.edit = (fn, stamp = true) => { const next = clone(d.live); fn(next); if (stamp) next.portfolioUpdatedAt = ++d.now; d.live = next; };
+  d.fire = async () => { const live = d.timers.filter((t) => t.on); d.timers = []; for (const t of live) { t.on = false; t.fn(); } await settleAll(); };
+  return d;
+}
+const settleAll = async () => { for (let i = 0; i < 60; i++) await tick(); };
+const dataOf = (s) => snapshotOf(s);
+
+console.log('[1] 한 기기 — 저장·저장 표시·사본');
+await T('#L1 저장 = Drive에 이 탭의 묶음(STATE에 두는 칸만) + 계보 · 결과 ok·wrote · 저장 표시(쓴 묶음의 도장)', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 77; });
+  const r = await a.link.save();
+  const on = drive.state();
+  return r.ok && r.wrote && item(on, 'A1', 's1').quantity === 77 && !!syncOf(on) && syncOf(on).dev === 'pc' && NON_STATE_KEYS.every((k) => k === '_sync' || !(k in on))
+    && a.synced.length === 1 && a.synced[0].pu === a.live.portfolioUpdatedAt && a.synced[0].cu === 1000 && drive.versions.length === 1 && drive.versions[0] === a.live.portfolioUpdatedAt;
+});
+await T('#L2 처음 쓰기 전에 「처음 사본」 한 번(계보 없는 Drive 내용 그대로) — 다시 만들지 않는다 · 안전 파일 이름만 쓴다', async () => {
+  const first = mini();
+  const drive = new Drive(first);
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 5; }); await a.link.save();
+  const origin1 = drive.byName.get(SAFE_ORIGIN).n;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 6; }); await a.link.save();
+  const names = [...drive.byName.keys()].filter((n) => n !== STATE);
+  return sameSlice(drive.get(SAFE_ORIGIN), first) && drive.byName.get(SAFE_ORIGIN).n === origin1 && names.every((n) => SAFE_FILES.includes(n)) && !drive.log.some((x) => /delete|trash/i.test(x));
+});
+await T('#L3 바뀐 것이 없으면 받기는 아무것도 쓰지 않는다(확인 1번) · 저장 표시도 그대로', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const n0 = drive.log.length;
+  const r = await a.link.poll();
+  return r.ok && !r.wrote && r.applied === 0 && drive.log.length - n0 === 1 && /stat/.test(drive.log[n0]) && a.synced.length === 0 && a.applies.length === 0;
+});
+await T('#L4 사본 격리 — 저장 묶음의 안쪽을 그 자리에서 고쳐도 엔진의 기준은 그대로(다음 합치기에서 「내가 고친 것」으로 본다)', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  const inner = a.live.portfolios[0].portfolio[0];
+  inner.quantity = 31;
+  a.live = { ...a.live, portfolioUpdatedAt: ++a.now };
+  b.edit((s) => { item(s, 'A1', 'c1').depositAmount = 999; }); await b.link.save();
+  const r = await a.link.save();
+  const on = drive.state();
+  return r.ok && item(on, 'A1', 's1').quantity === 31 && item(on, 'A1', 'c1').depositAmount === 999;
+});
+await T('#L5 STATE가 없던 계정 — 첫 저장이 파일을 만들고 그 뒤로는 그 파일만 본다', async () => {
+  const drive = new Drive();
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 3; });
+  const r1 = await a.link.save();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 4; });
+  const r2 = await a.link.save();
+  return r1.ok && r1.wrote && r2.ok && r2.wrote && item(drive.state(), 'A1', 's1').quantity === 4 && drive.byName.get(STATE).id === 'f1';
+});
+await T('#L6 snapshotOf — STATE에 두지 않는 칸을 빼고, 이 탭과 끊긴 사본', async () => {
+  const live = { ...mini(), stockHistoryMap: { a: 1 }, marketIndices: { b: 1 }, marketIndicators: {}, indicatorHistoryMap: {}, _sync: { rev: 'x' }, odd: undefined };
+  const s = snapshotOf(live);
+  s.portfolios[0].name = '바꿈';
+  return !('stockHistoryMap' in s) && !('marketIndices' in s) && !('_sync' in s) && !('odd' in s) && live.portfolios[0].name === '연금계좌' && snapshotOf(null) === null;
+});
+
+console.log('[2] 두 기기 — 받기·합치기·넣기');
+await T('#L7 PC는 수량, 휴대폰은 예수금 — 둘 다 남는다 · 두 기기와 Drive가 같아진다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 50; });
+  b.edit((s) => { item(s, 'A1', 'c1').depositAmount = 123456; });
+  const ra = await a.link.save();
+  const rb = await b.link.save();
+  const rp = await a.link.poll();
+  const on = drive.state();
+  return ra.ok && rb.ok && rb.applied === 1 && rb.wrote && rp.ok && rp.applied === 1 && !rp.wrote
+    && item(on, 'A1', 's1').quantity === 50 && item(on, 'A1', 'c1').depositAmount === 123456
+    && sameData(a.live, on) && sameData(b.live, on) && b.applies[0].kind === 'merge' && a.applies.length === 1;
+});
+await T('#L8 넣기에 넘기는 것 = 합친 묶음(끊긴 사본)·합칠 때 본 저장 묶음·종류 — 넣은 뒤 저장 묶음이 그대로면 다시 쓰지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  b.edit((s) => { item(s, 'A1', 's2').quantity = 8; }); await b.link.save();
+  const before = a.live;
+  let got = null;
+  a.applyImpl = (merged, live, info) => { got = { merged, live, info }; a.live = { ...keepView(a.live, merged) }; };
+  const r = await a.link.poll();
+  const w = drive.count(/^pc save portfolio_state/);
+  got.merged.portfolios[0].name = '몰래 바꿈';
+  const r2 = await a.link.poll();
+  return r.ok && got.live === before && got.info.kind === 'merge' && item(a.live, 'A1', 's2').quantity === 8 && w === 0 && r2.ok && !r2.wrote && acc(drive.state(), 'A1').name === '연금계좌';
+});
+await T('#L9 보기 설정은 기기마다 — 서로의 보기 설정을 넣지 않고 되풀이해 쓰지도 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  a.edit((s) => { s.chartPrefs.showKospi = false; s.chartPrefsUpdatedAt = ++a.now; }, false);
+  await a.link.save();
+  const rb = await b.link.poll();
+  b.edit((s) => { s.chartPrefs.intChartPeriod = '3m'; s.chartPrefsUpdatedAt = ++b.now; }, false);
+  await b.link.save();
+  const ra = await a.link.poll();
+  await a.link.poll(); await b.link.poll();
+  return rb.ok && rb.applied === 0 && ra.ok && ra.applied === 0 && a.live.chartPrefs.showKospi === false && a.live.chartPrefs.intChartPeriod === '1y' && b.live.chartPrefs.showKospi === true
+    && drive.count(/save portfolio_state/) === 2;
+});
+await T('#L10 저장을 부탁했지만 쓸 것이 없었다(상대가 같은 내용을 이미 올림) — 저장 표시는 본 묶음의 도장으로', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 12; }); await a.link.save();
+  b.edit((s) => { item(s, 'A1', 's1').quantity = 12; });
+  const r = await b.link.save();
+  return r.ok && !r.wrote && b.synced.length === 1 && b.synced[0].pu === b.live.portfolioUpdatedAt;
+});
+await T('#L11 합치기 전에 준비(prepare)를 부른다 — 준비가 던져도 차례는 이어진다', async () => {
+  const drive = new Drive(mini());
+  let boom = false;
+  const a = mkDev(drive, 'pc', { prepare: () => { if (boom) throw new Error('준비 실패'); } }); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 2; });
+  await a.link.save();
+  const n = a.prepared;
+  boom = true;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 3; });
+  const r = await a.link.save();
+  return n >= 1 && r.ok && item(drive.state(), 'A1', 's1').quantity === 3;
+});
+await T('#L12 넣은 내용이 저장 묶음과 다르면(넣는 동안 고침 등) 알린다(onGap) — 쓴 차례에는 알리지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  b.edit((s) => { item(s, 'A1', 's2').quantity = 8; }); await b.link.save();
+  a.applyImpl = (merged) => { const next = clone(keepView(a.live, merged)); item(next, 'A1', 's1').quantity = 444; a.live = next; };
+  const r = await a.link.poll();
+  return r.ok && r.applyGap && !r.wrote && a.gaps === 1;
+});
+
+console.log('[3] 한 번에 한 차례');
+await T('#L13 잇달아 부른 저장·받기는 모아서 — 도는 차례 + 다음 한 차례 · 부른 곳마다 결과를 받는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 21; });
+  const p1 = a.link.save();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 22; });
+  const p2 = a.link.save(); const p3 = a.link.poll(); const p4 = a.link.save();
+  const rs = await Promise.all([p1, p2, p3, p4]);
+  return rs.every((r) => r.ok) && drive.count(/^pc save portfolio_state/) === 2 && item(drive.state(), 'A1', 's1').quantity === 22 && rs[1] === rs[2] && rs[2] === rs[3];
+});
+await T('#L14 쓴 뒤 4초에 다시 확인 — 화면이 보일 때만 · 새로 쓰면 앞 타이머는 끈다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 2; }); await a.link.save();
+  const t1 = a.timers[0];
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 3; }); await a.link.save();
+  const live = a.timers.filter((t) => t.on);
+  const n0 = drive.log.length;
+  a.visible = false; await a.fire();
+  const hidden = drive.log.length - n0;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 4; }); await a.link.save();
+  const n1 = drive.log.length;
+  a.visible = true; await a.fire();
+  return t1.ms === SYNC_LIMITS.recheckMs && t1.on === false && live.length === 1 && hidden === 0 && drive.log.length - n1 === 1;
+});
+
+console.log('[4] 실패 — 벨·보류·스스로 물러서기');
+await T('#L15 연결 끊김 — 까닭을 붙여 3번째에 한 번만 벨 · 물러서지 않는다 · 다시 이어지면 밀린 쓰기를 받기 차례가 마친다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  drive.fail = (dev, op) => (/save portfolio_state/.test(op) ? new TypeError('Failed to fetch') : null);
+  const r1 = await a.link.save(); const r2 = await a.link.save(); const r3 = await a.link.save(); const r4 = await a.link.save();
+  const bells = a.bells.slice();
+  drive.fail = null;
+  const r5 = await a.link.poll();
+  return [r1, r2, r3, r4].every((r) => r.stop === 'error' && /\[Drive\] network/.test(r.error)) && bells.length === 1 && bells[0].text === 'Drive 저장에 실패했습니다 — 연결이 끊김' && bells[0].type === 'error'
+    && a.fallbacks.length === 0 && a.link.alive() && r5.ok && r5.wrote && item(drive.state(), 'A1', 's1').quantity === 9;
+});
+await T('#L16 로그인 만료(401) — 결과에 401이 실리고 벨은 남기지 않는다(부르는 쪽이 다시 로그인으로)', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  drive.fail = () => '[Drive] 파일 확인 실패 401';
+  const rs = [await a.link.save(), await a.link.save(), await a.link.save()];
+  return rs.every((r) => r.stop === 'error' && /401/.test(r.error)) && a.bells.length === 0 && a.link.alive();
+});
+await T('#L17 화면에 넣기가 실패 — 그 탭은 예전 방식으로(한 번만 알림) · 그 뒤 부르면 곧바로 off · Drive에 쓰지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  b.edit((s) => { item(s, 'A1', 's2').quantity = 8; }); await b.link.save();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 70; });
+  a.applyImpl = () => { throw new Error('넣기 실패'); };
+  const w0 = drive.count(/^pc save/);
+  const r = await a.link.save();
+  const n0 = drive.log.length;
+  const r2 = await a.link.save(); const r3 = await a.link.poll(); const r4 = await a.link.restore(mini()); const r5 = await a.link.force();
+  return r.stop === LINK_OFF && a.fallbacks.length === 1 && /apply/.test(a.fallbacks[0]) && !a.link.alive() && [r2, r3, r4, r5].every((x) => x.stop === LINK_OFF && !x.ok)
+    && drive.log.length === n0 && drive.count(/^pc save/) === w0 && item(drive.state(), 'A1', 's1').quantity === 10;
+});
+await T('#L18 Drive와 상관없는 오류가 3번 이어지면 예전 방식으로 — 그 전에는 물러서지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  a.liveImpl = () => { throw new Error('저장 묶음 읽기 실패'); };
+  const r1 = await a.link.save(); const r2 = await a.link.save();
+  const mid = a.fallbacks.length;
+  const r3 = await a.link.save();
+  return r1.stop === 'error' && r2.stop === 'error' && mid === 0 && r3.stop === LINK_OFF && a.fallbacks.length === 1 && /error/.test(a.fallbacks[0]);
+});
+await T('#L19 자체 검사 실패 — 쓰지도 넣지도 않고 벨 한 번 · 그 뒤는 조용히 보류 · 「이 기기 내용으로 저장」이면 Drive 내용을 안전 사본에 두고 통째로', async () => {
+  const drive = new Drive(mini());
+  let bad = true;
+  const a = mkDev(drive, 'pc', { engineOpts: { selfCheck: (...x) => (bad ? { ok: false, errors: ['가짜 실패'] } : M.selfCheck(...x)) } }); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  b.edit((s) => { item(s, 'A1', 's2').quantity = 8; }); await b.link.save();
+  const theirs = drive.state();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 70; });
+  const r1 = await a.link.save();
+  const r2 = await a.link.poll();
+  const heldBells = a.bells.slice(); const held = a.link.held();
+  const before = drive.count(/^pc save portfolio_state/);
+  const r3 = await a.link.force();
+  const on = drive.state();
+  const keeps = [...drive.byName.keys()].filter((n) => /^sync_keep_/.test(n)).map((n) => drive.get(n));
+  return r1.stop === 'check-failed' && r2.stop === 'held' && heldBells.length === 1 && heldBells[0].text === '다른 기기와 내용을 합치지 못해 저장을 멈췄습니다' && held === 'check-failed' && before === 0 && a.applies.length === 0
+    && r3.ok && r3.wrote && r3.reset && item(on, 'A1', 's1').quantity === 70 && item(on, 'A1', 's2').quantity === 10 && !!resetOf(syncOf(on))
+    && keeps.some((k) => k._keep.kind === 'before-force' && sameData(unkeep(k), theirs)) && a.link.held() === '' && a.synced.length === 1;
+});
+await T('#L20 깨진 STATE — 쓰지 않고 벨 · 파일이 사라짐 — 3번째에 「저장 파일을 찾지 못함」', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  drive.put(STATE, '{"portfolios": [');
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  const r = await a.link.save();
+  const brokenKept = drive.byName.get(STATE).text === '{"portfolios": [';
+  const drive2 = new Drive(mini());
+  const c = mkDev(drive2, 'pc'); await c.boot();
+  drive2.drop(STATE);
+  c.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  const rs = [await c.link.save(), await c.link.save(), await c.link.save()];
+  return r.stop === 'bad-remote' && brokenKept && a.bells.length === 1 && rs.every((x) => x.stop === 'missing') && c.bells.length === 1 && c.bells[0].text === 'Drive 저장에 실패했습니다 — 저장 파일을 찾지 못함' && !drive2.byName.has(STATE);
+});
+await T('#L21 파일이 새 id로 바뀜(지웠다 다시 만듦) — 이름으로 다시 찾아 받고 합친다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const next = mini(); item(next, 'A1', 's2').quantity = 66; next.portfolioUpdatedAt = 5000;
+  drive.drop(STATE); drive.put(STATE, next);
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  const r = await a.link.save();
+  const on = drive.state();
+  return r.ok && r.wrote && item(on, 'A1', 's1').quantity === 9 && item(on, 'A1', 's2').quantity === 66 && drive.byName.get(STATE).id === 'f2';
+});
+await T('#L22 stop() — 그 뒤로는 Drive를 부르지 않고 off · 알림 없음', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 2; }); await a.link.save();
+  a.link.stop();
+  const n0 = drive.log.length;
+  const r = await a.link.save();
+  await a.fire();
+  return r.stop === LINK_OFF && drive.log.length === n0 && a.fallbacks.length === 0 && !a.link.alive();
+});
+
+console.log('[5] 통째 교체(복원)');
+await T('#L23 복원 = Drive 내용을 안전 사본에 둔 뒤 넘긴 묶음으로 통째 · 다른 기기는 그 내용으로 바뀌고(고치던 것은 벨) 다시 쓰지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 40; }); await a.link.save();
+  await b.link.poll();
+  const was = drive.state();
+  const backup = mini(); item(backup, 'A1', 's1').quantity = 1; backup.portfolioUpdatedAt = 9000; backup.stockHistoryMap = { z: 1 };
+  const r = await a.link.restore(backup);
+  a.live = { ...backup };
+  const keepsOf = () => [...drive.byName.keys()].filter((n) => /^sync_keep_/.test(n)).map((n) => drive.get(n));
+  const keptBefore = keepsOf().some((k) => k._keep.kind === 'before-restore' && sameData(unkeep(k), was));
+  b.now += SYNC_LIMITS.keepMs;
+  b.edit((s) => { item(s, 'A1', 'c1').depositAmount = 5; });
+  const mineB = dataOf(b.live);
+  const w0 = drive.count(/^phone save portfolio_state/);
+  const rb = await b.link.save();
+  const on = drive.state();
+  return r.ok && r.wrote && r.reset && item(on, 'A1', 's1').quantity === 1 && !('stockHistoryMap' in on) && !!resetOf(syncOf(on)) && drive.versions.includes(9000)
+    && keptBefore && rb.ok && rb.reset && rb.dropped && b.applies.some((x) => x.kind === 'reset')
+    && item(b.live, 'A1', 's1').quantity === 1 && item(b.live, 'A1', 'c1').depositAmount === 500000 && drive.count(/^phone save portfolio_state/) === w0
+    && b.bells.length === 1 && /복원한 내용으로 바꿨습니다/.test(b.bells[0].text) && keepsOf().some((k) => k._keep.kind === 'local-before-reset' && sameData(unkeep(k), mineB));
+});
+
+console.log('[6] 되풀이 멈춤');
+await T('#L24 조작 없이 쓰기가 되풀이되면(10분에 20번) 받기를 10분 쉰다 — 벨은 한 번 · 저장은 그대로 · 시간이 지나면 다시 받는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.idle = LINK_BRAKE.idleMs;
+  for (let i = 0; i < LINK_BRAKE.max - 1; i++) { a.edit((s) => { item(s, 'A1', 's1').quantity = 100 + i; }); await a.link.save(); a.now += 1000; }
+  const early = a.bells.length;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 999; }); await a.link.save();
+  const n0 = drive.log.length;
+  const rp = await a.link.poll();
+  const pausedCalls = drive.log.length - n0;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 1000; });
+  const rs = await a.link.save();
+  a.now += LINK_BRAKE.pauseMs + 1;
+  const n1 = drive.log.length;
+  const rp2 = await a.link.poll();
+  return early === 0 && a.bells.length === 1 && a.bells[0].text === LINK_TEXT.brake && rp.stop === LINK_PAUSED && pausedCalls === 0 && rs.ok && rs.wrote && rp2.ok && drive.log.length - n1 === 1 && a.link.alive();
+});
+await T('#L25 사용자가 고치는 동안의 쓰기는 세지 않는다', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  a.idle = 0;
+  for (let i = 0; i < LINK_BRAKE.max + 5; i++) { a.edit((s) => { item(s, 'A1', 's1').quantity = 100 + i; }); await a.link.save(); a.now += 1000; }
+  const rp = await a.link.poll();
+  return a.bells.length === 0 && rp.ok;
+});
+
+console.log('[7] 화면에 넣을 값 — 그 사이 고친 것과 다시 합치기');
+await T('#L26 mixer — 합칠 때 본 값 그대로면 합친 값 · 그 사이 달라졌으면 둘 다 살린다(같은 칸은 화면 값)', async () => {
+  const box = { fault: null };
+  const mix = mixer(box);
+  const was = mini().portfolios;
+  const val = clone(was); val[0].portfolio[2].depositAmount = 200;
+  const prev = clone(was); prev[0].portfolio[0].quantity = 11;
+  const same = mix(['portfolios'], was, val)(was);
+  const both = mix(['portfolios'], was, val)(prev);
+  const prev2 = clone(was); prev2[0].portfolio[2].depositAmount = 300;
+  const clash = mix(['portfolios'], was, val)(prev2);
+  const forced = mix(['portfolios'], was, val, 'val')(prev);
+  return same === val && both[0].portfolio[0].quantity === 11 && both[0].portfolio[2].depositAmount === 200 && clash[0].portfolio[2].depositAmount === 300 && forced === val && box.fault === null;
+});
+await T('#L27 remergeSlice — 안쪽 칸(chartPrefs 아래)도 같은 규칙 · 합치지 못하면 화면 값을 두고 오류를 남긴다', async () => {
+  const r = remergeSlice(['chartPrefs', 'indicatorScales'], { a: 1 }, { a: 1, b: 2 }, { a: 3 });
+  const memo = remergeSlice(['calendarMemos'], { '2026-12-01': [{ id: 'm1', text: '가' }] }, { '2026-12-01': [{ id: 'm1', text: '가' }, { id: 'm2', text: '나' }] }, { '2026-12-01': [{ id: 'm1', text: '가' }], '2026-12-02': [{ id: 'm3', text: '다' }] });
+  const box = { fault: null };
+  const out = mixer(box)([], 1, 2)(3);
+  return r.a === 3 && r.b === 2 && memo['2026-12-01'].length === 2 && memo['2026-12-02'].length === 1 && out === 3 && box.fault instanceof Error;
+});
+
+console.log('[8] 무작위 — 기기 3대');
+const ROUNDS = Math.max(1, Number(process.env.SYNC_LINK_ROUNDS || 1)) * 60;
+await T(`#L28 ${ROUNDS}판 — 고치기·저장·받기를 섞어도 모든 기기가 Drive와 같고 빠진 칸이 없다 · 물러선 기기 0`, async () => {
+  let seed = 20261217;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let round = 0; round < ROUNDS; round++) {
+    const drive = new Drive(mini());
+    const devs = ['pc', 'phone', 'tab'].map((n) => mkDev(drive, n));
+    for (const d of devs) await d.boot();
+    const want = new Map();
+    const cells = [['A1', 's1', 'quantity'], ['A1', 's2', 'quantity'], ['A1', 'c1', 'depositAmount'], ['A2', 'u1', 'quantity'], ['A2', 'uc', 'depositAmount']];
+    const jobs = [];
+    for (let step = 0; step < 14; step++) {
+      const d = devs[rnd(3)];
+      const k = rnd(4);
+      if (k <= 1) {
+        const ci = (devs.indexOf(d) + rnd(2) * 3) % cells.length;
+        const [aid, iid, f] = cells[ci];
+        const v = 1000 + round * 100 + step;
+        d.now = Math.max(...devs.map((x) => x.now)) + 1; devs.forEach((x) => { x.now = d.now; });
+        d.edit((s) => { item(s, aid, iid)[f] = v; });
+        want.set(ci, v);
+        jobs.push(d.link.save());
+      } else if (k === 2) jobs.push(d.link.poll());
+      else await tick();
+      if (rnd(3) === 0) await Promise.all(jobs.splice(0));
+    }
+    await Promise.all(jobs);
+    for (let i = 0; i < 4; i++) for (const d of devs) { await d.link.save(); await d.link.poll(); }
+    const on = drive.state();
+    for (const d of devs) {
+      if (!d.link.alive() || d.fallbacks.length) { console.log(`    (판 ${round}) ${d.name} 물러섬 ${d.fallbacks[0]}`); return false; }
+      if (!sameData(d.live, on)) { console.log(`    (판 ${round}) ${d.name} ≠ Drive`); return false; }
+    }
+    for (const [ci, v] of want) {
+      const [aid, iid, f] = cells[ci];
+      if (item(on, aid, iid)[f] !== v) { console.log(`    (판 ${round}) 칸 ${cells[ci].join('/')} = ${item(on, aid, iid)[f]} (기대 ${v})`); return false; }
+    }
+    const w0 = drive.count(/save portfolio_state/);
+    for (const d of devs) await d.link.poll();
+    if (drive.count(/save portfolio_state/) !== w0) { console.log(`    (판 ${round}) 다 맞춘 뒤 다시 씀`); return false; }
+  }
+  return true;
+});
+
+console.log('[9] 소스 대조');
+const src = read('src/syncLink.ts');
+const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+ok('#G1 import = syncEngine.ts·stateMerge.ts뿐', [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]).every((p) => p === './syncEngine.ts' || p === './stateMerge.ts'));
+ok('#G2 Drive·시계·번호·타이머·저장소·화면을 스스로 부르지 않는다', !/\bfetch\(|localStorage|sessionStorage|indexedDB|Date\.now\(|new Date\(|Math\.random\(|setTimeout\(|setInterval\(|\bdocument\b|\bwindow\b|from 'react/.test(code));
+ok('#G3 파일을 지우는 동작이 없다', !/\bdelete\b|trash|remove\(/i.test(code));
+ok('#G4 안전 파일은 정해진 이름만 쓴다(그 밖의 이름은 던진다)', /if \(!SAFE_FILES\.includes\(name\)\) throw/.test(code));
+ok('#G5 쓰기는 STATE·안전 파일·버전 파일뿐 — drive.save를 부르는 곳 2군데', (code.match(/deps\.drive\.save\(/g) || []).length === 2 && (code.match(/deps\.drive\.saveVersion\(/g) || []).length === 1);
+ok('#G6 벨 글 — 물러섬·되풀이 멈춤', LINK_TEXT.fallback === '새 저장 방식에 문제가 생겨 이 탭은 예전 방식으로 저장합니다' && LINK_TEXT.brake === '다른 기기와 주고받기가 되풀이되어 받기를 잠시 멈췄습니다');
+const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => { const p = `${dir}/${n}`; return statSync(join(ROOT, p)).isDirectory() ? walk(p) : [p]; });
+const users = walk('src').filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncLink.ts' && /from '[^']*syncLink(\.ts)?'/.test(read(p)));
+ok('#G7 이 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐이거나 아직 없다', users.every((p) => p === 'src/hooks/useDriveSync.ts'));
+ok('#G8 package.json에 verify:sync-link 등록', JSON.parse(read('package.json')).scripts['verify:sync-link'] === 'node scripts/verify-sync-link.mjs');
+
+console.log(`\n총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);
+process.exit(fail ? 1 : 0);

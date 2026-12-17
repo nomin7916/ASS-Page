@@ -1,5 +1,5 @@
 // 여러 기기 동시 사용 ②-a — 저장·받기 순서(명세 「다기기_동시사용_설계_2026-12.md」 §4.1) · 계보(§3.5) · 통째 교체(§3.6) · 안전 파일(§4.4) · 실패(§4.5)
-// Drive 읽기·쓰기·시계·저장 번호는 밖에서 넣는다. 파일을 지우는 일은 없다. 아직 앱이 부르지 않는다(②-b에서 연결).
+// Drive 읽기·쓰기·시계·저장 번호는 밖에서 넣는다. 파일을 지우는 일은 없다. 부르는 곳은 연결 모듈(syncLink.ts) 하나.
 import { mergeState, selfCheck, sameData, conflictSummary, syncOf, nextSync, inLineage, resetOf, NON_STATE_KEYS } from './stateMerge.ts';
 import type { MergeConflict, SyncMark } from './stateMerge.ts';
 
