@@ -546,12 +546,16 @@ export default function AdminPortal({ adminEmail, onClose, onViewUser, notify }:
           const dailyReturnRate = prevEvalTotal > 0 ? ((evalTotal - prevEvalTotal) / prevEvalTotal) * 100 : 0;
           const dodAbsChange = prevEvalTotal > 0 ? (evalTotal - prevEvalTotal) : 0;
 
+          // 접속 기록 — 새 저장 방식 탭은 작은 파일(sync_access.json)에, 옛 방식 탭은 STATE에 남긴다 → 더 최근 것
+          let accFile: any = null;
+          try { accFile = await loadDriveFile(tok, userFolderId, DRIVE_FILES.SYNC_ACCESS); } catch {}
+          const accLog = (Number(accFile?.lastAt) || 0) >= (Number(stateData.accessLog?.lastAt) || 0) ? accFile : stateData.accessLog;
           users[u.email] = {
             email: u.email,
             name: u.name || u.email.split('@')[0],
-            accessCount: stateData.accessLog?.count || 0,
-            firstAt: stateData.accessLog?.firstAt || null,
-            lastAt: stateData.accessLog?.lastAt || null,
+            accessCount: Number(accLog?.count) || 0,
+            firstAt: Number(accLog?.firstAt) || null,
+            lastAt: Number(accLog?.lastAt) || null,
             evalTotal, principal, totalReturnRate,
             prevEvalTotal, prevDate, dailyReturnRate, dodAbsChange,
             series,

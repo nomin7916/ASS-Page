@@ -9,7 +9,7 @@ import {
   getManualLatestEntry,
   driveFileStat, driveFileText, saveDriveFileSig,
 } from '../driveStorage';
-import { syncPathFor } from '../syncSwitch';
+import { syncPathFor, oneDeviceRule } from '../syncSwitch';
 import { createSyncLink, mixer, sameSlice, sigText, LINK_OFF, LINK_TEXT, LINK_POLL_MS, LINK_RECHECK_MS } from '../syncLink';
 import { readDeviceView, writeDeviceView, overlayView, sameParts } from '../viewStore';
 import { flowMapsHaveContent } from '../flowMap';
@@ -442,8 +442,18 @@ export function useDriveSync({
     return true;
   };
 
+  // 새 길의 접속 기록(관리자 포털 「접속」 칸) — STATE를 다시 쓰지 않고 작은 파일 하나에 · 읽지 못하면 올리지 않는다
+  const syncBootAccessRef = useRef<any>(null);
+  const syncNoteAccess = async (token: string, folderId: string) => {
+    try {
+      const prev: any = (await loadDriveFile(token, folderId, DRIVE_FILES.SYNC_ACCESS)) || syncBootAccessRef.current;
+      const now = Date.now();
+      await saveDriveFile(token, folderId, DRIVE_FILES.SYNC_ACCESS, { v: 1, count: (Number(prev?.count) || 0) + 1, firstAt: Number(prev?.firstAt) || now, lastAt: now });
+    } catch {}
+  };
+
   // ── 세션 초기화 — 로그인 직후 1회 호출, Drive에 세션 파일 기록 ──
-  // 다른 기기에서 새로 로그인하면 세션 파일이 덮어써져 기존 기기가 자동 로그아웃됨
+  // 관리자 페이지 「접속 중」 표시용 · 「한 기기」 규칙이 살아 있는 동안(oneDeviceRule)에는 옛 방식 탭이 이 번호로 다른 기기 로그인을 알아챈다
   const initSession = async () => {
     try {
       const token = driveTokenRef.current;
@@ -461,6 +471,7 @@ export function useDriveSync({
         lastSeen: loginAt,
         device: navigator.userAgent.slice(0, 120),
       });
+      if (!adminViewingAsRef.current && syncLinkFor(folderId)) syncNoteAccess(token, folderId);
     } catch {}
   };
 
@@ -564,6 +575,7 @@ export function useDriveSync({
         lastDriveSavedPortfolioUpdatedAtRef.current = (stateData as any).portfolioUpdatedAt || 0;
       }
 
+      if (viaLink) syncBootAccessRef.current = (stateData as any).accessLog || null;
       // ③ 보기는 이 기기 것으로(새 길 탭만) — 데이터 칸은 Drive에서 읽은 그대로
       if (viaLink && SYNC_VIEW_LOCAL) {
         syncViewTextRef.current = null;
@@ -900,9 +912,10 @@ export function useDriveSync({
     lastDriveCheckAtRef.current = Date.now();
     try {
       // ── 세션 유효성 검증 — 자신의 폴더/토큰으로 확인 (타인 열람 중에도 동작)
+      // 모든 사용자가 새 길(스위치 all)이면 보지 않는다 — 다른 기기가 로그인해도 로그아웃하지 않는다
       const sessionToken = adminViewingAsRef.current ? adminOwnDriveTokenRef.current : driveTokenRef.current;
       const sessionFolderId = ownFolderIdRef.current || driveFolderIdRef.current;
-      if (sessionToken && sessionFolderId && sessionIdRef.current) {
+      if (oneDeviceRule(SYNC_MODE) && sessionToken && sessionFolderId && sessionIdRef.current) {
         try {
           const sessionData = await loadDriveFile(sessionToken, sessionFolderId, DRIVE_FILES.SESSION) as any;
           if (sessionData?.sessionId && sessionData.sessionId !== sessionIdRef.current) {
@@ -1182,7 +1195,7 @@ export function useDriveSync({
   }, [authUser]);
 
   // ── 3분마다 세션 파일 lastSeen 갱신 (하트비트) ──
-  // 다른 디바이스·AdminPage에서 "접속 중" 여부 판별에 사용
+  // AdminPage의 "접속 중" 여부 판별에 사용(여러 기기가 같이 켜져 있으면 가장 최근에 쓴 기기의 것이 남는다)
   useEffect(() => {
     if (!authUser) return;
     const HEARTBEAT = 3 * 60 * 1000;

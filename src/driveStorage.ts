@@ -25,7 +25,7 @@ export const DRIVE_FILES = {
   VERSION:           'portfolio_version.json', // 폴링용 경량 버전 파일 (~50 bytes)
   DIVIDEND_TAX:      'dividend_tax_history.json',
   NOTIFICATION_LOG:  'notification_log.json',  // 알림 이력 (기기 간 공유)
-  SESSION:           'portfolio_session.json',  // 세션 관리 (단일 기기 접속 강제)
+  SESSION:           'portfolio_session.json',  // 접속 중 표시(lastSeen) · 「한 기기」 규칙(스위치가 all이 아닐 때 — syncSwitch.oneDeviceRule)
   SETTINGS:          'app_settings.json',       // 전역 앱 설정 캐시 (youtubeUrl, notebookLinks)
   MANUAL_LATEST:     'portfolio_manual_latest.json', // 마지막 수동 저장본 (항상 최신 유지)
   RATE_SETTINGS:     'rate_monitor_settings.json',   // 금리 모니터링 ⑥ 설정(기준치·수동값·브라질 메모) — 버전 백업 없음
@@ -40,6 +40,7 @@ export const DRIVE_FILES = {
   RATE_HIST_BR:      'rate_hist_br.json',
   RATE_HIST_MISC:    'rate_hist_misc.json',
   SYNC_SHADOW:       'sync_shadow.json',             // 여러 기기 동시 사용 ②-b 그림자 실행 기록(관리자만 — 자리 이름·개수·시간뿐, 값 없음) — 버전 백업 없음 · STATE에 넣지 않는다
+  SYNC_ACCESS:       'sync_access.json',             // 여러 기기 동시 사용 ④ 접속 기록(횟수·처음·최근 시각뿐) — 새 저장 방식 탭이 로그인 때 한 번 · 관리자 포털이 읽는다 · 버전 백업 없음 · STATE에 넣지 않는다
 };
 
 // 동시 호출 중복 방지 — 이메일 기준 캐시 (토큰 교체 시에도 폴더 중복 생성 방지)

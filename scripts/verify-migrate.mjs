@@ -90,7 +90,7 @@ const baseIn = (over = {}) => ({
 
 if (M) {
   const { MIGRATION_FILES, MIGRATION_FEATURE_KEYS, diffFeatureFlags, summarizeState, targetHasData, planFileCopies,
-    migrationBlockers, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationBackupName } = M;
+    migrationBlockers, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationSyncMark, migrationBackupName } = M;
 
   // ── 파일 목록 계약 ──
   eq('#1 STATE가 첫 항목(적용 루프가 STATE 실패 시 나머지를 중단한다)', S(() => MIGRATION_FILES[0].key), 'STATE');
@@ -177,6 +177,25 @@ if (M) {
   eq('#8f 레거시 startDate → portfolioStartDate 승계', [prepStart.startDate, prepStart.portfolioStartDate], ['2025-01-01', '2025-01-01']);
   eq('#8g null 입력도 던지지 않는다', S(() => prepareMigratedState(null, 7).portfolios), []);
 
+  // ── 여러 기기 동시 사용 ④ — 대상 STATE의 계보 표시(대상 기기들이 「통째로 바뀜」으로 받는다) ──
+  const withSync = { ...srcState(), _sync: { v: 1, rev: 'src9', dev: 'pc', at: 5, anc: ['src8', 'src7'] }, _keep: { v: 1, kind: 'x' } };
+  const noMark = S(() => prepareMigratedState(withSync, 9));
+  ok('#8h 원본의 계보 표시(_sync)·안전 사본 표시(_keep)는 대상에 싣지 않는다', !('_sync' in noMark) && !('_keep' in noMark) && !noMark.__threw);
+  const dstOld = { _sync: { v: 1, rev: 'dst3', dev: 'phone', at: 3, anc: ['dst2', 'dst1'], rst: 'r0' } };
+  const mark = S(() => migrationSyncMark('mig1', 77, dstOld));
+  eq('#8i 표시 = 새 번호 · 통째 교체(reset·rst = 그 번호) · 대상의 앞 저장 번호를 계보에(대상 기기의 저장이 「덮였다」고 다시 살리지 않게)', mark, { v: 1, rev: 'mig1', dev: 'migrate', at: 77, anc: ['dst3', 'dst2', 'dst1'], reset: true, rst: 'mig1' });
+  eq('#8j 대상에 계보가 없으면(옛 방식으로 쓴 것·빈 계정) 계보는 빈 채', [S(() => migrationSyncMark('m2', 1, {})).anc, S(() => migrationSyncMark('m2', 1, null)).anc, S(() => migrationSyncMark('m2', 1, { _sync: { rev: 5 } })).anc], [[], [], []]);
+  ok('#8k 계보는 200개까지 · 같은 번호는 한 번', (() => { const anc = Array.from({ length: 260 }, (_, i) => 'a' + i); const m = migrationSyncMark('m3', 1, { _sync: { rev: 'a5', anc } }); return m.anc.length === 200 && m.anc[0] === 'a5' && m.anc.filter((x) => x === 'a5').length === 1; })());
+  const marked = S(() => prepareMigratedState(withSync, 9, mark));
+  eq('#8l 넘긴 표시가 대상 STATE에 실린다(원본 것 아님)', marked._sync, mark);
+  let SM = null;
+  try { SM = await import(pathToFileURL(join(ROOT, 'src/stateMerge.ts')).href); } catch {}
+  if (SM) {
+    eq('#8m 합치기 모듈의 표시 만들기(nextSync · 통째 교체)와 같은 모양', mark, SM.nextSync(SM.syncOf(dstOld), 'mig1', 'migrate', 77, true));
+    ok('#8n 대상 기기는 교체로 알아본다 — 교체 번호가 달라짐 · 대상의 앞 저장은 계보 안', SM.resetOf(SM.syncOf(marked)) === 'mig1' && SM.resetOf(SM.syncOf(dstOld)) === 'r0' && SM.inLineage(SM.syncOf(marked), 'dst3') === true && SM.inLineage(SM.syncOf(marked), 'src9') === false);
+    ok('#8o 계보 길이 한도가 합치기 모듈과 같다', SM.SYNC_ANC_MAX === 200);
+  }
+
   // ── 백업 파일명 ──
   ok('#9 백업 파일명 형식 migration_backup_<email>_<YYYYMMDD_HHMMSS>.json (소문자)',
     /^migration_backup_a\.b@x\.com_\d{8}_\d{6}\.json$/.test(S(() => migrationBackupName('A.B@x.com', 1_800_000_000_000))));
@@ -229,7 +248,7 @@ ok('#G5d 백업이 모든 갱신보다 앞', apply.indexOf('getOrCreateAdminFold
 ok('#G5e 대상 폴더 쓰기는 updateDriveFileIfExists만 (version 포함 2곳 이상) · saveVersionFile/saveVersionedBackup 부재',
   count(apply, /updateDriveFileIfExists\(token, dstFolder,/g) >= 2 && !/saveVersionFile\(|saveVersionedBackup\(/.test(apply));
 ok('#G5f 원본 폴더에는 쓰지 않는다', !/updateDriveFileIfExists\(token, srcFolder|saveDriveFile\(token, srcFolder/.test(apply));
-ok('#G5g STATE는 prepareMigratedState를 거친다', /f\.key === 'STATE' \? prepareMigratedState\(srcState, now\)/.test(apply));
+ok('#G5g STATE는 prepareMigratedState를 거친다 — 계보 표시(대상의 지금 STATE 기준)와 함께', /f\.key === 'STATE' \? prepareMigratedState\(srcState, now, migrationSyncMark\([^;]*, now, dstState\)\) : await loadDriveFile\(token, srcFolder, f\.name\);/.test(apply) && /const dstState = /.test(apply));
 ok('#G5h STATE 실패 시 나머지 중단 (반환 2경로)', count(apply, /if \(f\.key === 'STATE'\) return \{ ok: false/g) >= 2);
 ok('#G5i version 파일은 있을 때만 갱신(now)', /updateDriveFileIfExists\(token, dstFolder, DRIVE_FILES\.VERSION, \{ portfolioUpdatedAt: now \}\)/.test(apply));
 ok('#G5j 기능 플래그는 setUserFeature로 대상 이메일에', /callScript\('setUserFeature', \{ email: dstEmail, feature: d\.feature, value: d\.value \}\)/.test(apply));
@@ -239,7 +258,7 @@ ok('#G6b App import 배선', /import \{[^}]*\bupdateDriveFileIfExists\b[^}]*\} f
   && /import \{[^}]*\bgetOrCreateAdminFolder\b[^}]*\} from '\.\/driveStorage';/.test(app)
   && /import \{[^}]*\bdriveFileExists\b[^}]*\} from '\.\/driveStorage';/.test(app)
   && /import LoginGate, \{[^}]*\bfetchUserEmail\b[^}]*\} from '\.\/components\/LoginGate';/.test(app)
-  && /import \{ MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationBackupName \} from '\.\/accountMigration';/.test(app));
+  && /import \{ MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationSyncMark, migrationBackupName \} from '\.\/accountMigration';/.test(app));
 
 // AdminPage — 적용 게이트
 ok('#G7 props 배선', /onDeleteStudyMaterialFile, onMigrationPreview, onMigrationApply \}: Props\)/.test(pageNC));

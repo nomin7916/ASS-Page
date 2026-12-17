@@ -20,3 +20,9 @@ export function syncPathFor(a: { mode: string; email?: string | null; adminEmail
   if (mode === 'admin') return isAdmin ? 'engine' : 'classic';
   return 'engine';
 }
+
+// 「한 번에 한 기기」 규칙(다른 기기가 로그인하면 이 탭은 로그아웃)이 살아 있는가 — 모든 사용자가 새 길(all)일 때만 없다
+// 스위치를 내리면(admin·shadow·off) 옛 방식 탭은 다시 이 규칙을 지킨다(확인 없이 덮어쓰는 탭 둘이 같이 켜지지 않게)
+export function oneDeviceRule(mode: string): boolean {
+  return mode !== 'all';
+}

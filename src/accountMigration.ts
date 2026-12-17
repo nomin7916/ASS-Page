@@ -236,8 +236,10 @@ export function migrationErrorPreview(srcEmail: string, dstEmail: string, messag
 //  · portfolioUpdatedAt·chartPrefsUpdatedAt을 **새로** 찍는다 — 대상 앱의 저장 가드(lastSaved 비교)와
 //    폴링(version 파일)이 이 값으로 '변경됨'을 판정한다.
 //  · startDate 정규화는 handleImportStateFile과 같은 식.
-export function prepareMigratedState(srcState: any, now: number): any {
-  const { stockHistoryMap: _s, marketIndices: _m, marketIndicators: _mi, indicatorHistoryMap: _ih, manualSavedAt: _ms, ...core } = (srcState || {});
+//  · 계보 칸(`_sync`)은 원본 것을 싣지 않고 「통째로 바꿈」 표시로 새로 찍는다(mark = migrationSyncMark) — 대상의
+//    열린 앱(여러 기기 동시 사용)이 자기 변경을 그 위에 얹지 않고 그대로 받는다. 옛 방식 앱은 이 칸을 무시한다.
+export function prepareMigratedState(srcState: any, now: number, mark?: any): any {
+  const { stockHistoryMap: _s, marketIndices: _m, marketIndicators: _mi, indicatorHistoryMap: _ih, manualSavedAt: _ms, _sync: _sy, _keep: _kp, ...core } = (srcState || {});
   const portfolios = Array.isArray(core.portfolios)
     ? core.portfolios.map((p: any) => ({
         ...p,
@@ -245,7 +247,17 @@ export function prepareMigratedState(srcState: any, now: number): any {
         portfolioStartDate: p?.portfolioStartDate || p?.startDate || '',
       }))
     : [];
-  return { ...core, portfolios, portfolioUpdatedAt: now, chartPrefsUpdatedAt: now, updatedAt: now };
+  return { ...core, portfolios, portfolioUpdatedAt: now, chartPrefsUpdatedAt: now, updatedAt: now, ...(mark ? { _sync: mark } : {}) };
+}
+
+// 계정 이전의 계보 표시 — stateMerge `nextSync(대상의 앞 계보, rev, dev, at, true)`와 같은 모양(이 모듈은 import 0 — verify:migrate가 대조)
+//  · rev = 이 쓰기의 번호(부르는 쪽이 만든다) · 대상 STATE에 앞 계보가 있으면 그 번호들을 이어 적는다
+export function migrationSyncMark(rev: string, now: number, dstState?: any): any {
+  const prev = dstState && typeof dstState === 'object' ? dstState._sync : null;
+  const prevRev = prev && typeof prev === 'object' && typeof prev.rev === 'string' ? prev.rev : '';
+  const prevAnc = prevRev && Array.isArray(prev.anc) ? prev.anc.filter((x: any) => typeof x === 'string') : [];
+  const anc = prevRev ? [prevRev, ...prevAnc.filter((x: string) => x !== prevRev)].slice(0, 200) : [];
+  return { v: 1, rev, dev: 'migrate', at: now, anc, reset: true, rst: rev };
 }
 
 // 관리자 폴더(Index_Data_Admin)에 남기는 '덮어쓰기 직전 대상 STATE' 백업 파일명.

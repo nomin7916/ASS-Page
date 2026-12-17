@@ -21,7 +21,7 @@ import { searchHoldings } from './aiSearch';
 import { DRIVE_FILES, saveDriveFile, loadDriveFile, MAX_BACKUPS, findUserIndexFolder, saveVersionedBackup, uploadHtmlStudyMaterial, deleteDriveFileById, driveFileExists, updateDriveFileIfExists, getOrCreateAdminFolder, listDriveFolderHtml } from './driveStorage';
 import { ensureFundJobKeyFile } from './fundFeed';
 import { ensureOcrJobKeyFile } from './ocrLog';
-import { MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationBackupName } from './accountMigration';
+import { MIGRATION_FILES, buildMigrationPreview, migrationErrorPreview, prepareMigratedState, migrationSyncMark, migrationBackupName } from './accountMigration';
 import PortfolioTable from './components/PortfolioTable';
 import KrxGoldTable from './components/KrxGoldTable';
 import MarketIndicators from './components/MarketIndicators';
@@ -598,7 +598,7 @@ export default function App() {
         const label = `${f.label} (${f.name})`;
         if (f.action !== 'update') { push(label, 'skip', f.action === 'skip-target-missing' ? '대상에 파일 없음' : '원본에 파일 없음'); continue; }
         try {
-          const data = f.key === 'STATE' ? prepareMigratedState(srcState, now) : await loadDriveFile(token, srcFolder, f.name);
+          const data = f.key === 'STATE' ? prepareMigratedState(srcState, now, migrationSyncMark(now.toString(36) + Math.random().toString(36).slice(2, 8), now, dstState)) : await loadDriveFile(token, srcFolder, f.name);
           if (data == null) { push(label, 'skip', '원본 파일이 비어 있음'); continue; }
           const updated = await updateDriveFileIfExists(token, dstFolder, f.name, data);
           if (!updated) {
@@ -4695,7 +4695,7 @@ export default function App() {
       const started = await Promise.race([bootStarted, new Promise<null>(r => setTimeout(() => r(null), BOOT_REFRESH_START_TIMEOUT_MS))]);
       await (started ? started.run : refreshPrices());
 
-      // 세션 초기화 (단일 세션 강제 적용)
+      // 세션 초기화 (관리자 페이지 「접속 중」 표시 · 접속 기록)
       initSession();
 
       isInitialLoad.current = false;

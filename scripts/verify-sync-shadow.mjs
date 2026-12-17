@@ -38,7 +38,7 @@ try {
 const { sameData } = M;
 const { shadowStep, shadowFlag, gapWhere, safeSeg, safePath, safeError, safeMsg } = S;
 const { createShadowRunner, trimShadow, deviceKind, isAuthError, SHADOW_LIMITS } = R;
-const { syncPathFor, syncClassicAsked, SYNC_MODES } = W;
+const { syncPathFor, syncClassicAsked, SYNC_MODES, oneDeviceRule } = W;
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const acc = (s, id) => s.portfolios.find((p) => p.id === id);
@@ -84,6 +84,7 @@ console.log('\n[1] 스위치 — 이 탭이 어느 길로 가는가');
   ok('#W10 로그인 전·모르는 값 = 옛 방식', at('shadow', { email: '' }) === 'classic' && at('all', { email: null }) === 'classic' && at('engine') === 'classic' && at(undefined) === 'classic');
   ok('#W11 이메일 대소문자·빈칸은 같게 본다', at('shadow', { email: ' Boss@Example.org ' }) === 'shadow');
   ok('#W12 관리자 이메일이 비면 아무도 관리자가 아니다', at('shadow', { adminEmail: '' }) === 'classic' && at('admin', { adminEmail: null }) === 'classic');
+  ok('#W13 「한 기기」 규칙 — 모든 사용자가 새 길(all)일 때만 없다 · 내리면(admin·shadow·off)·모르는 값이면 다시 지킨다', oneDeviceRule('all') === false && ['off', 'shadow', 'admin'].every((m) => oneDeviceRule(m) === true) && oneDeviceRule(undefined) === true && oneDeviceRule('') === true && oneDeviceRule('ALL') === true);
 }
 
 // ═══ [2] 결과 줄에 값이 없다 ═══
@@ -380,7 +381,18 @@ console.log('\n[5] 소스 대조 — 옛 길은 그대로 · 그림자 길은 ST
   ok('#G16e 옛 길 그대로 ③ 받기 — 새 길이 아니면 종전 SESSION 확인·VERSION 받기(새 길 갈림은 한 줄)', cnt(/if \(syncLinkOn\(\)\) \{ lastDriveCheckAtRef\.current = Date\.now\(\); syncPoll\(\); return; \}/g) === 1 && /loadDriveFile\(sessionToken, sessionFolderId, DRIVE_FILES\.SESSION\)/.test(udc) && /setTimeout\(\(\) => onForceLogout\(\), 3000\);/.test(udc) && /const driveTs = await loadVersionTimestamp\(driveTokenRef\.current, folderId\);\n\s*if \(driveTs !== null && driveTs > portfolioUpdatedAtRef\.current\) \{/.test(udc) && /await loadFromDrive\(driveTokenRef\.current, false, false, \{ preserveView: true \}\);/.test(udc));
   ok('#G16f 옛 길 그대로 ④ 복원 두 곳 — 새 길이 아니면 종전 STATE·VERSION 쓰기', cnt(/if \(!await syncRestoreState\(folderId, restored\)\) \{\n\s*await saveDriveFile\(driveTokenRef\.current, folderId, DRIVE_FILES\.STATE, restored\);\n\s*await saveVersionFile\(driveTokenRef\.current, folderId, newUpdatedAt\);\n\s*\}/g) === 2);
   ok('#G16g 새 Drive 도우미는 새 길에서만 — 서명 쓰기 1곳(연결) · 확인·글 읽기 2곳씩(부팅·연결) · 훅에 지우는 요청 없음', cnt(/saveDriveFileSig\(/g) === 1 && cnt(/driveFileStat\(/g) === 2 && cnt(/driveFileText\(/g) === 2 && !/method: 'DELETE'|files\.delete|deleteDriveFile|trashed\s*:\s*true/.test(udc));
-  ok('#G17 스위치 값 — off·shadow·admin만(all = 모든 사용자는 ④에서만)', /^export const SYNC_MODE = '(off|shadow|admin)';$/m.test(cfg));
+  ok('#G17 스위치 값 — off·shadow·admin·all 가운데 하나(all = 모든 사용자 · 「한 기기」 로그아웃 없음 — ④)', /^export const SYNC_MODE = '(off|shadow|admin|all)';$/m.test(cfg));
+  ok('#G17b 「한 기기」 로그아웃은 스위치에 묶여 있다 — 세션 확인 줄이 oneDeviceRule(SYNC_MODE)로 시작 · 그 줄은 하나 · 로그아웃 줄도 하나', cnt(/if \(oneDeviceRule\(SYNC_MODE\) && sessionToken && sessionFolderId && sessionIdRef\.current\) \{/g) === 1 && cnt(/setTimeout\(\(\) => onForceLogout\(\), 3000\);/g) === 1 && /import \{ syncPathFor, oneDeviceRule \} from '\.\.\/syncSwitch';/.test(udc));
+  ok('#G17c 접속 중 표시는 그대로 — 로그인 때 SESSION 쓰기 · 3분마다 lastSeen', /await saveDriveFile\(token, folderId, DRIVE_FILES\.SESSION, \{/.test(udc) && /lastSeen: Date\.now\(\)/.test(udc));
+  ok('#G17d 새 길의 접속 기록 — 작은 파일 하나(sync_access.json)에 · 관리자 접속 아님·새 길일 때만 · STATE를 쓰지 않는다 · 읽지 못하면 올리지 않는다', (() => {
+    const a = udc.indexOf('const syncNoteAccess = async');
+    if (a < 0) return false;
+    const body = udc.slice(a, udc.indexOf('\n  };', a));
+    return /loadDriveFile\(token, folderId, DRIVE_FILES\.SYNC_ACCESS\)/.test(body) && /saveDriveFile\(token, folderId, DRIVE_FILES\.SYNC_ACCESS, \{ v: 1, count: /.test(body) && !/DRIVE_FILES\.STATE|saveVersionedBackup|saveVersionFile/.test(body) && /\} catch \{\}/.test(body)
+      && body.indexOf('loadDriveFile(') < body.indexOf('saveDriveFile(')
+      && cnt(/syncNoteAccess\(/g) === 1 && /if \(!adminViewingAsRef\.current && syncLinkFor\(folderId\)\) syncNoteAccess\(token, folderId\);/.test(udc)
+      && /SYNC_ACCESS:\s+'sync_access\.json',/.test(read('src/driveStorage.ts'));
+  })());
 
   const fnOf = (name) => { const i = ds.indexOf(`export async function ${name}(`); if (i < 0) return ''; const j = ds.indexOf('\n}\n', i); return ds.slice(i, j + 3); };
   const save = fnOf('saveDriveFile'), saveSig = fnOf('saveDriveFileSig'), stat = fnOf('driveFileStat'), txt = fnOf('driveFileText');
