@@ -638,17 +638,24 @@ export function conflictSummary(conflicts: MergeConflict[]): string {
 // ───────────── 계보 `_sync` (§3.5 · §3.6) — 번호·시각·기기 표시는 부르는 쪽이 넣는다 ─────────────
 
 export const SYNC_ANC_MAX = 200;
-export type SyncMark = { v: 1; rev: string; dev: string; at: number; anc: string[]; reset?: true };
+export type SyncMark = { v: 1; rev: string; dev: string; at: number; anc: string[]; reset?: true; rst?: string };
 
 export function syncOf(state: any): SyncMark | null {
   const s = isObj(state) ? state._sync : null;
   if (!isObj(s) || typeof s.rev !== 'string' || !s.rev) return null;
-  return { v: 1, rev: s.rev, dev: typeof s.dev === 'string' ? s.dev : '', at: num(s.at), anc: isArr(s.anc) ? s.anc.filter((x: any) => typeof x === 'string') : [], ...(s.reset === true ? { reset: true as const } : {}) };
+  return { v: 1, rev: s.rev, dev: typeof s.dev === 'string' ? s.dev : '', at: num(s.at), anc: isArr(s.anc) ? s.anc.filter((x: any) => typeof x === 'string') : [], ...(s.reset === true ? { reset: true as const } : {}), ...(typeof s.rst === 'string' && s.rst ? { rst: s.rst } : {}) };
 }
 
 export function nextSync(prev: SyncMark | null, rev: string, dev: string, at: number, reset = false): SyncMark {
   const anc = prev ? [prev.rev, ...prev.anc.filter(x => x !== prev.rev)].slice(0, SYNC_ANC_MAX) : [];
-  return { v: 1, rev, dev, at, anc, ...(reset ? { reset: true as const } : {}) };
+  const rst = reset ? rev : resetOf(prev);
+  return { v: 1, rev, dev, at, anc, ...(reset ? { reset: true as const } : {}), ...(rst ? { rst } : {}) };
+}
+
+// 그 내용이 거쳐 온 가장 최근의 통째 교체(백업 복원 등) 번호 — 교체 뒤에 다른 기기가 덧쓴 내용만 받아도 교체가 있었음을 안다
+export function resetOf(sync: SyncMark | null): string | null {
+  if (!sync) return null;
+  return sync.rst || (sync.reset ? sync.rev : '') || null;
 }
 
 // Drive 내용의 계보에 그 저장 번호가 있는가 — 없으면 그 저장은 덮였다. 계보를 모르면(옛 코드가 쓴 것) null
