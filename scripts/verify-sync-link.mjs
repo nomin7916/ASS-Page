@@ -316,6 +316,25 @@ await T('#L15 연결 끊김 — 까닭을 붙여 3번째에 한 번만 벨 · �
   return [r1, r2, r3, r4].every((r) => r.stop === 'error' && /\[Drive\] network/.test(r.error)) && bells.length === 1 && bells[0].text === 'Drive 저장에 실패했습니다 — 연결이 끊김' && bells[0].type === 'error'
     && a.fallbacks.length === 0 && a.link.alive() && r5.ok && r5.wrote && item(drive.state(), 'A1', 's1').quantity === 9;
 });
+await T('#L15b 받기만 실패한 것은 벨 없음 · 저장 실패 벨은 성공하면 처음부터 다시 센다(다음 끊김에도 3번째에 한 번)', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  drive.fail = () => new TypeError('Failed to fetch');
+  for (let i = 0; i < 5; i++) await a.link.poll();
+  const pollBells = a.bells.length;
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  for (let i = 0; i < 4; i++) await a.link.save();
+  const first = a.bells.length;
+  drive.fail = null;
+  const okR = await a.link.poll();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 10; });
+  drive.fail = () => new TypeError('Failed to fetch');
+  for (let i = 0; i < 2; i++) await a.link.save();
+  const two = a.bells.length;
+  await a.link.poll();
+  const three = a.bells.length;
+  return pollBells === 0 && first === 1 && okR.ok && okR.wrote && two === 1 && three === 2 && a.bells.every((b) => b.text === 'Drive 저장에 실패했습니다 — 연결이 끊김') && a.link.alive();
+});
 await T('#L16 로그인 만료(401) — 결과에 401이 실리고 벨은 남기지 않는다(부르는 쪽이 다시 로그인으로)', async () => {
   const drive = new Drive(mini());
   const a = mkDev(drive, 'pc'); await a.boot();
@@ -402,6 +421,20 @@ await T('#L22 stop() — 그 뒤로는 Drive를 부르지 않고 off · 알림 �
   return r.stop === LINK_OFF && drive.log.length === n0 && a.fallbacks.length === 0 && !a.link.alive();
 });
 
+await T('#L22b 도는 차례 중에 stop() — 다음 걸음에서 멈춘다(그 뒤 Drive에 쓰지 않는다) · 물러섬 알림 없음', async () => {
+  const drive = new Drive(mini());
+  const a = mkDev(drive, 'pc'); await a.boot();
+  const b = mkDev(drive, 'phone'); await b.boot();
+  b.edit((s) => { item(s, 'A1', 's2').quantity = 22; }); await b.link.save();
+  a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+  a.applyImpl = () => { a.link.stop(); };
+  const n0 = drive.log.filter((l) => /^pc save /.test(l)).length;
+  const r = await a.link.save();
+  await settleAll();
+  const n1 = drive.log.filter((l) => /^pc save /.test(l)).length;
+  return r.stop === 'off' && n1 === n0 && a.fallbacks.length === 0 && a.bells.length === 0 && !a.link.alive() && item(drive.state(), 'A1', 's1').quantity === 10 && item(drive.state(), 'A1', 's2').quantity === 22;
+});
+
 console.log('[5] 통째 교체(복원)');
 await T('#L23 복원 = Drive 내용을 안전 사본에 둔 뒤 넘긴 묶음으로 통째 · 다른 기기는 그 내용으로 바뀌고(고치던 것은 벨) 다시 쓰지 않는다', async () => {
   const drive = new Drive(mini());
@@ -466,7 +499,9 @@ await T('#L26 mixer — 합칠 때 본 값 그대로면 합친 값 · 그 사이
   const prev2 = clone(was); prev2[0].portfolio[2].depositAmount = 300;
   const clash = mix(['portfolios'], was, val)(prev2);
   const forced = mix(['portfolios'], was, val, 'val')(prev);
-  return same === val && both[0].portfolio[0].quantity === 11 && both[0].portfolio[2].depositAmount === 200 && clash[0].portfolio[2].depositAmount === 300 && forced === val && box.fault === null;
+  const kept = mix(['portfolios'], was, val, 'prev')(prev);
+  const keptSame = mix(['portfolios'], was, val, 'prev')(was);
+  return kept === prev && keptSame === val && same === val && both[0].portfolio[0].quantity === 11 && both[0].portfolio[2].depositAmount === 200 && clash[0].portfolio[2].depositAmount === 300 && forced === val && box.fault === null;
 });
 await T('#L27 remergeSlice — 안쪽 칸(chartPrefs 아래)도 같은 규칙 · 합치지 못하면 화면 값을 두고 오류를 남긴다', async () => {
   const r = remergeSlice(['chartPrefs', 'indicatorScales'], { a: 1 }, { a: 1, b: 2 }, { a: 3 });
@@ -534,6 +569,40 @@ const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => { const p = `$
 const users = walk('src').filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncLink.ts' && /from '[^']*syncLink(\.ts)?'/.test(read(p)));
 ok('#G7 이 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐이거나 아직 없다', users.every((p) => p === 'src/hooks/useDriveSync.ts'));
 ok('#G8 package.json에 verify:sync-link 등록', JSON.parse(read('package.json')).scripts['verify:sync-link'] === 'node scripts/verify-sync-link.mjs');
+
+// ═══ [10] 앱 연결 대조 — App·useDriveSync ═══
+console.log('\n[10] 앱 연결 대조');
+{
+  const stripC = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const app = stripC(read('src/App.tsx')), uds = stripC(read('src/hooks/useDriveSync.ts'));
+  const lit = (/\n    const state = \{ portfolios: currentPortfolios, ([^\n]*) \};\n    saveStateRef\.current = state;/.exec(app) || [])[1] || '';
+  const cpLit = (/chartPrefs: \{ ([^}]*) \}/.exec(lit) || [])[1] || '';
+  const namesOf = (t) => t.split(',').map((x) => x.trim().split(':')[0].trim()).filter(Boolean);
+  const topKeys = ['portfolios', ...namesOf(lit.replace(/chartPrefs: \{[^}]*\}/, 'chartPrefs'))];
+  const cpKeys = namesOf(cpLit);
+  const rule = M.STATE_RULE.fields;
+  const isView = (r) => !!r && r.view === true;
+  const dataTop = topKeys.filter((k) => !M.NON_STATE_KEYS.includes(k) && k !== 'chartPrefs' && !isView(rule[k]) && !(rule[k] && rule[k].k === 'max'));
+  const dataCp = cpKeys.filter((k) => !M.VIEW_PREF_FIELDS.includes(k));
+  const i0 = app.indexOf('const applySyncState = (next, live, { kind, mix, eq }) => {');
+  const body = i0 < 0 ? '' : app.slice(i0, app.indexOf('\n  };\n', i0));
+  const hasTop = (k) => body.includes(`put(['${k}'],`) || body.includes(`mix(['${k}'],`);
+  const hasCp = (k) => body.includes(`put(['chartPrefs', '${k}'],`) || body.includes(`next?.chartPrefs?.${k}`);
+  ok('#W1 저장 묶음을 읽었다(최상위 20칸 이상 · chartPrefs 25칸 이상) — 필드 표에 없는 칸이 없다', topKeys.length >= 20 && cpKeys.length >= 25 && topKeys.every((k) => M.NON_STATE_KEYS.includes(k) || k in rule) && cpKeys.every((k) => M.TABLE_FIELDS.chartPrefs.includes(k)));
+  ok(`#W2 저장 묶음의 데이터 칸(최상위 ${dataTop.length} · chartPrefs ${dataCp.length})이 「받은 내용 넣기」에 모두 있다 — 빠진 칸: ${[...dataTop.filter((k) => !hasTop(k)), ...dataCp.filter((k) => !hasCp(k))].join(',') || '없음'}`, dataTop.length >= 14 && dataCp.length >= 11 && dataTop.every(hasTop) && dataCp.every(hasCp));
+  ok('#W3 보기 칸·시장 자료는 넣지 않는다(기기마다 따로) — 활성 계좌는 보던 계좌가 사라졌을 때만', M.VIEW_PREF_FIELDS.every((k) => !body.includes(`'${k}'`)) && M.NON_STATE_KEYS.every((k) => !body.includes(k)) && !/\['compStocks'\]|\['activePortfolioId'\]/.test(body)
+    && (body.match(/setActivePortfolioId\(/g) || []).length === 2 && /if \(curId && \(!curP \|\| curP\.deletedAt\)\) \{/.test(body));
+  ok('#W4 계좌 다듬기는 부팅 읽기와 같은 함수 · 넣은 칸이 있으면 저장 효과를 한 번 돌린다', /const val = normalizeLoadedPortfolios\(next\.portfolios\);/.test(body) && /const normalizedPortfolios = normalizeLoadedPortfolios\(stateData\.portfolios\);/.test(app) && /if \(n > 0\) setSyncTick\(t => t \+ 1\);\n\s*return n;/.test(body) && /chartPeriodChanged \? 50 : 800\);\n\s*\}\n\s*\}, \[portfolios, syncTick, activePortfolioId, [^\n]*ledgerSnapshots\]\);/.test(app));
+  ok('#W5 계좌가 빈 묶음은 넣지 않는다 · 리밸런싱 쌍은 그 사이 달라졌으면 화면 값', /if \(Array\.isArray\(next\?\.portfolios\) && next\.portfolios\.length > 0 && !eq\(live\?\.portfolios, next\.portfolios\)\) \{/.test(body) && /put\(\['chartPrefs', 'rebalExtraQtyMap'\], setRebalExtraQtyMap, normalizeRebalExtraQtyMap, 'prev'\);/.test(body) && /put\(\['chartPrefs', 'rebalMaxAddLinkMap'\], setRebalMaxAddLinkMap, normalizeRebalLinkMap, 'prev'\);/.test(body));
+  ok('#W6 받은 내용을 넣는 동안에는 「바뀜」 도장을 올리지 않는다(받은 것을 곧바로 다시 쓰지 않게)', /if \(!wasInitial && !syncApplyingRef\.current\) \{\n\s*portfolioUpdatedAtRef\.current = Date\.now\(\);\n\s*\}/.test(app));
+  ok('#W7 넣기 차례 — 글 치는 중이면 기다림 → 밀린 효과 먼저 흘림 → 깃발 → 한 번에 넣기 → 깃발 내림 → 저장 묶음에 실렸는지 확인', /if \(info\.kind !== 'reset'\) await syncTypingPause\(\);\n\s*flushSync\(\(\) => setSyncBeat\(n => n \+ 1\)\);\n\s*const before = saveStateRef\.current;\n[^\n]*\n[^\n]*\n\s*syncApplyingRef\.current = true;\n\s*try \{\n\s*flushSync\(\(\) => \{ n = h\.apply\(next, live, \{ kind: info\.kind, mix: mixer\(box\), eq: sameSlice \}\) \|\| 0; \}\);\n\s*\} finally \{\n\s*syncApplyingRef\.current = false;\n\s*\}\n\s*if \(box\.fault\) throw box\.fault;/.test(uds)
+    && /if \(n > 0 && saveStateRef\.current === before\) throw new Error\(/.test(uds));
+  ok('#W8 App이 넣을 곳·올릴 곳을 등록하고 훅에 넘긴다 · 깃발과 닫기 저장을 받는다', /syncHostRef\.current = \{\n\s*prepare: \(\) => \{\n\s*try \{ flowExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*try \{ backtestExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*try \{ ledgerExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*\},\n\s*apply: applySyncState,\n\s*\};/.test(app) && /\n\s*syncHostRef,\n/.test(app) && /syncApplyingRef, syncCloseSave,/.test(app));
+  ok('#W9 앱 닫기 — 새 길이 아니면(null) 종전 STATE 쓰기 · 새 길이 실패면 백업을 남기지 않는다', /const viaSync = await syncCloseSave\(state\);\n\s*if \(viaSync === null\) await saveDriveFile\(token, folderId, DRIVE_FILES\.STATE, stateCore\);\n\s*else if \(!viaSync\.ok\) return;/.test(app) && /await saveVersionedBackup\(token, folderId, viaSync === null \? stateCore : syncedCore, 'auto'\);/.test(app));
+  ok('#W10 복원 두 곳 — 복원 파일의 계보·사본 표시는 싣지 않는다', (uds.match(/indicatorHistoryMap, _sync, _keep, \.\.\.stateCore \} = stateData;/g) || []).length === 2);
+  ok('#W11 새 길은 관리자 접속·다른 폴더에서 조용히 멈춘다(물러섬 표시·벨 없음) · 부팅 때의 묶음으로는 쓰지 않는다', /if \(adminViewingAsRef\.current \|\| driveFolderIdRef\.current !== folderId\) \{ link\.stop\(\); throw new Error\('\[Drive\] stopped'\); \}/.test(uds) && /const syncLiveReady = \(\) => !!saveStateRef\.current && saveStateRef\.current !== syncBootLiveRef\.current;/.test(uds) && (uds.match(/if \(!syncLiveReady\(\)\) return/g) || []).length === 2 && /if \(viaLink\) syncBootLiveRef\.current = saveStateRef\.current;\n\s*applyStateData\(stateToApply, null, marketData, opts\);/.test(uds));
+  ok('#W12 물러서기 = 그 탭만 옛 방식 + 벨 한 줄 · 받기 타이머는 화면이 보일 때만', /onFallback: \(why\) => \{\n\s*syncOffRef\.current = true;\n[^\n]*\n\s*syncNotifyRef\.current\(LINK_TEXT\.fallback, 'warning'\);\n\s*\},/.test(uds) && /const id = setInterval\(\(\) => \{ if \(!document\.hidden && !isInitialLoad\.current\) syncPoll\(\); \}, LINK_POLL_MS\);/.test(uds) && L.LINK_POLL_MS === 20000);
+}
 
 console.log(`\n총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);
 process.exit(fail ? 1 : 0);

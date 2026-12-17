@@ -801,6 +801,10 @@ export default function App() {
   const flowExitCommitRef = useRef<(() => any) | null>(null);
   // 종료 커밋 합성 슬롯 — useDriveSync의 beforeExitSnapshotRef는 단 하나뿐이라 리밸/흐름도를 여기서 합친다.
   const exitCommitRef = useRef<(() => any) | null>(null);
+  // 여러 기기 동시 사용 — useDriveSync가 부른다: prepare(합치기 전 미승격 편집 올리기) · apply(받은 내용을 화면에)
+  const syncHostRef = useRef<any>(null);
+  // 받은 내용을 넣을 때마다 올린다 — 저장 효과가 한 번 더 돌아 저장 묶음에 넣은 내용이 실린다(의존 목록에 없는 칸 포함)
+  const [syncTick, setSyncTick] = useState(0);
   // 목표 날짜 변경 디바운스 타이머 — 소유 계좌(pid)를 함께 실어 늦은 발화를 폐기
   const rebalDateTimerRef = useRef<{ t: any; pid: string; date: string } | null>(null);
   const prevActivePortfolioIdRef = useRef<string | null>(null);
@@ -900,6 +904,7 @@ export default function App() {
     initTokenClient, adoptFreshToken, tokenIsStale, checkAndSyncFromDrive,
     handleDriveLoadOnly, handleOpenBackupModal, handleApplyBackup, handleImportStateFile,
     initSession, seedLastAutoBackupAt, lastAutoBackupAtRef, stateAppliedRef,
+    syncApplyingRef, syncCloseSave,
   } = useDriveSync({
     authUser,
     applyStateData: (...args) => applyStateDataRef.current?.(...args),
@@ -910,6 +915,7 @@ export default function App() {
     // 브라우저 X·새로고침·로그아웃이 '앱 닫기'의 지배적 경로이고, 그 경로는 saveStateRef만 저장하므로
     // 여기서 커밋하지 않으면 목표비중 기록이 영영 생성되지 않는다(dirty ref는 메모리라 함께 소멸).
     beforeExitSnapshotRef: exitCommitRef,
+    syncHostRef,
     onForceLogout: () => {
       // ⚠️ 카드 별도 창 정리를 **ADMIN_VIEW_EMAIL 가드보다 먼저** 한다 — impersonation 탭에서 연
       //    창에는 피조사 사용자의 데이터가 떠 있고, 그 탭이 닫히면 창은 opener 소멸로 읽기 전용이
@@ -1158,18 +1164,21 @@ export default function App() {
   //   다른 기기에서 계좌를 전환한 뒤 이 탭으로 돌아오면 과거엔 원격의 활성 계좌·통합 대시보드로 화면이 점프했다.
   //   ⚠️ 단 현재 활성 계좌가 새 배열에 없거나 삭제됐으면 종전 firstLive 폴백은 그대로 수행한다(동결 계좌 오염 불변식).
   //   부팅·수동 불러오기·백업 복원은 종전대로(opts 없음 = 저장된 활성 계좌로 복원).
+  // Drive에서 읽은 계좌 목록을 화면 상태 모양으로 — 부팅 적용(applyStateData)과 다른 기기에서 받은 내용 넣기(applySyncState)가 같이 쓴다
+  const normalizeLoadedPortfolios = (list) => list.map(p => ensurePortfolioVerificationFields({
+    ...p,
+    startDate: p.portfolioStartDate || p.startDate || '',
+    portfolioStartDate: p.portfolioStartDate || p.startDate || '',
+    history: dedupeHistoryByDate(p.history || []),
+    depositHistory: (p.depositHistory || []).map(h => ({ ...h, memo: h.memo ?? '' })),
+    depositHistory2: (p.depositHistory2 || []).map(h => ({ ...h, memo: h.memo ?? '' })),
+  }));
+
   const applyStateData = (stateData, _stockData, marketData, opts?) => {
     const preserveView = !!opts?.preserveView;
 
     if (stateData.portfolios?.length > 0) {
-      const normalizedPortfolios = stateData.portfolios.map(p => ensurePortfolioVerificationFields({
-        ...p,
-        startDate: p.portfolioStartDate || p.startDate || '',
-        portfolioStartDate: p.portfolioStartDate || p.startDate || '',
-        history: dedupeHistoryByDate(p.history || []),
-        depositHistory: (p.depositHistory || []).map(h => ({ ...h, memo: h.memo ?? '' })),
-        depositHistory2: (p.depositHistory2 || []).map(h => ({ ...h, memo: h.memo ?? '' })),
-      }));
+      const normalizedPortfolios = normalizeLoadedPortfolios(stateData.portfolios);
       setPortfolios(normalizedPortfolios);
       const restoredId = stateData.activePortfolioId || stateData.portfolios[0].id;
       const restoredP = normalizedPortfolios.find(p => p.id === restoredId);
@@ -1318,6 +1327,79 @@ export default function App() {
     setSeenAdminNotifIds(seenAdminNotifIdsRef.current);
   };
   applyStateDataRef.current = applyStateData;
+
+  // ── 다른 기기에서 받아 합친 내용을 화면에 넣기(여러 기기 동시 사용 — useDriveSync가 flushSync 안에서 부른다) ──
+  // next = 합친 묶음 · live = 합칠 때 본 저장 묶음 · 달라진 칸만 넣고, 넣은 칸 수를 돌려준다
+  // mix(자리, 그때 값, 합친 값) = 화면 값이 그때 그대로면 합친 값, 그 사이 달라졌으면 둘을 다시 합친 값
+  // ⚠️ 보기 칸(차트 기간·접힘·활성 계좌 등)과 시장 자료는 넣지 않는다 — 기기마다 따로다.
+  // ⚠️ 저장 묶음의 데이터 칸을 여기서 빠뜨리면 이 기기의 다음 저장이 그 칸을 옛 값으로 되돌린다(칸을 더하면 여기에도 — verify:sync-link #W).
+  const applySyncState = (next, live, { kind, mix, eq }) => {
+    let n = 0;
+    const miss = kind === 'reset' ? 'val' : undefined;
+    const at = (o, path) => path.reduce((v, k) => (v == null ? undefined : v[k]), o);
+    const put = (path, set, norm?, onMiss?) => {
+      const was = at(live, path);
+      const raw = at(next, path);
+      if (raw === undefined || eq(was, raw)) return;
+      set(mix(path, was, norm ? norm(raw) : raw, miss || onMiss));
+      n++;
+    };
+    if (Array.isArray(next?.portfolios) && next.portfolios.length > 0 && !eq(live?.portfolios, next.portfolios)) {
+      const val = normalizeLoadedPortfolios(next.portfolios);
+      setPortfolios(mix(['portfolios'], live?.portfolios, val, miss));
+      // 보고 있던 계좌가 사라졌거나 삭제됐으면 살아 있는 첫 계좌로(동결 계좌에 기록이 쓰이지 않게 — applyStateData와 같은 규칙)
+      const curId = activePortfolioIdRef.current;
+      const curP = curId ? val.find(p => p.id === curId) : null;
+      if (curId && (!curP || curP.deletedAt)) {
+        const firstLive = val.find(p => !p.deletedAt && p.accountType !== 'simple' && p.accountType !== 'matong');
+        if (firstLive) setActivePortfolioId(firstLive.id);
+        else { setActivePortfolioId(null); setShowIntegratedDashboard(true); }
+      }
+      n++;
+    }
+    put(['customLinks'], setCustomLinks);
+    put(['overseasLinks'], setOverseasLinks);
+    put(['dividendLinks'], setDividendLinks, normalizeDividendLinks);
+    put(['dividendLinksSeen'], setDividendLinksSeen, (v) => (Array.isArray(v) ? normalizeDividendLinks(v) : null));
+    put(['adminAccessAllowed'], setAdminAccessAllowed);
+    put(['chartPrefs', 'showIndicatorsInChart'], setShowIndicatorsInChart);
+    put(['chartPrefs', 'goldIndicators'], setGoldIndicators);
+    put(['chartPrefs', 'goldIndicatorColors'], setGoldIndicatorColors);
+    put(['chartPrefs', 'indicatorScales'], setIndicatorScales);
+    put(['chartPrefs', 'intHiddenDivMonths'], setIntHiddenDivMonths, normalizeHiddenDivMonths);
+    put(['chartPrefs', 'fxCurrencies'], setFxCurrencies, normalizeFxCurrencies);
+    put(['chartPrefs', 'fxSlotCount'], setFxSlotCount, normalizeFxSlotCount);
+    put(['chartPrefs', 'matongClosedIds'], setMatongClosedIds);
+    // 리밸런싱 '추가' 수량·연동은 두 칸이 한 쌍이라 한 칸만 다시 합칠 수 없다 — 그 사이 화면 값이 달라졌으면 화면 값을 둔다
+    put(['chartPrefs', 'rebalExtraQtyMap'], setRebalExtraQtyMap, normalizeRebalExtraQtyMap, 'prev');
+    put(['chartPrefs', 'rebalMaxAddLinkMap'], setRebalMaxAddLinkMap, normalizeRebalLinkMap, 'prev');
+    {
+      const raw = next?.chartPrefs?.intDashCompStocks;
+      if (Array.isArray(raw) && !eq(live?.chartPrefs?.intDashCompStocks, raw)) {
+        const restored = raw.map((c: any) => ({ ...c, loading: false }));
+        intDashCompStocksRef.current = restored;
+        if (showIntegratedDashboard) setCompStocks(restored);
+        n++;
+      }
+    }
+    put(['intHistory'], setIntHistory);
+    put(['calendarMemos'], setCalendarMemos, normalizeCalendarMemos);
+    put(['watchlistGroups'], setWatchlistGroups);
+    put(['flowMaps'], setFlowMaps, normalizeFlowMaps);
+    put(['backtestScenarios'], setBacktestScenarios, normalizeBacktestScenarios);
+    put(['ledgerBooks'], setLedgerBooks, normalizeLedgerBooks);
+    put(['ledgerSnapshots'], setLedgerSnapshots, normalizeLedgerSnapshots);
+    {
+      const raw = next?.seenAdminNotifIds;
+      if (Array.isArray(raw) && !eq(live?.seenAdminNotifIds, raw)) {
+        const f = mix(['seenAdminNotifIds'], live?.seenAdminNotifIds, raw, miss);
+        setSeenAdminNotifIds(prev => { const v = f(prev); seenAdminNotifIdsRef.current = v; return v; });
+        n++;
+      }
+    }
+    if (n > 0) setSyncTick(t => t + 1);
+    return n;
+  };
 
   // Drive STOCK 파일 로드 시 호출(부팅 STOCK-first 하이드레이션·지연 도착·폴링) — 기존 메모리 데이터와 병합 (덮어쓰기 금지)
   // ⚠️ 여기서 refreshPrices를 예약하지 말 것 — 옛 `setTimeout(refreshPricesRef, 1200)`이 부팅 중 3번째
@@ -2681,6 +2763,16 @@ export default function App() {
     try { lg = ledgerExitCommitRef.current?.() ?? null; } catch { lg = null; }
     if (!r && !f && !b && !lg) return null;
     return { ...(r || {}), ...(f || {}), ...(b || {}), ...(lg || {}) };
+  };
+
+  // 여러 기기 동시 사용 — 합치기 전에 보드 3종의 미승격 편집을 올린다(오래 든 사본이 받은 내용을 덮지 않게) · 받은 내용 넣기
+  syncHostRef.current = {
+    prepare: () => {
+      try { flowExitCommitRef.current?.(); } catch {}
+      try { backtestExitCommitRef.current?.(); } catch {}
+      try { ledgerExitCommitRef.current?.(); } catch {}
+    },
+    apply: applySyncState,
   };
 
   // 메모 달력 날짜 칸의 자산 스냅샷(총자산/일간/누적) 클릭 → 그날의 '계좌별 현황'.
@@ -4409,8 +4501,12 @@ export default function App() {
       const savePromise = (async () => {
         try {
           const folderId = await ensureDriveFolder(token);
-          await saveDriveFile(token, folderId, DRIVE_FILES.STATE, stateCore);
-          await saveVersionedBackup(token, folderId, stateCore, 'auto');
+          // 새 저장·받기 길이면 그 길로(받을 것이 있으면 합쳐서) — null이면 이 탭은 옛 방식
+          const viaSync = await syncCloseSave(state);
+          if (viaSync === null) await saveDriveFile(token, folderId, DRIVE_FILES.STATE, stateCore);
+          else if (!viaSync.ok) return;
+          const { stockHistoryMap: _s2, marketIndices: _m2, marketIndicators: _mi2, indicatorHistoryMap: _ih2, ...syncedCore } = saveStateRef.current || state;
+          await saveVersionedBackup(token, folderId, viaSync === null ? stateCore : syncedCore, 'auto');
           lastAutoBackupAtRef.current = Date.now();   // 같은 날 탭 숨김이 auto 백업을 한 번 더 내지 않게
         } catch {}
       })();
@@ -4847,7 +4943,8 @@ export default function App() {
     if (portfolioStructureKey !== prevPortfolioStructureRef.current) {
       const wasInitial = prevPortfolioStructureRef.current === '';
       prevPortfolioStructureRef.current = portfolioStructureKey;
-      if (!wasInitial) {
+      // 다른 기기에서 받은 내용을 넣는 중이면 올리지 않는다(받은 것을 곧바로 다시 쓰지 않게 — useDriveSync syncApply)
+      if (!wasInitial && !syncApplyingRef.current) {
         portfolioUpdatedAtRef.current = Date.now();
       }
     }
@@ -4877,7 +4974,7 @@ export default function App() {
         saveAllToDrive(state);
       }, chartPeriodChanged ? 50 : 800);
     }
-  }, [portfolios, activePortfolioId, customLinks, overseasLinks, dividendLinks, dividendLinksSeen, stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, compStocks, showKospi, showSp500, showNasdaq, showTotalEval, showReturnRate, intHistory, showMarketPanel, hideAmounts, showIndicatorsInChart, goldIndicators, goldIndicatorColors, indicatorScales, sectionCollapsedMap, intSec, intChartPeriod, intDateRange, intAppliedRange, chartPeriod, dateRange, appliedRange, seenAdminNotifIds, matongClosedIds, rebalanceSortConfigMap, rebalExtraKey, intHiddenDivMonths, intHistPeriod, acctHistPeriod, fxCurrencies, fxSlotCount, watchlistView, watchlistSize, calendarMemos, watchlistGroups, flowMaps, backtestScenarios, ledgerBooks, ledgerSnapshots]);
+  }, [portfolios, syncTick, activePortfolioId, customLinks, overseasLinks, dividendLinks, dividendLinksSeen, stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, compStocks, showKospi, showSp500, showNasdaq, showTotalEval, showReturnRate, intHistory, showMarketPanel, hideAmounts, showIndicatorsInChart, goldIndicators, goldIndicatorColors, indicatorScales, sectionCollapsedMap, intSec, intChartPeriod, intDateRange, intAppliedRange, chartPeriod, dateRange, appliedRange, seenAdminNotifIds, matongClosedIds, rebalanceSortConfigMap, rebalExtraKey, intHiddenDivMonths, intHistPeriod, acctHistPeriod, fxCurrencies, fxSlotCount, watchlistView, watchlistSize, calendarMemos, watchlistGroups, flowMaps, backtestScenarios, ledgerBooks, ledgerSnapshots]);
 
   // ── 자산검증 P1: 구성 변경 트리거 보유 스냅샷 기록 ──
   // 스냅샷 없으면 baseline(기준일) 부트스트랩, 이후 구성 변경 시에만 auto 스냅샷 추가.

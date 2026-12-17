@@ -705,7 +705,7 @@ console.log('\n── 파트② 소스 텍스트 가드 — Phase 1 (순서·중
     seed.length > 100 && /listBackups\(token, folderId\)/.test(seed) && /endsWith\('_auto\.json'\)/.test(seed)
     && /isInitialLoad\.current = false;\s*seedLastAutoBackupAt\(\);/.test(app));
   ok("G19b handleAppClose의 auto 백업 성공 시 lastAutoBackupAtRef를 갱신한다(같은 날 이중 생성 방지)",
-    /await saveVersionedBackup\(token, folderId, stateCore, 'auto'\);\s*lastAutoBackupAtRef\.current = Date\.now\(\);/.test(app));
+    /await saveVersionedBackup\(token, folderId, viaSync === null \? stateCore : syncedCore, 'auto'\);\s*lastAutoBackupAtRef\.current = Date\.now\(\);/.test(app));
   ok('G19c 종료 백업 게이트는 stateAppliedRef 안쪽이다(STATE 로드 실패 세션은 백업도 없다)',
     visP5.indexOf('stateAppliedRef.current') > 0 && visP5.indexOf('stateAppliedRef.current') < visP5.indexOf('shouldAutoBackupNow()'));
 
@@ -811,11 +811,11 @@ console.log('\n── 파트⑧ 로드 실패·지연 세션의 쓰기 차단 (2
     /saveBlockedNotifiedRef\.current = true;[\s\S]{0,200}notify\(/.test(sad));
 
   // G27 '앱 닫기'(handleAppClose)는 saveAllToDrive를 거치지 않고 STATE를 직접 쓰므로 같은 게이트를 직접 둔다.
-  const hac = slice(app, 'const handleAppClose = async', 'saveVersionedBackup(token, folderId, stateCore');
+  const hac = slice(app, 'const handleAppClose = async', 'saveVersionedBackup(token, folderId, viaSync === null ? stateCore : syncedCore');
   ok('G27 handleAppClose의 직접 STATE 쓰기가 stateAppliedRef로 게이팅된다',
     hac.length > 100 && /if \(driveTokenRef\.current && stateAppliedRef\.current\) \{/.test(hac)
       && hac.indexOf('stateAppliedRef.current') < hac.indexOf('saveDriveFile(token, folderId, DRIVE_FILES.STATE'));
-  ok('G27b App이 useDriveSync에서 stateAppliedRef를 받는다', /lastAutoBackupAtRef, stateAppliedRef,\s*\} = useDriveSync\(/.test(app));
+  ok('G27b App이 useDriveSync에서 stateAppliedRef를 받는다', /lastAutoBackupAtRef, stateAppliedRef,\s*syncApplyingRef, syncCloseSave,\s*\} = useDriveSync\(/.test(app));
 
   // G28 토큰 갱신 대기가 영영 끝나지 않는 경로 차단 — GIS 오류는 error_callback으로만 온다.
   const itc = slice(ds, 'const initTokenClient = () => {', 'const checkAndSyncFromDrive = async');

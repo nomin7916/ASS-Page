@@ -1,7 +1,7 @@
 // 여러 기기 동시 사용 ②-b 둘째 배포 — 저장·받기 순서(syncEngine.ts)를 앱에 잇는 자리(명세 「다기기_동시사용_설계_2026-12.md」 §5 ②-b)
 // Drive 도우미 → 엔진의 io · 이 탭의 저장 묶음 → 엔진의 host · 한 번에 한 차례 · 결과 처리(저장 표시·벨·다시 확인) · 스스로 물러서기 · 되풀이 멈춤
 // Drive 읽기·쓰기·시계·타이머·화면에 넣기는 밖에서 넣는다. 파일을 지우는 일은 없다.
-import { createSyncEngine, SYNC_LIMITS, SYNC_BAD, SAFE_FILES, syncBellOf } from './syncEngine.ts';
+import { createSyncEngine, SYNC_LIMITS, SYNC_BAD, SAFE_FILES, syncBellOf, failReasonOf } from './syncEngine.ts';
 import type { SyncResult, SyncEngineOpts, SyncApplyInfo } from './syncEngine.ts';
 import { mergeState, sameJson, NON_STATE_KEYS } from './stateMerge.ts';
 
@@ -36,6 +36,8 @@ export type LinkDeps = {
 
 // 조작 없이 되풀이되는 쓰기(두 기기가 서로의 내용에 스스로 반응) — 창 안에 max번이면 받기를 pauseMs 동안 쉰다
 export const LINK_BRAKE = { idleMs: 60 * 1000, windowMs: 10 * 60 * 1000, max: 20, pauseMs: 10 * 60 * 1000 };
+export const LINK_POLL_MS = SYNC_LIMITS.pollMs;
+export const LINK_RECHECK_MS = SYNC_LIMITS.recheckMs;
 export const LINK_OFF = 'off';
 export const LINK_PAUSED = 'paused';
 export const LINK_TEXT = {
@@ -68,9 +70,10 @@ export function remergeSlice(path: string[], was: any, prev: any, val: any): any
 
 // 화면 상태에 넣을 함수 — 합칠 때 본 값 그대로면 합친 값, 그 사이 달라졌으면 다시 합친 값. 오류는 box.fault에 남기고 화면 값을 둔다
 export function mixer(box: { fault: any }) {
-  return (path: string[], was: any, val: any, onMismatch?: 'val') => (prev: any) => {
+  return (path: string[], was: any, val: any, onMismatch?: 'val' | 'prev') => (prev: any) => {
     if (prev === was) return val;
     if (onMismatch === 'val') return val;
+    if (onMismatch === 'prev') return prev;
     try { return remergeSlice(path, was, prev, val); } catch (e) { box.fault = box.fault || e; return prev; }
   };
 }
@@ -96,8 +99,12 @@ export function createSyncLink(deps: LinkDeps) {
   let pausedUntil = 0;
   let brakeBelled = false;
   let recheckT: any = null;
+  let failN = 0;
+  let failBelled = false;
 
+  const gone = () => { if (dead) throw new Error('[Drive] stopped'); };
   const net = async <T>(fn: () => Promise<T>): Promise<T> => {
+    gone();
     try { return await fn(); } catch (e) {
       const m = errText(e);
       if (/\[Drive\]/.test(m)) throw e;
@@ -146,6 +153,7 @@ export function createSyncLink(deps: LinkDeps) {
     now: deps.now,
     newRev: deps.rand,
     getLocal: () => {
+      gone();
       try { if (deps.prepare) deps.prepare(); } catch (e) { log('[sync] prepare', errText(e)); }
       const live = deps.getLive();
       lastLive = live;
@@ -154,6 +162,7 @@ export function createSyncLink(deps: LinkDeps) {
       return snap;
     },
     apply: async (merged: any, info: SyncApplyInfo) => {
+      gone();
       const next = JSON.parse(JSON.stringify(merged));
       try { await deps.apply(next, lastLive, info); } catch (e) { fault = fault || e; throw e; }
       snapLive = undefined;
@@ -196,6 +205,17 @@ export function createSyncLink(deps: LinkDeps) {
     }
   }
 
+  // 저장이 걸린 실패만 센다(받기만 실패한 것은 벨 없음) — bellAt번째에 까닭과 함께 한 번, 성공하면 처음부터
+  function failBell(r: SyncResult, save: boolean) {
+    if (r.ok) { failN = 0; failBelled = false; return; }
+    if (r.stop !== 'error' && r.stop !== 'missing') return;
+    if (!save && !engine.state().owed) return;
+    failN++;
+    if (failN < SYNC_LIMITS.bellAt || failBelled || /\b401\b/.test(r.error)) return;
+    failBelled = true;
+    deps.notify(`Drive 저장에 실패했습니다 — ${failReasonOf(r.stop === 'missing' ? '404' : r.error)}`, 'error');
+  }
+
   function handle(r: SyncResult, save: boolean) {
     if (dead) return;
     if (fault) { fall(`apply — ${errText(fault)}`); return; }
@@ -208,8 +228,9 @@ export function createSyncLink(deps: LinkDeps) {
       else if (save && seenStamp) deps.onSynced({ pu: seenStamp.pu, cu: seenStamp.cu });
       if (r.applyGap && !r.wrote && deps.onGap) { try { deps.onGap(); } catch (e) { log('[sync] onGap', errText(e)); } }
     }
+    failBell(r, save);
     const bell = syncBellOf(r);
-    if (bell) deps.notify(bell.text, bell.type);
+    if (bell && r.stop !== 'error' && r.stop !== 'missing') deps.notify(bell.text, bell.type);
     if (r.unknownLists.length || r.applyGap || r.fallbacks) log('[sync]', { unknownLists: r.unknownLists, applyGap: r.applyGap, fallbacks: r.fallbacks });
     brake(r);
     if (r.recheckMs) {

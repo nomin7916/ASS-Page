@@ -1,12 +1,16 @@
 // @ts-nocheck
 import { useState, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import {
   DRIVE_FILES, getOrCreateIndexFolder, saveDriveFile, loadDriveFile,
   loadVersionTimestamp, saveVersionFile, saveVersionedBackup,
   listBackups, loadBackupById, DriveBackupEntry,
   grantAdminReadAccess, revokeAdminReadAccess,
   getManualLatestEntry,
+  driveFileStat, driveFileText, saveDriveFileSig,
 } from '../driveStorage';
+import { syncPathFor } from '../syncSwitch';
+import { createSyncLink, mixer, sameSlice, sigText, LINK_OFF, LINK_TEXT, LINK_POLL_MS, LINK_RECHECK_MS } from '../syncLink';
 import { flowMapsHaveContent } from '../flowMap';
 import { backtestScenariosHaveContent } from '../backtest';
 import { ledgerBooksHaveContent, ledgerSnapshotsHaveContent } from '../ledger';
@@ -63,7 +67,7 @@ function _preserveStickyPersonalData(stateCore: any, current: any) {
     ledgerSnapshots: keepLedgerSnaps ? curLedgerSnaps : (stateCore.ledgerSnapshots ?? curLedgerSnaps),
   };
 }
-import { GOOGLE_CLIENT_ID, ADMIN_EMAIL } from '../config';
+import { GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE } from '../config';
 
 // SyncStatus 상태 머신
 // idle    → 로그인 전
@@ -95,6 +99,8 @@ interface UseDriveSyncParams {
   // "저장 직전 커밋 → 그 자리에서 payload에 주입"이 유일하게 안전한 경로다. 미제공 시 동작 불변.
   beforeExitSnapshotRef?: React.MutableRefObject<(() => any) | null>;
   onForceLogout: () => void;
+  // 여러 기기 동시 사용 — App이 등록: prepare(합치기 전 미승격 편집 올리기) · apply(받은 내용을 화면에, 넣은 칸 수를 돌려줌)
+  syncHostRef?: React.MutableRefObject<{ prepare?: () => void; apply?: (next: any, live: any, o: any) => number } | null>;
 }
 
 export function useDriveSync({
@@ -110,6 +116,7 @@ export function useDriveSync({
   confirm,
   beforeExitSnapshotRef,
   onForceLogout,
+  syncHostRef,
 }: UseDriveSyncParams) {
   // ── Drive 상태 ──
   const [driveStatus, setDriveStatus] = useState(''); // '' | 'auth_needed' | 'loading' | 'saving' | 'saved' | 'error'
@@ -226,6 +233,173 @@ export function useDriveSync({
     return id;
   };
 
+  // ── 여러 기기 동시 사용 ②-b — 새 저장·받기 길(연결 모듈 · 명세 「다기기_동시사용_설계_2026-12.md」 §5 ②-b) ──
+  // ⚠️ 스위치가 이 탭을 새 길로 보낼 때만 돈다 — 관리자 접속·다른 사용자·?sync=classic·물러선 탭은 syncLinkFor가 null이라 아래 옛 코드 그대로다.
+  // ⚠️ 받은 내용을 넣는 동안(syncApplyingRef)에는 App의 저장 효과가 「바뀜」 도장을 올리지 않는다 — 그래서 넣기 전에 밀린 효과를 먼저 흘려보낸다(syncApply).
+  const syncLinkRef = useRef<any>(null);
+  const syncOffRef = useRef(false);
+  const syncApplyingRef = useRef(false);
+  const syncBootLiveRef = useRef<any>(undefined);
+  const syncDevRef = useRef('');
+  const syncOwedShownRef = useRef(false);
+  const syncKeyAtRef = useRef(0);
+  const syncNotifyRef = useRef(notify);
+  syncNotifyRef.current = notify;
+  const [, setSyncBeat] = useState(0);
+
+  const syncWanted = () => !syncOffRef.current && !adminViewingAsRef.current && syncPathFor({
+    mode: SYNC_MODE, email: authUser?.email, adminEmail: ADMIN_EMAIL, impersonating: !!adminViewingAsRef.current, search: window.location.search,
+  }) === 'engine';
+  const syncLinkFor = (folderId: string) => {
+    const cur = syncLinkRef.current;
+    if (!cur || syncOffRef.current || adminViewingAsRef.current || cur.folderId !== folderId || !cur.link.alive()) return null;
+    return cur.link;
+  };
+  const syncLinkOn = () => syncLinkFor(driveFolderIdRef.current);
+  // 화면에 넣은 내용이 저장 묶음에 실린 뒤인가 — 부팅 직후(넣고 아직 그리기 전)에는 돌지 않는다
+  const syncLiveReady = () => !!saveStateRef.current && saveStateRef.current !== syncBootLiveRef.current;
+  // 저장을 부른 쪽이 넘긴 묶음이 저장 묶음보다 새것이면 그것을 저장 묶음으로(저장 효과가 다시 돌지 않는 칸 — 관리자 접근 허용 등)
+  const syncAdopt = (state: any) => {
+    const cur = saveStateRef.current;
+    if (!state || !cur || state === cur) return;
+    const pu = (x: any) => x.portfolioUpdatedAt || 0;
+    const cu = (x: any) => x.chartPrefsUpdatedAt || 0;
+    const up = (x: any) => x.updatedAt || 0;
+    if (pu(state) > pu(cur) || (pu(state) === pu(cur) && cu(state) >= cu(cur) && up(state) >= up(cur))) saveStateRef.current = state;
+  };
+  // 입력 칸에 글을 치는 중이면 잠깐 기다린다(5초 쉬거나 칸을 벗어나면 · 길어도 30초 · 화면이 숨으면 바로)
+  const syncTypingPause = async () => {
+    const typing = () => {
+      if (document.hidden) return false;
+      const el: any = document.activeElement;
+      const tag = el?.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el?.isContentEditable;
+    };
+    const t0 = Date.now();
+    while (typing() && Date.now() - t0 < 30000 && Date.now() - syncKeyAtRef.current < 5000) await new Promise(res => setTimeout(res, 300));
+  };
+  const syncApply = async (next: any, live: any, info: any) => {
+    const h = syncHostRef?.current;
+    if (!h?.apply) throw new Error('sync: 화면에 넣을 곳이 없음');
+    if (info.kind !== 'reset') await syncTypingPause();
+    flushSync(() => setSyncBeat(n => n + 1));
+    const before = saveStateRef.current;
+    const box = { fault: null as any };
+    let n = 0;
+    syncApplyingRef.current = true;
+    try {
+      flushSync(() => { n = h.apply(next, live, { kind: info.kind, mix: mixer(box), eq: sameSlice }) || 0; });
+    } finally {
+      syncApplyingRef.current = false;
+    }
+    if (box.fault) throw box.fault;
+    for (let i = 0; n > 0 && saveStateRef.current === before && i < 40; i++) await new Promise(res => setTimeout(res, 50));
+    if (n > 0 && saveStateRef.current === before) throw new Error('sync: 넣은 내용이 저장 묶음에 실리지 않음');
+  };
+  const syncAfter = (r: any) => {
+    if (r.stop === 'error' && /\b401\b/.test(r.error || '') && tokenIssuedAtRef.current !== TOKEN_DEAD) {
+      tokenIssuedAtRef.current = TOKEN_DEAD;
+      if (syncStatusRef.current === 'ready') setDriveStatus('auth_needed');
+    }
+    const cur = syncLinkRef.current;
+    if (r.ok && syncOwedShownRef.current && cur && !cur.link.owed()) {
+      syncOwedShownRef.current = false;
+      if (syncStatusRef.current !== 'saving' && syncStatusRef.current !== 'loading') { setSS('ready'); setDriveStatus('saved'); }
+    }
+  };
+  // 부팅에서 STATE를 읽은 직후 — text = Drive 글 그대로(없으면 null) · sig = 읽기 전에 잰 서명
+  const startSyncLink = (folderId: string, text: string | null, sig: any) => {
+    if (syncLinkRef.current) syncLinkRef.current.link.stop();
+    if (!syncDevRef.current) syncDevRef.current = `${/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'pc'}-${Math.random().toString(36).slice(2, 8)}`;
+    const tok = () => driveTokenRef.current;
+    const link = createSyncLink({
+      stateName: DRIVE_FILES.STATE,
+      drive: {
+        stat: (name, id) => driveFileStat(tok(), folderId, name, id),
+        text: (id) => driveFileText(tok(), id),
+        save: (name, data, id) => saveDriveFileSig(tok(), folderId, name, data, id),
+        saveVersion: (at) => saveVersionFile(tok(), folderId, at),
+      },
+      dev: syncDevRef.current,
+      now: () => Date.now(),
+      rand: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      getLive: () => {
+        if (adminViewingAsRef.current || driveFolderIdRef.current !== folderId) { link.stop(); throw new Error('[Drive] stopped'); }
+        return saveStateRef.current;
+      },
+      prepare: () => { const h = syncHostRef?.current; if (h?.prepare) flushSync(() => h.prepare()); },
+      apply: syncApply,
+      onSynced: ({ pu, cu }) => {
+        if (pu > lastDriveSavedPortfolioUpdatedAtRef.current) lastDriveSavedPortfolioUpdatedAtRef.current = pu;
+        if (cu > lastDriveSavedChartPrefsAtRef.current) lastDriveSavedChartPrefsAtRef.current = cu;
+      },
+      onGap: () => {
+        const now = Date.now();
+        portfolioUpdatedAtRef.current = now;
+        if (saveStateRef.current) saveStateRef.current = { ...saveStateRef.current, portfolioUpdatedAt: now };
+        setTimeout(() => { if (syncLinkOn() && saveStateRef.current) saveAllToDrive(saveStateRef.current); }, 0);
+      },
+      onResult: syncAfter,
+      notify: (text, type) => syncNotifyRef.current(text, type),
+      onFallback: (why) => {
+        syncOffRef.current = true;
+        console.error('[sync] 이 탭은 예전 방식으로 —', why);
+        syncNotifyRef.current(LINK_TEXT.fallback, 'warning');
+      },
+      timer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (t) => clearTimeout(t),
+      visible: () => !document.hidden,
+      idleMs: () => Date.now() - lastActivityAtRef.current,
+      log: (...a) => console.warn(...a),
+    });
+    link.boot(text, sig ? sigText(sig) : null, sig ? sig.id : '');
+    syncLinkRef.current = { link, folderId };
+  };
+  const syncPoll = () => {
+    const link = syncLinkOn();
+    if (!link || !driveTokenRef.current || tokenIssuedAtRef.current === TOKEN_DEAD) return;
+    if (!stateAppliedRef.current || !syncLiveReady() || adminTransitioningRef.current || syncStatusRef.current === 'loading') return;
+    link.poll().catch(() => {});
+  };
+  // 새 길로 STATE 저장 — null = 이 탭은 옛 방식(연결 없음·물러섬) · '' = 저장됨 · 'owed' = 다음 차례가 마친다 · 'held' = 멈춤(쓰지 않음)
+  const syncSaveState = async (folderId: string, state: any, versioned: false | 'manual' | 'auto') => {
+    const link = syncLinkFor(folderId);
+    if (!link) return null;
+    if (!syncLiveReady()) return '';
+    syncAdopt(state);
+    let r = await link.save();
+    if (r.stop === LINK_OFF) return null;
+    if (!r.ok && versioned === 'manual' && link.held() && await confirm('다른 기기와 합치지 못했습니다.\n이 기기 내용으로 저장할까요?')) {
+      r = await link.force();
+      if (r.stop === LINK_OFF) return null;
+    }
+    if (r.ok) return '';
+    if (r.stop === 'error' || r.stop === 'missing') {
+      const e: any = new Error(r.error || '[Drive] 파일 확인 실패 404');
+      e.syncQuiet = true;
+      throw e;
+    }
+    return r.stop === 'check-failed' || r.stop === 'bad-remote' || r.stop === 'held' || r.stop === 'bad-local' ? 'held' : 'owed';
+  };
+  // 통째 교체(백업·파일 복원) — true = 새 길로 씀 · false = 이 탭은 옛 방식(부른 쪽이 옛 쓰기)
+  const syncRestoreState = async (folderId: string, payload: any) => {
+    const link = syncLinkFor(folderId);
+    if (!link) return false;
+    const r = await link.restore(payload);
+    if (r.stop === LINK_OFF) return false;
+    if (!r.ok) throw new Error(r.error || `[Drive] 복원 저장 실패 — ${r.stop}`);
+    return true;
+  };
+  // 앱 닫기 — null = 이 탭은 옛 방식(부른 쪽이 옛 쓰기) · 그 밖에는 새 길로 저장한 결과
+  const syncCloseSave = async (state: any) => {
+    const link = syncLinkOn();
+    if (!link) return null;
+    if (!syncLiveReady()) return { ok: false, stop: 'wait' };
+    syncAdopt(state);
+    const r = await link.save();
+    return r.stop === LINK_OFF ? null : r;
+  };
+
   // ── 세션 초기화 — 로그인 직후 1회 호출, Drive에 세션 파일 기록 ──
   // 다른 기기에서 새로 로그인하면 세션 파일이 덮어써져 기존 기기가 자동 로그아웃됨
   const initSession = async () => {
@@ -271,8 +445,18 @@ export function useDriveSync({
       //    STOCK을 함께 적용하면 첫 렌더부터 최종값이다. allSettled인 이유: STOCK 실패가 STATE 적용을
       //    막으면 안 된다(강등 경로 = 옛 동작). 대기 상한은 STOCK_HYDRATE_WAIT_MS.
       const stockLoad = loadDriveFile(token, folderId, DRIVE_FILES.STOCK);
+      // 새 길: 서명을 먼저 재고 글 그대로 읽는다(그 글이 합치기의 기준) · 옛 길: 종전 그대로
+      const viaLink = syncWanted();
+      let bootSig: any = null;
+      let bootText: string | null = null;
+      const stateLoad = !viaLink ? loadDriveFile(token, folderId, DRIVE_FILES.STATE) : (async () => {
+        bootSig = await driveFileStat(token, folderId, DRIVE_FILES.STATE);
+        if (!bootSig) return null;
+        bootText = await driveFileText(token, bootSig.id);
+        return JSON.parse(bootText);
+      })();
       const [stateRes, marketRes, stockRes] = await Promise.allSettled([
-        loadDriveFile(token, folderId, DRIVE_FILES.STATE),
+        stateLoad,
         loadDriveFile(token, folderId, DRIVE_FILES.MARKET),
         Promise.race([stockLoad, new Promise(res => setTimeout(() => res(STOCK_TIMED_OUT), STOCK_HYDRATE_WAIT_MS))]),
       ]);
@@ -318,12 +502,13 @@ export function useDriveSync({
 
       if (!stateData) {
         // Drive에 STATE가 없음을 확인 — 신규 사용자. 덮어쓸 기존 상태가 없으므로 종료 저장을 열어 둔다.
+        if (viaLink) { syncBootLiveRef.current = undefined; startSyncLink(folderId, null, null); }
         stateAppliedRef.current = true;
         setSS('ready'); setDriveStatus(''); return null;
       }
 
       let stateToApply = stateData as any;
-      if (updateAccessLog) {
+      if (updateAccessLog && !viaLink) {
         const now = Date.now();
         const prev = (stateData as any).accessLog;
         const updatedLog = {
@@ -337,12 +522,21 @@ export function useDriveSync({
         lastDriveSavedPortfolioUpdatedAtRef.current = (stateData as any).portfolioUpdatedAt || 0;
       }
 
+      if (viaLink) syncBootLiveRef.current = saveStateRef.current;
       applyStateData(stateToApply, null, marketData, opts);
       stateAppliedRef.current = true;
       // 로드한 portfolioUpdatedAt/chartPrefsUpdatedAt을 ref에 동기화 — 초기 로드 시 useEffect가 새
       // 타임스탬프를 만들어 lastDriveSaved*보다 커지는 것을 방지 (의도치 않은 자동 저장 억제)
       portfolioUpdatedAtRef.current = (stateToApply as any).portfolioUpdatedAt || 0;
       lastDriveSavedChartPrefsAtRef.current = (stateToApply as any).chartPrefsUpdatedAt || 0;
+      if (viaLink) {
+        // 도장은 이 기기 시계를 넘지 않게 — 다른 기기의 시계가 앞서 있어도 이 기기에서 고친 것이 「저장할 것」으로 잡힌다
+        const now = Date.now();
+        portfolioUpdatedAtRef.current = Math.min(portfolioUpdatedAtRef.current, now);
+        lastDriveSavedPortfolioUpdatedAtRef.current = portfolioUpdatedAtRef.current;
+        lastDriveSavedChartPrefsAtRef.current = Math.min(lastDriveSavedChartPrefsAtRef.current, now);
+        startSyncLink(folderId, bootText, bootSig);
+      }
       setSS('ready');
       setDriveStatus('saved');
 
@@ -435,7 +629,8 @@ export function useDriveSync({
       // version 파일은 포트폴리오 구조 변경 시에만 갱신 (다기기 sync 트리거 최소화)
       const portfolioChanged = (state.portfolioUpdatedAt || 0) > lastDriveSavedPortfolioUpdatedAtRef.current;
       const chartPrefsChanged = (state.chartPrefsUpdatedAt || 0) > lastDriveSavedChartPrefsAtRef.current;
-      if (portfolioChanged || chartPrefsChanged) {
+      const viaLink = (portfolioChanged || chartPrefsChanged) ? await syncSaveState(folderId, state, versioned) : null;
+      if ((portfolioChanged || chartPrefsChanged) && viaLink === null) {
         await saveDriveFile(token, folderId, DRIVE_FILES.STATE, stateCore);
         if (portfolioChanged) {
           await saveVersionFile(token, folderId, state.portfolioUpdatedAt || 0);
@@ -453,11 +648,13 @@ export function useDriveSync({
           });
         }
       }
+      // 새 길로 저장했으면 백업도 지금 저장 묶음(받아 합친 내용 포함)으로
+      const backupCore = viaLink === null ? stateCore : _stripStateForSave(saveStateRef.current ?? state);
       if (versioned) {
-        saveVersionedBackup(token, folderId, stateCore, versioned).catch(() => {});
+        saveVersionedBackup(token, folderId, backupCore, versioned).catch(() => {});
       }
       if (versioned === 'manual') {
-        saveDriveFile(token, folderId, DRIVE_FILES.MANUAL_LATEST, { ...stateCore, manualSavedAt: Date.now() }).catch(() => {});
+        saveDriveFile(token, folderId, DRIVE_FILES.MANUAL_LATEST, { ...backupCore, manualSavedAt: Date.now() }).catch(() => {});
       }
       backupDone = true;
       await Promise.all([
@@ -474,7 +671,8 @@ export function useDriveSync({
         saveDriveFile(token, folderId, DRIVE_FILES.MARKET, { marketIndices: mi, marketIndicators: mInd, indicatorHistoryMap: ihm }),
       ]);
       setSS('ready');
-      setDriveStatus('saved');
+      setDriveStatus(viaLink === 'held' ? 'error' : viaLink === 'owed' ? 'saving' : 'saved');
+      if (viaLink === 'owed') { syncOwedShownRef.current = true; setTimeout(syncPoll, LINK_RECHECK_MS); }
       saveFailNotifiedRef.current = false;   // 실패 스트릭 종료 → 다음 실패는 다시 1건 알린다
       // 저장 중 차단된 최신 상태가 있으면 즉시 재실행
       const pending = pendingSaveRef.current;
@@ -485,6 +683,9 @@ export function useDriveSync({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('Drive 저장 실패:', err);
+      // 새 길의 실패 — 벨은 연결 모듈이 까닭과 함께 한 번 남긴다 · 밀린 쓰기는 다음 받기 차례가 마친다
+      const syncQuiet = !!(err as any)?.syncQuiet;
+      if (syncQuiet) syncOwedShownRef.current = true;
       // 401: 토큰 만료 → 무음 갱신 후 1회 재시도 (팝업 없이, 무한 루프 방지)
       if (msg.includes('401') && !isRetry && tokenClientRef.current) {
         const newToken = await new Promise<string | null>((resolve) => {
@@ -519,7 +720,7 @@ export function useDriveSync({
       setDriveStatus('error');
       if (!isRetry) {
         // 연속 실패 구간당 1건만 — 상세는 위 console.error가 매번 남긴다(래치 근거는 선언부 주석).
-        if (!saveFailNotifiedRef.current) {
+        if (!syncQuiet && !saveFailNotifiedRef.current) {
           saveFailNotifiedRef.current = true;
           notify('Drive 저장에 실패했습니다. 잠시 후 재시도합니다...', 'error');
         }
@@ -567,6 +768,7 @@ export function useDriveSync({
     setDriveToken(t);
     if (syncStatusRef.current !== 'loading') setSS('ready');
     setDriveStatus('');
+    syncPoll();
     if (saveAfterTokenRef.current) {
       saveAfterTokenRef.current = false;
       setTimeout(() => {
@@ -639,6 +841,8 @@ export function useDriveSync({
   // ── Drive version 파일 확인 → 최신이면 전체 STATE 로드 ──
   const checkAndSyncFromDrive = async () => {
     if (!driveTokenRef.current || isInitialLoad.current) return;
+    // 새 길: 받기는 연결 모듈이 한다(다른 기기 로그인을 이유로 로그아웃하지 않는다)
+    if (syncLinkOn()) { lastDriveCheckAtRef.current = Date.now(); syncPoll(); return; }
     if (syncStatusRef.current === 'saving') return;
     if (adminTransitioningRef.current) return;
     if (driveCheckInProgressRef.current) return;
@@ -759,7 +963,8 @@ export function useDriveSync({
       // React 상태 적용
       lastDriveSavedPortfolioUpdatedAtRef.current = 0;
       applyBackupData(stateData, accountChartStatesRef);
-      const { stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, ...stateCore } = stateData;
+      // 「처음 사본」·안전 사본 파일로 복원해도 그 파일의 계보·사본 표시는 싣지 않는다
+      const { stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, _sync, _keep, ...stateCore } = stateData;
       const normalizedPortfolios = stateCore.portfolios?.map((p: any) => ({
         ...p,
         startDate: p.portfolioStartDate || p.startDate || '',
@@ -768,13 +973,16 @@ export function useDriveSync({
       const newUpdatedAt = Date.now();
       // Drive에 직접 저장 — 토큰이 있어야 이 라인에 도달하므로 if 조건 불필요
       const folderId = await ensureDriveFolder(driveTokenRef.current);
-      await saveDriveFile(driveTokenRef.current, folderId, DRIVE_FILES.STATE, {
+      const restored = {
         ...stateCore,
         portfolios: normalizedPortfolios ?? stateCore.portfolios,
         ..._preserveStickyPersonalData(stateCore, saveStateRef.current),
         portfolioUpdatedAt: newUpdatedAt,
-      });
-      await saveVersionFile(driveTokenRef.current, folderId, newUpdatedAt);
+      };
+      if (!await syncRestoreState(folderId, restored)) {
+        await saveDriveFile(driveTokenRef.current, folderId, DRIVE_FILES.STATE, restored);
+        await saveVersionFile(driveTokenRef.current, folderId, newUpdatedAt);
+      }
       lastDriveSavedPortfolioUpdatedAtRef.current = newUpdatedAt;
       portfolioUpdatedAtRef.current = newUpdatedAt;
       setSS('ready');
@@ -809,7 +1017,7 @@ export function useDriveSync({
       applyBackupData(stateData, accountChartStatesRef);
       appliedLocally = true;
       // Drive STATE에 백업 내용 즉시 반영
-      const { stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, ...stateCore } = stateData;
+      const { stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, _sync, _keep, ...stateCore } = stateData;
       // portfolioStartDate가 ''인 백업도 정규화하여 Drive STATE에 항상 올바른 값 저장
       const normalizedPortfolios = stateCore.portfolios?.map((p: any) => ({
         ...p,
@@ -818,13 +1026,16 @@ export function useDriveSync({
       }));
       const newUpdatedAt = Date.now();
       const folderId = await ensureDriveFolder(driveTokenRef.current);
-      await saveDriveFile(driveTokenRef.current, folderId, DRIVE_FILES.STATE, {
+      const restored = {
         ...stateCore,
         portfolios: normalizedPortfolios ?? stateCore.portfolios,
         ..._preserveStickyPersonalData(stateCore, saveStateRef.current),
         portfolioUpdatedAt: newUpdatedAt,
-      });
-      await saveVersionFile(driveTokenRef.current, folderId, newUpdatedAt);
+      };
+      if (!await syncRestoreState(folderId, restored)) {
+        await saveDriveFile(driveTokenRef.current, folderId, DRIVE_FILES.STATE, restored);
+        await saveVersionFile(driveTokenRef.current, folderId, newUpdatedAt);
+      }
       lastDriveSavedPortfolioUpdatedAtRef.current = newUpdatedAt;
       portfolioUpdatedAtRef.current = newUpdatedAt;
       setSS('ready');
@@ -891,6 +1102,20 @@ export function useDriveSync({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [authUser]);
+
+  // ── 새 길: 20초마다 받기(화면이 보일 때만) · 글 치는 중인지 보려고 마지막 키 시각을 적는다 ──
+  useEffect(() => {
+    if (!authUser || !syncWanted()) return;
+    const onKey = () => { syncKeyAtRef.current = Date.now(); };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('input', onKey, true);
+    const id = setInterval(() => { if (!document.hidden && !isInitialLoad.current) syncPoll(); }, LINK_POLL_MS);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('input', onKey, true);
     };
   }, [authUser]);
 
@@ -1044,6 +1269,8 @@ export function useDriveSync({
     stockLoadFailedRef,
     stateAppliedRef,
     stockMetaRef,
+    syncApplyingRef,
+    syncCloseSave,
     // 함수
     ensureDriveFolder,
     loadFromDrive,
