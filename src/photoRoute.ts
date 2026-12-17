@@ -6,7 +6,7 @@
 //   과세(과표) 화면(→ 과표 계산기 그 종목 — 화면 제목으로 종목 · 계산기 머리 카메라와 같은 ocrTaxRead → planTaxCalcPaste · 배당 과표는 빈 달만)
 //   주문·체결내역은 과표 계산기에도(그 종목 매매 — 과세 화면이 없어도)
 // ⚠️ import = tradeOcr·tradePhoto·holdingsPhoto·taxCalcPaste·utils(.ts)만 — verify:photo-route 직접 import.
-import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand, OCR_FLAG_TEXT } from './tradeOcr.ts';
+import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrDivNotice, parseOcrUsDividends, parseOcrUsDivTable, mergeUsDivParts, parseOcrTrades, parseOcrTaxBase, mergeOcrPhotosInfo, ocrTradeDays, checkOcrTrades, guessOcrCodes, splitOcrTrades, planDivPhoto, pickDivPlan, ocrTaxRead, ocrRows, matchCand, OCR_FLAG_TEXT } from './tradeOcr.ts';
 import { parseTradeText, groupTrades, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, pasteMore, pastePick, taxExFills } from './taxCalcPaste.ts';
@@ -45,7 +45,10 @@ export function otherPhotoOf(lines: any[], cands: { code: string; name: string }
   if (ut.length) return { divs: [], divNoName: false, trades: null, tax: false, lines: ls, usDivs: ut };
   const us = parseOcrUsDividends(ls).rows;
   if (us.length) return { divs: [], divNoName: false, trades: null, tax: false, lines: ls, usDivs: us };
-  const d = parseOcrDividends(ls);
+  const d0 = parseOcrDividends(ls);
+  // 거래내역 표가 아니면 「권리 입금 안내」 알림톡(카카오톡) — 날짜가 없으면 '' (사진 맞추기 창이 찍은 날로 채운다)
+  const nt = d0.rows.length ? [] : parseOcrDivNotice(ls);
+  const d = nt.length ? { rows: nt, header: true, nameCol: true } : d0;
   const t = classifyOcr(ls) === 'orders' ? parseOcrTrades(ls, cands || [], today) : null;
   const trades = t && t.header && t.trades.length > 0 ? t.trades : null;
   const divNoName = d.rows.length === 0 && d.header && !d.nameCol && ls.some(l => /분배금|배당금/.test(String((l && l.text) || '').replace(/\s/g, '')));

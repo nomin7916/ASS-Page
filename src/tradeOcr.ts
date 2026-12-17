@@ -1190,7 +1190,7 @@ export function parseOcrCash(lines: OcrLineIn[]): OcrCash | null {
 //   (「삼성 KODEX 반도」/「체타겟위클리커…」) → 다른 글줄은 **가장 가까운 거래(날짜·종류 줄 가운데)**에 붙인다.
 //   거래금액 = 세전(예: 61,800) · 세금+수수료 = 세금(빈칸 = 0원 — 비과세) · 세후 = 거래금액 − 세금(= 그 줄 입출금액 60,060).
 //   ⚠️ 종목명 칸이 없는 화면(옆으로 넘긴 둘째·셋째 화면)은 종목을 알 수 없다 → rows 없이 nameCol:false.
-export interface OcrDivRow { date: string; name: string; gross: number | null; tax: number; net: number | null; conf: number; kind: string }
+export interface OcrDivRow { date: string; name: string; gross: number | null; tax: number; net: number | null; conf: number; kind: string; code?: string }
 const DIV_KIND = /분배|배당/;
 const DIV_NOT = /출금|취소|정정|재투자/;
 export function parseOcrDividends(lines: OcrLineIn[]): { rows: OcrDivRow[]; header: boolean; nameCol: boolean } {
@@ -1244,6 +1244,51 @@ export function parseOcrDividends(lines: OcrLineIn[]): { rows: OcrDivRow[]; head
   return { rows, header: true, nameCol: !!hName };
 }
 
+// ── 미래에셋 「권리 입금 안내」 알림톡(카카오톡 · 사용자 요청 2026-12-17 「이 사진을 넣어도 분배금 실입금액과 과세 금액이 적용」) ──
+// 「- 종목명 : A0177R0 미래에셋 TIGER 반도체TOP10커버드콜액티브증권상장지수투자신탁(주식-파생형)」(여러 줄로 잘림) ·
+// 「- 배정금액(세전) : 1,273,216원」 · 「- 소득세 : 41,480원」 · 「- 지방소득세 : 4,140원」 · 「- 세후금액 : 1,227,596원」.
+// 세금 = 소득세 + 지방소득세 · 세후가 없으면 세전 − 세금. 날짜는 글에 없다(있으면 읽는다) → date '' (부르는 쪽이 사진 찍은 날로).
+// 종목코드(A + 6자리)가 있으면 code — 이름보다 먼저 맞춘다(decideDivCand).
+export function parseOcrDivNotice(lines: OcrLineIn[]): OcrDivRow[] {
+  const ls = (lines || []).filter(l => l && typeof l.text === 'string' && l.text.trim())
+    .slice().sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  const nz = (t: string) => t.replace(/\s/g, '').replace(/[–—]/g, '-');
+  const all = ls.map(l => nz(l.text)).join('');
+  if (!/(분배금|배당금|권리)입금/.test(all) || !/세후금액|배정금액/.test(all)) return [];
+  const amt = (t: string, re: RegExp) => { const m = t.match(re); return m ? num(m[1]) : null; };
+  const rows: OcrDivRow[] = [];
+  const starts = ls.map((l, i) => (/종목명[:：]/.test(nz(l.text)) ? i : -1)).filter(i => i >= 0);
+  starts.forEach((st, si) => {
+    const end = si + 1 < starts.length ? starts[si + 1] : ls.length;
+    const seg = ls.slice(st, end);
+    let name = nz(seg[0].text).split(/종목명[:：]/)[1] || '';
+    let conf = seg[0].conf;
+    for (let k = 1; k < seg.length; k++) {
+      const t = nz(seg[k].text);
+      if (/^[■□▪●•\-·*]|[:：]|입금내역/.test(t)) break;
+      name += t; conf = Math.min(conf, seg[k].conf);
+    }
+    let code: string | undefined;
+    const cm = name.match(/^A?([0-9O][0-9A-Z]{5})(?=[가-힣A-Za-z])/);
+    if (cm) { code = cm[1]; name = name.slice(cm[0].length); }
+    name = name.replace(/(증권|부동산)?(자?투자신탁|상장지수).*$/, '').replace(/\(.*$/, '').trim();
+    const body = seg.map(l => nz(l.text).replace(/^[-·•*]+/, ''));
+    const pick = (re: RegExp) => { for (const t of body) { const v = amt(t, re); if (v != null) return v; } return null; };
+    const N = '([0-9][0-9,]*)원?';
+    const gross = pick(new RegExp(`^배정금액(?:\\(?세전\\)?)?[:：]${N}`));
+    const inc = pick(new RegExp(`^소득세[:：]${N}`)) || 0;
+    const loc = pick(new RegExp(`^지방소득세[:：]${N}`)) || 0;
+    let net = pick(new RegExp(`^세후금액[:：]${N}`));
+    const tax = inc + loc;
+    if (net == null && gross != null) net = gross - tax;
+    const dm = body.join('').match(/(20\d{2})[./-](\d{1,2})[./-](\d{1,2})/);
+    const date = dm ? `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}` : '';
+    if (net == null || !name) return;
+    rows.push({ date, name, gross, tax, net, conf: Math.min(conf, ...seg.map(l => l.conf)), kind: '권리입금', ...(code ? { code } : {}) });
+  });
+  return rows;
+}
+
 // 거래내역 종목명 → 이 계좌 종목. 증권사 화면은 운용사 이름을 앞에 붙이고(「KB RISE …」「삼성 KODEX …」「신한 SOL …」), 운용사는 상표를 바꾼다
 //   (KBSTAR→RISE · TIMEFOLIO→TIME …) — 운용사·상표 표(src/etfBrand.ts)로 같은 종목을 찾는다(사용자 요청 2026-12-03).
 //   ⚠️ 붙어 읽힌 「KBSTAR」처럼 상표 자체가 운용사 이름으로 시작하는 경우를 망치지 않게, 떼는 것은 빈칸 뒤 또는 알려진 상표 앞일 때뿐.
@@ -1288,7 +1333,10 @@ export function rankDivCands(r: { date: string; name: string; gross: number | nu
     .sort((a, b) => b.score - a.score || Number(b.amt) - Number(a.amt));
 }
 // 사진 한 줄의 종목 정하기 — { c, how } 또는 { picks }(고르기) 또는 null(비슷한 종목 없음)
-export function decideDivCand(r: { date: string; name: string; gross: number | null }, cands: DivCand[], expect?: DivPlanOpts['expect']): { c: DivCand; how: DivHow } | { picks: DivPick[] } | null {
+export function decideDivCand(r: { date: string; name: string; gross: number | null; code?: string }, cands: DivCand[], expect?: DivPlanOpts['expect']): { c: DivCand; how: DivHow } | { picks: DivPick[] } | null {
+  const cn = (x: any) => String(x || '').toUpperCase().replace(/O/g, '0');
+  const byCode = r.code ? cands.filter(c => cn(c.code) === cn(r.code)) : [];
+  if (byCode.length === 1) return { c: byCode[0], how: 'name' };
   const m = matchDivName(r.name, cands);
   if (m) return { c: m, how: 'name' };
   const lc = learnedPhotoCode(r.name);

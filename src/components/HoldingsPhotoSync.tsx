@@ -545,7 +545,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       if (r.kind === 'holdings') {
         holds.push(...parseOcrHoldings(lines, cands).holds);
         if (r.cash && !cashInHold) cashInHold = r.cash;
-      } else if (r.kind === 'other') others.push({ ...r.other, usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
+      } else if (r.kind === 'other') others.push({ ...r.other, divs: (r.other.divs || []).map(d => (d.date ? d : { ...d, date: p.shot || today })), usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
       else if (r.kind === 'cash') { if (!cash) cash = r.cash; }
       else unknown++;
     }

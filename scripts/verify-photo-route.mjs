@@ -445,7 +445,7 @@ const ocrFn = (hp.match(/const ocrFiles = async \(list\) => \{[\s\S]*?\n  \};/) 
 const procFn = (hp.match(/const processPhotos = \(photos, unknown0, files, merge\) => \{[\s\S]*?\n  \};/) || [''])[0];
 ok('#W2 사진 맞추기 창 — 사진마다 photoRouteOf로 갈 곳 · 잔고 밖 사진(others)은 잔고보다 먼저 넣는다 · AI(2순위)는 아무것도 못 알아봤을 때만',
   /import \{ photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo \} from '\.\.\/photoRoute';/.test(hp)
-  && /const r = photoRouteOf\(lines, cands, today\);/.test(procFn) && /else if \(r\.kind === 'other'\) others\.push\(\{ \.\.\.r\.other, usDivs: \(r\.other\.usDivs \|\| \[\]\)\.map\(d => \(\{ \.\.\.d, shot: p\.shot \}\)\) \}\);/.test(procFn)
+  && /const r = photoRouteOf\(lines, cands, today\);/.test(procFn) && /else if \(r\.kind === 'other'\) others\.push\(\{ \.\.\.r\.other, divs: \(r\.other\.divs \|\| \[\]\)\.map\(d => \(d\.date \? d : \{ \.\.\.d, date: p\.shot \|\| today \}\)\), usDivs: \(r\.other\.usDivs \|\| \[\]\)\.map\(d => \(\{ \.\.\.d, shot: p\.shot \}\)\) \}\);/.test(procFn)
   && procFn.indexOf("const extra = anyOther ? applyOthers(others, holds, today, merge || 'once') : null;") > 0
   && procFn.indexOf('const extra = anyOther') < procFn.indexOf('applyHoldText(')
   && procFn.indexOf('if (holds.length === 0 && (cashPlan || extra)) {') > 0

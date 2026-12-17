@@ -420,6 +420,14 @@ if (O && P && HP && U) {
   ];
   const nt = O.parseOcrTaxBase(newTax, TG, TODAY);
   eq('#X11 「전일과표기준가격」 = 그날 과표(bases 3줄) · 배당 과표(exs) 0줄', [nt.bases.map(b => [b.date, b.taxBase]), nt.exs.length], [[['2026-12-13', 10293.65], ['2026-12-12', 10293.65], ['2026-12-11', 10293.65]], 0]);
+  // #X12 미래에셋 「권리 입금 안내」 알림톡(사용자 요청 2026-12-17) — 세전·세금(소득세+지방소득세)·세후 · 코드(A0177RO → 0177R0)로 종목
+  const NT = ['[미래에셋증권] 권리 입금 안내', '되어 ETF/상장클래스 분배금입금이 되었습', '■ 대상종목', '- 계좌번호 : 010-87**-**17-6', '- 종목명 : A0177RO 미래에셋 TIGER 반도', '체TOP10커버드콜액티브증권상장지수투자', '신탁(주식-파생형)', '■ 입금내역', '- 기준일 잔고수량 : 10,976주', '- 주당배정금 : 116원', '- 배정금액(세전) : 1,273,216원', '- 소득세 : 41,480원', '- 지방소득세 : 4,140원', '- 세후금액 : 1,227,596원', '■ 꼭 확인해 주세요']
+    .map((text, i) => ({ text, conf: 0.95, x0: 0.15, y0: 0.05 + i * 0.035, x1: 0.8, y1: 0.075 + i * 0.035 }));
+  const nr = O.parseOcrDivNotice(NT);
+  const ncands = [{ pid: 'p', code: '0177R0', name: 'TIGER 반도체TOP10커버드콜액티브' }, { pid: 'p', code: '091160', name: 'KODEX 반도체' }];
+  const nd = O.decideDivCand({ ...nr[0], date: '2026-12-17' }, ncands);
+  eq('#X12 알림톡 → 세전 1,273,216 · 세금 45,620 · 세후 1,227,596 · 종목 0177R0', [nr.length, nr[0].gross, nr[0].tax, nr[0].net, nr[0].date, nd && nd.c && nd.c.code], [1, 1273216, 45620, 1227596, '', '0177R0']);
+  ok('#X12b 알림톡이 아닌 화면(거래내역 표·주문내역)은 읽지 않음', O.parseOcrDivNotice(L('mock')).length === 0);
   // #R 카드형 잔고(사용자 요청 2026-11-27 — 퇴직계좌 연금계좌현황 사진으로 표의 같은 종목에 총 수량·매입금액)
   const L5 = (k) => FX5[k].map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 }));
   const RC = [{ code: '0047A0', name: 'RISE 삼성전자SK하이닉스채권혼합50' }, { code: '0005A0', name: 'ACE K휴머노이드로봇' }, { code: '360750', name: 'TIGER 미국S&P500' }];
@@ -576,7 +584,7 @@ ok(`#W15 사진 단추는 카메라 기호(Camera)로 통일 — ImagePlus 없�
   const dst = stripComments(read('src/components/DividendSummaryTable.tsx'));
   ok('#W16 분배금 현황 — 거래내역 「분배금 입금」 사진 단추(카메라) · 프로그램 읽기 → parseOcrDividends → planDivPhoto · 세후 = actualDividend · 세금 = dividendTaxAmounts(0 = 비과세) · 지난 해 잠금(whenEditable) · 되돌리기 · 저장 키 = 지급일의 배당락월(buildPaySlots·buildFallbackExYms)',
     /import \{ Camera, RotateCcw, X \} from 'lucide-react'/.test(dst) && /import \{ loadOcrEngine, ocrFile \} from '\.\.\/screenOcr'/.test(dst)
-    && /import \{ parseOcrDividends, planDivPhoto, pickDivPlan \} from '\.\.\/tradeOcr'/.test(dst) && /import \{ learnPhotoName \} from '\.\.\/etfBrand'/.test(dst) && /import \{[^}]*\bPASTE_PHOTO_ACCEPT\b[^}]*\} from '\.\.\/taxCalcPaste'/.test(dst)
+    && /import \{ parseOcrDividends, parseOcrDivNotice, planDivPhoto, pickDivPlan \} from '\.\.\/tradeOcr'/.test(dst) && /parseOcrDivNotice\(lines\)/.test(dst) && /import \{ learnPhotoName \} from '\.\.\/etfBrand'/.test(dst) && /import \{[^}]*\bPASTE_PHOTO_ACCEPT\b[^}]*\} from '\.\.\/taxCalcPaste'/.test(dst)
     && /parseOcrDividends\(lines\)/.test(dst) && /planDivPhoto\(rows, cands, divOpts\(viewYear\)\)/.test(dst) && /const divOpts = \(year\) => \(\{ year, exYmOf: divExYmOf, cur: divCurOf, expect: divExpectOf \}\);/.test(dst)
     && /updatePortfolioActualDividend\(r\.pid, r\.code, r\.exYm, r\.net\)/.test(dst) && /updatePortfolioDividendTaxAmount\(r\.pid, r\.code, r\.exYm, r\.tax\)/.test(dst)
     && /whenEditable\(\(\) => \{\s*if \(!live\(\)\) return;/.test(dst) && /r\.before\?\.amt \?\? null/.test(dst)

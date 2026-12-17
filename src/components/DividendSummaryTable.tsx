@@ -12,7 +12,8 @@ import { dividendRecordQty } from '../dividendQty';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { Camera, RotateCcw, X } from 'lucide-react';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { parseOcrDividends, planDivPhoto, pickDivPlan } from '../tradeOcr';
+import { parseOcrDividends, parseOcrDivNotice, planDivPhoto, pickDivPlan } from '../tradeOcr';
+import { shotDateOf } from '../photoRoute';
 import { learnPhotoName } from '../etfBrand';
 import { PASTE_PHOTO_ACCEPT, TAX_CALC_TYPES } from '../taxCalcPaste';
 
@@ -1070,7 +1071,10 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
       let lines;
       try { lines = await ocrFile(files[i]); } catch { none++; continue; }
       const r = parseOcrDividends(lines);
+      // 「권리 입금 안내」 알림톡(카카오톡) — 날짜가 글에 없으면 사진 찍은 날
+      const nt = r.rows.length ? [] : parseOcrDivNotice(lines);
       if (r.rows.length) rows.push(...r.rows);
+      else if (nt.length) { const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); rows.push(...nt.map(x => (x.date ? x : { ...x, date: shotDateOf(files[i] && files[i].lastModified, today) }))); }
       else if (r.header && !r.nameCol) noName++;
       else none++;
     }
