@@ -21,6 +21,7 @@ import MobileStockChart from './MobileStockChart';
 import MobileReturnChart from './MobileReturnChart';
 import MobileDividend from './MobileDividend';
 import MobileAcctTrades from './MobileAcctTrades';
+import MobileCalendar from './MobileCalendar';
 import { ACCT_TRADE_SKIP } from '../mobileTrades';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -37,6 +38,8 @@ const ELLIPSIS = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'elli
 const ACCT_BTN = (C) => ({ ...RESET, flex: '0 1 88px', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' });
 // 관심종목에서 연 종목 차트(시안 A) — 관심종목 칸(App, z 1050) 위에 body로 띄운다
 const WATCH_CHART_Z = 1060;
+// 대시보드 둥근 단추(투자수익 · 분배금 · 관심종목 · 투자달력) — 넷이어도 좁은 휴대폰에서 한 줄(칸이 줄어든다)
+const DASH_BTN = (C) => ({ ...RESET, flex: '0 1 88px', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' });
 const ACCT_ICON = (C) => ({ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' });
 
 // 계좌 「수익률」(사용자 요청 2026-12-15) — 행은 App이 PC 계좌 차트와 같은 함수(buildAcctChart)로 만든다(get). 화면을 열 때 한 번만 부른다(무겁다).
@@ -71,7 +74,7 @@ export default function MobileView({
   rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct, onDeleteItem = null,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
   div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
-  watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null,
+  watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null, cal = null,
 }) {
   const C = MOBILE_THEMES[theme] || MOBILE_THEMES.black;
   const [sheet, setSheet] = useState('');
@@ -148,6 +151,10 @@ export default function MobileView({
   detailRef.current = !showDashboard;
   const pushedRef = useRef(false);
   const ignorePopRef = useRef(false);
+  const calPushedRef = useRef(false);     // 「투자달력」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 기록 창 → 달력 → 대시보드
+  const calBackRef = useRef(null);
+  const calSetRef = useRef(null);
+  calSetRef.current = cal ? cal.setOpen : null;
   const chartPushedRef = useRef(false);   // 종목 차트 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 차트 → 잔고
   const chartBackRef = useRef(null);      // 종목 차트 안의 「매매 내역」 창 — 뒤로 가기 = 창 먼저 닫기
   const retPushedRef = useRef(false);     // 「투자수익」 화면이 쌓은 기록 한 칸 — 뒤로 가기 = 투자수익 → 대시보드
@@ -194,6 +201,13 @@ export default function MobileView({
           return;
         }
         divPushedRef.current = false; setDivOpen(false); return;
+      }
+      if (calPushedRef.current) {
+        if (calBackRef.current?.()) {
+          try { window.history.pushState(window.history.state, ''); } catch { calPushedRef.current = false; }
+          return;
+        }
+        calPushedRef.current = false; calSetRef.current?.(false); return;
       }
       if (!pushedRef.current) return;
       pushedRef.current = false;
@@ -249,6 +263,22 @@ export default function MobileView({
       try { window.history.back(); } catch { ignorePopRef.current = false; }
     }
   };
+  // 대시보드 「투자달력」(사용자 확정 2026-12-17 시안) → PC 메모 달력과 같은 기록(MobileCalendar) · 열림 상태는 App(mobileCalOpen — 수량변경 종가 맵을 그때만 만든다)
+  const openCal = () => {
+    cal?.setOpen(true);
+    if (!calPushedRef.current) {
+      try { window.history.pushState(window.history.state, ''); calPushedRef.current = true; } catch { /* 기록을 못 쌓는 창 — 뒤로 가기만 안 됨 */ }
+    }
+  };
+  const closeCal = () => {
+    cal?.setOpen(false);
+    if (calPushedRef.current) {
+      calPushedRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+    }
+  };
+  useEffect(() => { if (!showDashboard && cal?.open) { cal.setOpen(false); calPushedRef.current = false; } }, [showDashboard]);
   // 대시보드 「분배금」 → 예상 · 입금 · 과표(사용자 요청 2026-12-04 · 시안 A) — PC 분배금 현황과 같은 함수·같은 저장
   const openDividend = () => {
     setDivOpen(true);
@@ -518,15 +548,15 @@ export default function MobileView({
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 20px 4px' }}>
-              <button type="button" aria-haspopup="dialog" onClick={openReturns} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 12px 4px' }}>
+              <button type="button" aria-haspopup="dialog" onClick={openReturns} style={DASH_BTN(C)}>
                 <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
                   <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><path d="M8 16.5v-3M12 16.5V8.5M16 16.5v-5.5" /></svg>
                 </span>
                 <span style={{ fontSize: 15, fontWeight: 500 }}>투자수익</span>
               </button>
               {div && (
-                <button type="button" aria-haspopup="dialog" onClick={openDividend} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                <button type="button" aria-haspopup="dialog" onClick={openDividend} style={DASH_BTN(C)}>
                   <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
                     <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><circle cx="9" cy="9" r="5.5" /><path d="M15.6 9.6a5.5 5.5 0 1 1-6 6" /><path d="M9 6.8v4.4M7.4 9h3.2" /></svg>
                   </span>
@@ -534,11 +564,19 @@ export default function MobileView({
                 </button>
               )}
               {typeof onOpenWatchlist === 'function' && (
-                <button type="button" aria-haspopup="dialog" data-dash-btn="watch" onClick={openWatch} style={{ ...RESET, width: 88, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9, color: C.text, textAlign: 'center' }}>
+                <button type="button" aria-haspopup="dialog" data-dash-btn="watch" onClick={openWatch} style={DASH_BTN(C)}>
                   <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
                     <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" /></svg>
                   </span>
                   <span style={{ fontSize: 15, fontWeight: 500 }}>관심종목</span>
+                </button>
+              )}
+              {cal && (
+                <button type="button" aria-haspopup="dialog" data-dash-btn="cal" onClick={openCal} style={DASH_BTN(C)}>
+                  <span style={{ width: 60, height: 60, borderRadius: 18, background: C.pill, border: `1px solid ${C.line2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
+                    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }}><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /><circle cx="8.5" cy="14.5" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="14.5" r="1" fill="currentColor" stroke="none" /><circle cx="15.5" cy="14.5" r="1" fill="currentColor" stroke="none" /></svg>
+                  </span>
+                  <span style={{ fontSize: 15, fontWeight: 500 }}>투자달력</span>
                 </button>
               )}
             </div>
@@ -841,6 +879,11 @@ export default function MobileView({
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}
           totalPrincipal={intTotals?.totalPrincipal || 0} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeReturns} />
+      )}
+      {cal && cal.open && showDashboard && (
+        <ErrorBoundary label="투자 달력">
+          <MobileCalendar C={C} hideAmounts={hideAmounts} cal={cal} onClose={closeCal} backRef={calBackRef} />
+        </ErrorBoundary>
       )}
       {div && divOpen && showDashboard && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text, overflowY: 'auto' }}>

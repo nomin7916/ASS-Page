@@ -1682,8 +1682,9 @@ const HOSTS = readdirSync(join(ROOT, 'src/components'))
   .filter((f) => f.endsWith('.tsx'))
   .map((f) => [f, (stripComments(read(`src/components/${f}`)).match(/from '\.\.\/ledger'/g) || []).length])
   .filter(([, n]) => n > 0).map(([f]) => f).sort();
+// MobileCalendar.tsx(휴대폰 투자달력, 2026-12-17) — momDelta·momRate null = '-' · 반영값(reflectedExpense ?? actualExpense) 확인함
 eq('#G9 ledger.ts 소비처 census(새 소비처는 null 계약을 다시 확인할 것)', HOSTS,
-  ['CalendarModal.tsx', 'LedgerPage.tsx', 'LedgerWindow.tsx']);
+  ['CalendarModal.tsx', 'LedgerPage.tsx', 'LedgerWindow.tsx', 'MobileCalendar.tsx']);
 
 // ════════════════════════════════════════════════════════════════════════════
 // §G10~ 6가지 수정(2026-08) 배선 가드

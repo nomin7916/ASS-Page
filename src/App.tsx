@@ -648,6 +648,7 @@ export default function App() {
   // 휴대폰 화면(화면 폭과 상관없이 기본 · 'PC 화면으로 보기'를 고른 탭만 PC) — PC 본문은 그대로 두고 그 위에 덮는다(규칙 src/mobileView.ts·components/MobileView.tsx).
   const mobile = useMobileView();
   const [showCalendarModal, setShowCalendarModal] = useState(false);
+  const [mobileCalOpen, setMobileCalOpen] = useState(false);   // 휴대폰 「투자달력」 화면(MobileCalendar) — 열려 있을 때만 수량변경 종가 맵을 만든다
   // 종목 계좌 간 이관 — 대상 항목 id(모달 열림 여부 겸용)
   const [transferItemId, setTransferItemId] = useState(null);
   const [showCashTransfer, setShowCashTransfer] = useState(false);
@@ -2722,8 +2723,8 @@ export default function App() {
   // 메모 달력 🔄 수량 변경 패드의 '종가' 열 — 수량이 바뀐 종목·날짜만 담은 작은 맵(인앱 prop + calendar:live).
   // ⚠️ 달력이 닫혀 있고 새 창도 붙은 적 없으면 계산하지 않는다(시세 갱신마다 전 스냅샷 diff를 돌 이유가 없다).
   const calQtyCloses = useMemo(
-    () => ((showCalendarModal || calWinNonce > 0) ? buildQtyCloseMap(portfolios, stockHistoryMap, indicatorHistoryMap) : {}),
-    [showCalendarModal, calWinNonce, portfolios, stockHistoryMap, indicatorHistoryMap]);
+    () => ((showCalendarModal || mobileCalOpen || calWinNonce > 0) ? buildQtyCloseMap(portfolios, stockHistoryMap, indicatorHistoryMap) : {}),
+    [showCalendarModal, mobileCalOpen, calWinNonce, portfolios, stockHistoryMap, indicatorHistoryMap]);
   // 새 창이 실제로 읽는 계좌 필드만 투영. 시세 갱신마다 portfolios 배열이 새로 생기므로
   // ⚠️ 전송은 **지문**으로 게이팅한다 — 지문 없이 보내면 보유 스냅샷 전량이 수십 초마다 복제된다.
   const calWinAccounts = useMemo(() => (portfolios || []).map(p => ({
@@ -6191,6 +6192,17 @@ export default function App() {
             onCloseWatchChart={() => setWatchChart(null)}
             watchHoldings={watchHoldings}
             watchTrades={watchTrades}
+            // 「투자달력」 — PC 메모 달력(CalendarModal)과 같은 원본·같은 저장 핸들러·같은 계좌별 현황·같은 종가 맵
+            cal={{
+              open: mobileCalOpen, setOpen: setMobileCalOpen,
+              memos: calendarMemos, onUpdateMemos: (next) => { calendarMemosRef.current = next; setCalendarMemos(next); },
+              portfolios, activePortfolioId, onUpdateInvestmentNotes: updateInvestmentNotesFor,
+              metricsHistory: intMonthlyHistory, todayReturnRate: intTotals.returnRate,
+              fxHistory: indicatorHistoryMap?.usdkrw, us10yHistory: indicatorHistoryMap?.us10y,
+              liveFx: marketIndicators?.usdkrw, liveUs10y: marketIndicators?.us10y,
+              holidays: marketHolidays, buildHistDetail, qtyCloses: calQtyCloses,
+              ledgerBooks: ledgerAccess ? ledgerBooks : [],
+            }}
           />
         </ErrorBoundary>
       )}
