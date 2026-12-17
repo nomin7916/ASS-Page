@@ -904,7 +904,7 @@ export default function App() {
     initTokenClient, adoptFreshToken, tokenIsStale, checkAndSyncFromDrive,
     handleDriveLoadOnly, handleOpenBackupModal, handleApplyBackup, handleImportStateFile,
     initSession, seedLastAutoBackupAt, lastAutoBackupAtRef, stateAppliedRef,
-    syncApplyingRef, syncCloseSave,
+    syncApplyingRef, syncCloseSave, syncKeepView,
   } = useDriveSync({
     authUser,
     applyStateData: (...args) => applyStateDataRef.current?.(...args),
@@ -1362,9 +1362,6 @@ export default function App() {
     put(['dividendLinks'], setDividendLinks, normalizeDividendLinks);
     put(['dividendLinksSeen'], setDividendLinksSeen, (v) => (Array.isArray(v) ? normalizeDividendLinks(v) : null));
     put(['adminAccessAllowed'], setAdminAccessAllowed);
-    put(['chartPrefs', 'showIndicatorsInChart'], setShowIndicatorsInChart);
-    put(['chartPrefs', 'goldIndicators'], setGoldIndicators);
-    put(['chartPrefs', 'goldIndicatorColors'], setGoldIndicatorColors);
     put(['chartPrefs', 'indicatorScales'], setIndicatorScales);
     put(['chartPrefs', 'intHiddenDivMonths'], setIntHiddenDivMonths, normalizeHiddenDivMonths);
     put(['chartPrefs', 'fxCurrencies'], setFxCurrencies, normalizeFxCurrencies);
@@ -4961,6 +4958,7 @@ export default function App() {
     const intDashCompStocksToSave = (showIntegratedDashboard ? compStocks : intDashCompStocksRef.current).map(({ loading, ...rest }) => rest);
     const state = { portfolios: currentPortfolios, activePortfolioId, customLinks, overseasLinks, dividendLinks, dividendLinksSeen, stockHistoryMap, marketIndices, marketIndicators, indicatorHistoryMap, compStocks, adminAccessAllowed, chartPrefs: { showKospi, showSp500, showNasdaq, showTotalEval, showReturnRate, accountChartStates: accountChartStatesRef.current, showMarketPanel, hideAmounts, showIndicatorsInChart, goldIndicators, goldIndicatorColors, indicatorScales, sectionCollapsedMap, intSec, intChartPeriod, intDateRange, intAppliedRange, matongClosedIds, rebalanceSortConfigMap, rebalExtraQtyMap, rebalMaxAddLinkMap, intHiddenDivMonths, intHistPeriod, acctHistPeriod, fxCurrencies, fxSlotCount, watchlistView, watchlistSize, intDashCompStocks: intDashCompStocksToSave }, intHistory, calendarMemos, watchlistGroups, flowMaps, backtestScenarios, ledgerBooks, ledgerSnapshots, seenAdminNotifIds, updatedAt: Date.now(), portfolioUpdatedAt: portfolioUpdatedAtRef.current, chartPrefsUpdatedAt: chartPrefsUpdatedAtRef.current };
     saveStateRef.current = state;
+    syncKeepView();
     if (!isInitialLoad.current && driveTokenRef.current) {
       const chartPeriodChanged =
         prevChartPeriodRef.current !== chartPeriod ||

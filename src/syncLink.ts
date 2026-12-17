@@ -80,7 +80,7 @@ export function mixer(box: { fault: any }) {
 
 const offResult = (): SyncResult => ({
   ok: false, stop: LINK_OFF as any, error: '', errors: [], reads: 0, applied: 0, wrote: false, rev: '', kept: false, origin: false, version: false,
-  merged: false, reset: false, dropped: false, revived: 0, conflicts: [], summary: '', fallbacks: 0, unknownLists: [], applyGap: false, streak: 0, recheckMs: 0,
+  merged: false, reset: false, dropped: false, revived: 0, conflicts: [], summary: '', fallbacks: 0, unknownLists: [], applyGap: false, viewOnly: false, streak: 0, recheckMs: 0,
 });
 
 export function createSyncLink(deps: LinkDeps) {
@@ -306,6 +306,15 @@ export function createSyncLink(deps: LinkDeps) {
     poll: () => request(false),
     restore: (state: any) => reset({ state, kind: 'restore' }),
     force: () => reset({ kind: 'force' }),
+    // 보기 칸만 달라 쓸 것이 없는가(③ — engineOpts.viewLocal일 때만 참이 될 수 있다) · Drive를 부르지 않는다 · 화면을 건드리지 않는다(prepare 없음)
+    viewOnly: () => {
+      if (dead || running || wantSave) return false;
+      try {
+        const live = deps.getLive();
+        if (live !== snapLive) { snapLive = live; snap = snapshotOf(live); }
+        return engine.inSync(snap);
+      } catch (e) { log('[sync] viewOnly', errText(e)); return false; }
+    },
     held: () => engine.state().held,
     owed: () => engine.state().owed,
     alive: () => !dead,

@@ -47,3 +47,5 @@ export const APPROVED_SHEET_NAME = 'approved_users';
 
 // ── 여러 기기 동시 사용(②-b) 스위치 — 'off' | 'shadow' | 'admin' | 'all' (src/syncSwitch.ts) ──
 export const SYNC_MODE = 'admin';
+// ③ 보기 상태를 기기마다 — 새 길(engine) 탭에서만 · false면 ② 그대로(src/viewStore.ts)
+export const SYNC_VIEW_LOCAL = true;

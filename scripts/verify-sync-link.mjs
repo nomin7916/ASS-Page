@@ -556,6 +556,75 @@ await T(`#L28 ${ROUNDS}판 — 고치기·저장·받기를 섞어도 모든 기
   return true;
 });
 
+console.log('[8b] 보기는 이 기기 것(③) — 보기만 바뀐 저장');
+{
+  const VL = { engineOpts: { viewLocal: true } };
+  const viewTap = (s) => { s.activePortfolioId = 'A2'; s.chartPrefs = { ...s.chartPrefs, intChartPeriod: '3m', showKospi: false }; };
+  await T('#V1 보기만 바꾸고 저장 — Drive에 쓰지 않는다(확인 1번) · 결과 ok·viewOnly · 저장 표시는 닫는다(본 묶음의 도장) · 쓴 뒤 확인 타이머·버전 쓰기 없음', async () => {
+    const drive = new Drive(mini());
+    const a = mkDev(drive, 'pc', VL); await a.boot();
+    const text0 = drive.byName.get(STATE).text, n0 = drive.log.length;
+    a.edit(viewTap);
+    const r = await a.link.save();
+    return r.ok && r.viewOnly === true && !r.wrote && drive.byName.get(STATE).text === text0 && drive.log.length - n0 === 1 && /stat/.test(drive.log[n0])
+      && a.synced.length === 1 && a.synced[0].pu === a.live.portfolioUpdatedAt && a.timers.filter((t) => t.on).length === 0 && drive.versions.length === 0 && [...drive.byName.keys()].join() === STATE;
+  });
+  await T('#V1b 옵션이 없으면(②) 같은 장면에서 쓴다', async () => {
+    const drive = new Drive(mini());
+    const a = mkDev(drive, 'pc'); await a.boot();
+    a.edit(viewTap);
+    const r = await a.link.save();
+    return r.ok && r.wrote && r.viewOnly === false && drive.state().activePortfolioId === 'A2';
+  });
+  await T('#V2 「쓸 것 없음」 물음(viewOnly) — Drive·화면을 건드리지 않고 답한다: 보기만 다르면 참 · 데이터가 다르면 거짓 · 옵션이 없으면 늘 거짓 · 멈춘 연결은 거짓', async () => {
+    const drive = new Drive(mini());
+    const a = mkDev(drive, 'pc', VL); await a.boot();
+    const b = mkDev(drive, 'old'); await b.boot();
+    const n0 = drive.log.length, p0 = a.prepared;
+    const y0 = a.link.viewOnly();
+    a.edit(viewTap);
+    const y1 = a.link.viewOnly(), y1b = a.link.viewOnly();
+    a.edit((s) => { item(s, 'A1', 's1').quantity = 3; });
+    const y2 = a.link.viewOnly();
+    b.edit(viewTap);
+    const y3 = b.link.viewOnly();
+    const quiet = drive.log.length === n0 && a.prepared === p0 && a.synced.length === 0 && a.applies.length === 0;
+    await a.link.save();
+    const y4 = a.link.viewOnly();
+    a.link.stop();
+    const y5 = a.link.viewOnly();
+    return y0 === true && y1 === true && y1b === true && y2 === false && y3 === false && quiet && y4 === true && y5 === false;
+  });
+  await T('#V3 저장이 도는 중에는 「쓸 것 없음」이라 하지 않는다(그 차례가 판단한다) · 저장 묶음을 못 읽어도 거짓(오류를 올리지 않는다)', async () => {
+    const drive = new Drive(mini());
+    const a = mkDev(drive, 'pc', VL); await a.boot();
+    a.edit(viewTap);
+    const p = a.link.save();
+    const mid = a.link.viewOnly();
+    const r = await p;
+    a.liveImpl = () => { throw new Error('boom'); };
+    const bad = a.link.viewOnly();
+    return mid === false && r.ok && r.viewOnly && bad === false && a.fallbacks.length === 0;
+  });
+  await T('#V4 두 기기 — 한쪽이 수량을 고쳐 저장, 다른 쪽은 보기만 바꾼 채 저장: 수량은 넘어오고 보기는 그대로 · 다시 쓰지 않는다', async () => {
+    const drive = new Drive(mini());
+    const pc = mkDev(drive, 'pc', VL), ph = mkDev(drive, 'ph', VL); await pc.boot(); await ph.boot();
+    ph.edit((s) => { item(s, 'A1', 's1').quantity = 800; }); await ph.link.save();
+    const saves = drive.count(/save portfolio_state/);
+    pc.edit(viewTap);
+    const r = await pc.link.save();
+    return r.ok && !r.wrote && item(pc.live, 'A1', 's1').quantity === 800 && pc.live.activePortfolioId === 'A2' && pc.live.chartPrefs.intChartPeriod === '3m'
+      && drive.count(/save portfolio_state/) === saves && drive.state().activePortfolioId === 'A1' && pc.link.viewOnly() === true && pc.synced.length === 1;
+  });
+  await T('#V5 보기를 스무 번 바꿔 저장해도 되풀이 멈춤(받기 쉼)에 걸리지 않는다 — 쓴 적이 없다', async () => {
+    const drive = new Drive(mini());
+    const a = mkDev(drive, 'pc', VL); await a.boot();
+    a.idle = LINK_BRAKE.idleMs + 1;
+    for (let i = 0; i < LINK_BRAKE.max + 5; i++) { a.edit((s) => { s.chartPrefs = { ...s.chartPrefs, intChartPeriod: `p${i}` }; }); await a.link.save(); }
+    return drive.count(/save /) === 0 && a.bells.length === 0 && a.link.state().pausedUntil === 0;
+  });
+}
+
 console.log('[9] 소스 대조');
 const src = read('src/syncLink.ts');
 const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
@@ -568,6 +637,7 @@ ok('#G6 벨 글 — 물러섬·되풀이 멈춤', LINK_TEXT.fallback === '새 �
 const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => { const p = `${dir}/${n}`; return statSync(join(ROOT, p)).isDirectory() ? walk(p) : [p]; });
 const users = walk('src').filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncLink.ts' && /from '[^']*syncLink(\.ts)?'/.test(read(p)));
 ok('#G7 이 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐이거나 아직 없다', users.every((p) => p === 'src/hooks/useDriveSync.ts'));
+ok('#G9 「쓸 것 없음」 물음은 화면을 건드리지 않는다(prepare 없음) · 도는 차례·밀린 저장 요청이 있으면 거짓', /viewOnly: \(\) => \{\n\s*if \(dead \|\| running \|\| wantSave\) return false;\n\s*try \{\n\s*const live = deps\.getLive\(\);\n\s*if \(live !== snapLive\) \{ snapLive = live; snap = snapshotOf\(live\); \}\n\s*return engine\.inSync\(snap\);\n\s*\} catch \(e\) \{[^\n]*return false; \}\n\s*\},/.test(code) && (code.match(/deps\.prepare\(\)/g) || []).length === 1);
 ok('#G8 package.json에 verify:sync-link 등록', JSON.parse(read('package.json')).scripts['verify:sync-link'] === 'node scripts/verify-sync-link.mjs');
 
 // ═══ [10] 앱 연결 대조 — App·useDriveSync ═══
@@ -589,7 +659,7 @@ console.log('\n[10] 앱 연결 대조');
   const hasTop = (k) => body.includes(`put(['${k}'],`) || body.includes(`mix(['${k}'],`);
   const hasCp = (k) => body.includes(`put(['chartPrefs', '${k}'],`) || body.includes(`next?.chartPrefs?.${k}`);
   ok('#W1 저장 묶음을 읽었다(최상위 20칸 이상 · chartPrefs 25칸 이상) — 필드 표에 없는 칸이 없다', topKeys.length >= 20 && cpKeys.length >= 25 && topKeys.every((k) => M.NON_STATE_KEYS.includes(k) || k in rule) && cpKeys.every((k) => M.TABLE_FIELDS.chartPrefs.includes(k)));
-  ok(`#W2 저장 묶음의 데이터 칸(최상위 ${dataTop.length} · chartPrefs ${dataCp.length})이 「받은 내용 넣기」에 모두 있다 — 빠진 칸: ${[...dataTop.filter((k) => !hasTop(k)), ...dataCp.filter((k) => !hasCp(k))].join(',') || '없음'}`, dataTop.length >= 14 && dataCp.length >= 11 && dataTop.every(hasTop) && dataCp.every(hasCp));
+  ok(`#W2 저장 묶음의 데이터 칸(최상위 ${dataTop.length} · chartPrefs ${dataCp.length})이 「받은 내용 넣기」에 모두 있다 — 빠진 칸: ${[...dataTop.filter((k) => !hasTop(k)), ...dataCp.filter((k) => !hasCp(k))].join(',') || '없음'}`, dataTop.length >= 14 && dataCp.length >= 8 && dataTop.every(hasTop) && dataCp.every(hasCp));
   ok('#W3 보기 칸·시장 자료는 넣지 않는다(기기마다 따로) — 활성 계좌는 보던 계좌가 사라졌을 때만', M.VIEW_PREF_FIELDS.every((k) => !body.includes(`'${k}'`)) && M.NON_STATE_KEYS.every((k) => !body.includes(k)) && !/\['compStocks'\]|\['activePortfolioId'\]/.test(body)
     && (body.match(/setActivePortfolioId\(/g) || []).length === 2 && /if \(curId && \(!curP \|\| curP\.deletedAt\)\) \{/.test(body));
   ok('#W4 계좌 다듬기는 부팅 읽기와 같은 함수 · 넣은 칸이 있으면 저장 효과를 한 번 돌린다', /const val = normalizeLoadedPortfolios\(next\.portfolios\);/.test(body) && /const normalizedPortfolios = normalizeLoadedPortfolios\(stateData\.portfolios\);/.test(app) && /if \(n > 0\) setSyncTick\(t => t \+ 1\);\n\s*return n;/.test(body) && /chartPeriodChanged \? 50 : 800\);\n\s*\}\n\s*\}, \[portfolios, syncTick, activePortfolioId, [^\n]*ledgerSnapshots\]\);/.test(app));

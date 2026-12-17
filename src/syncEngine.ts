@@ -1,6 +1,6 @@
 // 여러 기기 동시 사용 ②-a — 저장·받기 순서(명세 「다기기_동시사용_설계_2026-12.md」 §4.1) · 계보(§3.5) · 통째 교체(§3.6) · 안전 파일(§4.4) · 실패(§4.5)
 // Drive 읽기·쓰기·시계·저장 번호는 밖에서 넣는다. 파일을 지우는 일은 없다. 부르는 곳은 연결 모듈(syncLink.ts) 하나.
-import { mergeState, selfCheck, sameData, conflictSummary, syncOf, nextSync, inLineage, resetOf, NON_STATE_KEYS } from './stateMerge.ts';
+import { mergeState, selfCheck, sameData, dataText, conflictSummary, syncOf, nextSync, inLineage, resetOf, NON_STATE_KEYS } from './stateMerge.ts';
 import type { MergeConflict, SyncMark } from './stateMerge.ts';
 
 export const SAFE_ORIGIN = 'sync_origin_state.json';
@@ -65,10 +65,12 @@ export type SyncResult = {
   fallbacks: number;
   unknownLists: string[];
   applyGap: boolean;
+  viewOnly: boolean;
   streak: number;
   recheckMs: number;
 };
-export type SyncEngineOpts = { mergeState?: typeof mergeState; selfCheck?: typeof selfCheck; checkApply?: boolean };
+// viewLocal = 보기 칸은 이 기기 것(③) — 데이터가 Drive와 같으면 보기 칸만 달라도 쓰지 않는다
+export type SyncEngineOpts = { mergeState?: typeof mergeState; selfCheck?: typeof selfCheck; checkApply?: boolean; viewLocal?: boolean };
 
 type Mine = { rev: string; before: any; at: number; sure: boolean; local: any; payload: any };
 type Hold = { why: 'check-failed' | 'bad-remote'; sig: string | null; errors: string[] };
@@ -95,7 +97,7 @@ export function keepSlotAt(at: number): number {
 
 const blank = (): SyncResult => ({
   ok: false, stop: '', error: '', errors: [], reads: 0, applied: 0, wrote: false, rev: '', kept: false, origin: false, version: false,
-  merged: false, reset: false, dropped: false, revived: 0, conflicts: [], summary: '', fallbacks: 0, unknownLists: [], applyGap: false, streak: 0, recheckMs: 0,
+  merged: false, reset: false, dropped: false, revived: 0, conflicts: [], summary: '', fallbacks: 0, unknownLists: [], applyGap: false, viewOnly: false, streak: 0, recheckMs: 0,
 });
 
 function cutVal(v: any): any {
@@ -124,6 +126,7 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
   const mergeFn = opts.mergeState || mergeState;
   const checkFn = opts.selfCheck || selfCheck;
   const checkApply = opts.checkApply !== false;
+  const viewLocal = !!opts.viewLocal;
 
   let ready = false;
   let base: any;
@@ -139,6 +142,10 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
   let lastVersion = 0;
   let busy: Promise<any> | null = null;
   let next: { save: boolean; p: Promise<SyncResult> } | null = null;
+  let sameBase: any;
+  let sameBaseText = '';
+  let sameLocal: any;
+  let sameHit = false;
 
   const end = (res: SyncResult, stop: SyncStop | '' = '', error = ''): SyncResult => {
     res.stop = stop;
@@ -153,6 +160,16 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
 
   const badRemote = (t: any) => t === SYNC_BAD || accounts(t) < 0 || (accounts(t) === 0 && accounts(base) > 0);
   const badLocal = (l: any) => accounts(l) < 0 || (accounts(l) === 0 && accounts(base) > 0);
+
+  // 이 기기 내용의 데이터가 기준(Drive 내용)과 같은가 — 기준의 글은 기준이 바뀔 때만 다시 만든다
+  function sameAsBase(local: any): boolean {
+    if (!isObj(base) || !isObj(local)) return false;
+    if (sameBase === base && sameLocal === local) return sameHit;
+    if (sameBase !== base) { sameBaseText = dataText(base); sameBase = base; }
+    sameLocal = local;
+    sameHit = dataText(local) === sameBaseText;
+    return sameHit;
+  }
 
   function trimMine() {
     const t = host.now();
@@ -219,6 +236,7 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
           const local = host.getLocal();
           if (appliedFrom !== undefined && local === appliedFrom) { owed = true; return end(res, 'stale-local'); }
           if (badLocal(local)) { owed = false; return end(res, 'bad-local'); }
+          if (viewLocal && sameAsBase(local)) { owed = false; res.viewOnly = true; return end(res); }
           await ensureOrigin(base, res);
           if (mergedSinceWrite) await keep('pre-merge', base, res);
           const rev = host.newRev();
@@ -327,7 +345,7 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
         res.revived += lost.length;
         mine = rs ? mine.filter(w => inLineage(rs, w.rev) === true) : [];
         trimMine();
-        want = !!(r.needWrite || (want && r.viewDiffers));
+        want = !!(r.needWrite || (!viewLocal && want && r.viewDiffers));
         owed = want;
         res.conflicts = res.conflicts.concat(r.conflicts);
         res.fallbacks += r.fallbacks.length;
@@ -426,7 +444,10 @@ export function createSyncEngine(io: SyncIO, host: SyncHost, opts: SyncEngineOpt
 
   const state = () => ({ ready, held: hold ? hold.why : '', owed, streak, rev: baseSync ? baseSync.rev : '', mine: mine.length, busy: !!busy });
 
-  return { adopt, run, resetWrite, state };
+  // 지금 쓸 것이 없는가(③) — 도는 차례·밀린 쓰기·멈춤이 없고, 이 기기 내용의 데이터가 Drive 내용과 같다. Drive는 부르지 않는다
+  const inSync = (local: any) => viewLocal && ready && !busy && !owed && !hold && mine.every(w => w.sure) && sameAsBase(local);
+
+  return { adopt, run, resetWrite, state, inSync };
 }
 
 export function failReasonOf(message: string): string {

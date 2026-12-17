@@ -11,6 +11,7 @@ import {
 } from '../driveStorage';
 import { syncPathFor } from '../syncSwitch';
 import { createSyncLink, mixer, sameSlice, sigText, LINK_OFF, LINK_TEXT, LINK_POLL_MS, LINK_RECHECK_MS } from '../syncLink';
+import { readDeviceView, writeDeviceView, overlayView, sameParts } from '../viewStore';
 import { flowMapsHaveContent } from '../flowMap';
 import { backtestScenariosHaveContent } from '../backtest';
 import { ledgerBooksHaveContent, ledgerSnapshotsHaveContent } from '../ledger';
@@ -67,7 +68,7 @@ function _preserveStickyPersonalData(stateCore: any, current: any) {
     ledgerSnapshots: keepLedgerSnaps ? curLedgerSnaps : (stateCore.ledgerSnapshots ?? curLedgerSnaps),
   };
 }
-import { GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE } from '../config';
+import { GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL } from '../config';
 
 // SyncStatus 상태 머신
 // idle    → 로그인 전
@@ -321,6 +322,7 @@ export function useDriveSync({
         saveVersion: (at) => saveVersionFile(tok(), folderId, at),
       },
       dev: syncDevRef.current,
+      engineOpts: { viewLocal: SYNC_VIEW_LOCAL },
       now: () => Date.now(),
       rand: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
       getLive: () => {
@@ -353,7 +355,7 @@ export function useDriveSync({
       log: (...a) => console.warn(...a),
     });
     link.boot(text, sig ? sigText(sig) : null, sig ? sig.id : '');
-    syncLinkRef.current = { link, folderId };
+    syncLinkRef.current = { link, folderId, email: authUser?.email || '' };
   };
   const syncPoll = () => {
     const link = syncLinkOn();
@@ -398,6 +400,46 @@ export function useDriveSync({
     syncAdopt(state);
     const r = await link.save();
     return r.stop === LINK_OFF ? null : r;
+  };
+
+  // ── ③ 보기 상태를 기기마다(새 길 탭만 · 명세 §5 ③) ──
+  // 보는 계좌·접힘·기간·정렬 같은 보기 칸은 이 기기 저장소 한 칸에(src/viewStore.ts — 금액·수량 없음) · 그 칸만 바뀐 저장은 Drive에 쓰지 않는다.
+  const syncViewTextRef = useRef<string | null>(null);
+  const syncViewTimerRef = useRef<any>(null);
+  const lastSavedMarketRef = useRef<any>(null);
+  const syncViewStore = () => { try { return window.localStorage; } catch { return null; } };
+  const syncViewOn = () => {
+    if (!SYNC_VIEW_LOCAL || !stateAppliedRef.current || adminTransitioningRef.current || syncStatusRef.current === 'loading') return null;
+    const cur = syncLinkRef.current;
+    return cur && cur.email && cur.email === (authUser?.email || '') && syncLinkOn() === cur.link && syncLiveReady() ? cur : null;
+  };
+  // App의 저장 효과가 부른다 — 0.6초 모아 한 번, 글이 달라졌을 때만 적는다
+  const syncKeepView = () => {
+    if (syncViewTimerRef.current || !syncViewOn()) return;
+    syncViewTimerRef.current = setTimeout(() => {
+      syncViewTimerRef.current = null;
+      const cur = syncViewOn();
+      if (cur) syncViewTextRef.current = writeDeviceView(syncViewStore(), cur.email, saveStateRef.current, syncViewTextRef.current);
+    }, 600);
+  };
+  // 쓸 것이 없는 저장인가 — STOCK·MARKET이 마지막으로 올린 것과 같고, STATE는 저장할 것 표시가 없거나 보기만 바뀌었으면(Drive의 데이터 = 이 기기 것) 아무것도 쓰지 않는다(표시만 닫는다)
+  // 실패 뒤(상태가 ready가 아님)에는 건너뛰지 않는다 — 다시 저장하며 상태 표시를 바로잡는다
+  const syncViewOnly = (state: any) => {
+    const cur = syncViewOn();
+    if (!state || !cur || syncStatusRef.current !== 'ready') return false;
+    const m = lastSavedMarketRef.current;
+    if (!m || !sameParts(m.mi, state.marketIndices) || !sameParts(m.mInd, state.marketIndicators) || !sameParts(m.ihm, state.indicatorHistoryMap)) return false;
+    const shm = state.stockHistoryMap;
+    if (shm !== lastSavedStockMapRef.current && stockHydratedRef.current && Object.keys(shm || {}).length > 0) return false;
+    const changed = (x: any) => (x.portfolioUpdatedAt || 0) > lastDriveSavedPortfolioUpdatedAtRef.current || (x.chartPrefsUpdatedAt || 0) > lastDriveSavedChartPrefsAtRef.current;
+    if (!changed(state)) return true;
+    syncAdopt(state);
+    const live = saveStateRef.current;
+    if (!live || !cur.link.viewOnly()) return false;
+    const pu = live.portfolioUpdatedAt || 0, cu = live.chartPrefsUpdatedAt || 0;
+    if (pu > lastDriveSavedPortfolioUpdatedAtRef.current) lastDriveSavedPortfolioUpdatedAtRef.current = pu;
+    if (cu > lastDriveSavedChartPrefsAtRef.current) lastDriveSavedChartPrefsAtRef.current = cu;
+    return true;
   };
 
   // ── 세션 초기화 — 로그인 직후 1회 호출, Drive에 세션 파일 기록 ──
@@ -522,6 +564,11 @@ export function useDriveSync({
         lastDriveSavedPortfolioUpdatedAtRef.current = (stateData as any).portfolioUpdatedAt || 0;
       }
 
+      // ③ 보기는 이 기기 것으로(새 길 탭만) — 데이터 칸은 Drive에서 읽은 그대로
+      if (viaLink && SYNC_VIEW_LOCAL) {
+        syncViewTextRef.current = null;
+        stateToApply = overlayView(stateToApply, readDeviceView(syncViewStore(), authUser?.email));
+      }
       if (viaLink) syncBootLiveRef.current = saveStateRef.current;
       applyStateData(stateToApply, null, marketData, opts);
       stateAppliedRef.current = true;
@@ -613,6 +660,8 @@ export function useDriveSync({
     }
     const token = driveTokenRef.current;
     if (!token) { setDriveStatus('auth_needed'); return; }
+    // ③ 쓸 것이 없는 저장(계좌 전환·접기·기간처럼 보기만 바뀜 · 시장 자료도 그대로) — 새 길 탭만 · 백업을 남기는 저장은 그대로 간다
+    if (!versioned && syncViewOnly(state)) return;
     const isAdminEdit = !!adminViewingAsRef.current;
     // 백업(버전 이력·수동 최신본)을 이미 한 번 냈는지 — 재시도에서 중복 생성을 막는다.
     // ⚠️ 백업은 STOCK/MARKET 저장보다 **앞**이라, MARKET만 실패해 재시도하면 같은 저장에 대해
@@ -670,6 +719,7 @@ export function useDriveSync({
           : Promise.resolve(),
         saveDriveFile(token, folderId, DRIVE_FILES.MARKET, { marketIndices: mi, marketIndicators: mInd, indicatorHistoryMap: ihm }),
       ]);
+      lastSavedMarketRef.current = { mi, mInd, ihm };
       setSS('ready');
       setDriveStatus(viaLink === 'held' ? 'error' : viaLink === 'owed' ? 'saving' : 'saved');
       if (viaLink === 'owed') { syncOwedShownRef.current = true; setTimeout(syncPoll, LINK_RECHECK_MS); }
@@ -1271,6 +1321,7 @@ export function useDriveSync({
     stockMetaRef,
     syncApplyingRef,
     syncCloseSave,
+    syncKeepView,
     // 함수
     ensureDriveFolder,
     loadFromDrive,

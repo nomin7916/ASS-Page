@@ -491,7 +491,9 @@ const ACCOUNT_RULE: Rule = {
 };
 
 // 「어디를 보고 있나」 — 이 기기 것(결정 C)
-export const VIEW_PREF_FIELDS = ['showKospi', 'showSp500', 'showNasdaq', 'showTotalEval', 'showReturnRate', 'accountChartStates', 'showMarketPanel', 'hideAmounts', 'sectionCollapsedMap', 'intSec', 'intChartPeriod', 'intDateRange', 'intAppliedRange', 'rebalanceSortConfigMap', 'intHistPeriod', 'acctHistPeriod', 'watchlistView', 'watchlistSize'];
+// ⚠️ showIndicatorsInChart·goldIndicators·goldIndicatorColors = 지금 보는 계좌 것의 사본(정본은 accountChartStates — 계좌를 바꾸면 App이 그 계좌 값으로 갈아 끼운다).
+//    데이터로 치면 한 기기에서 계좌를 바꿀 때마다 다른 기기의 차트 지표가 바뀐다
+export const VIEW_PREF_FIELDS = ['showKospi', 'showSp500', 'showNasdaq', 'showTotalEval', 'showReturnRate', 'accountChartStates', 'showMarketPanel', 'hideAmounts', 'sectionCollapsedMap', 'intSec', 'intChartPeriod', 'intDateRange', 'intAppliedRange', 'rebalanceSortConfigMap', 'intHistPeriod', 'acctHistPeriod', 'watchlistView', 'watchlistSize', 'showIndicatorsInChart', 'goldIndicators', 'goldIndicatorColors'];
 const REBAL_PAIR = { name: 'rebalExtra', qty: 'rebalExtraQtyMap', link: 'rebalMaxAddLinkMap' };
 
 const CHART_PREFS_RULE: Rule = {
@@ -499,10 +501,7 @@ const CHART_PREFS_RULE: Rule = {
   fields: {
     ...Object.fromEntries(VIEW_PREF_FIELDS.map(f => [f, VIEW])),
     matongClosedIds: mapOf(QUIET),
-    goldIndicators: mapOf(QUIET),
-    goldIndicatorColors: mapOf(QUIET),
     indicatorScales: mapOf(QUIET),
-    showIndicatorsInChart: mapOf(QUIET),
     fxCurrencies: QUIET,
     fxSlotCount: QUIET,
     intHiddenDivMonths: { k: 'obj', fields: { expected: SET, actual: SET }, rest: QUIET },
@@ -573,10 +572,15 @@ function stripState(s: any): any {
   return out;
 }
 
+// 데이터만 적은 글 — 시세·보기·시각 도장·연동 수량은 빠진다(두 묶음의 글이 같으면 데이터가 같다)
+export function dataText(v: any): string {
+  const c = makeCanon();
+  return c(project(STATE_RULE, stripState(v), c));
+}
+
 // 데이터가 같은가 — 시세·보기·시각 도장·연동 수량만 다르면 같다고 본다
 export function sameData(a: any, b: any): boolean {
-  const c = makeCanon();
-  return c(project(STATE_RULE, stripState(a), c)) === c(project(STATE_RULE, stripState(b), c));
+  return dataText(a) === dataText(b);
 }
 
 function fillRebalNames(conflicts: MergeConflict[], merged: any) {

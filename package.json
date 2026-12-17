@@ -49,6 +49,7 @@
     "verify:sync-engine": "node scripts/verify-sync-engine.mjs",
     "verify:sync-shadow": "node scripts/verify-sync-shadow.mjs",
     "verify:sync-link": "node scripts/verify-sync-link.mjs",
+    "verify:view-store": "node scripts/verify-view-store.mjs",
     "verify:backdated-trade": "node scripts/verify-backdated-trade.mjs",
     "verify:trade-photo": "node scripts/verify-trade-photo.mjs",
     "verify:trade-ocr": "node scripts/verify-trade-ocr.mjs",

@@ -531,11 +531,11 @@ console.log('\n[2] 필드 표의 줄마다');
 {
   const b = makeState();
   let m = clone(b), t = clone(b);
-  m.chartPrefs.goldIndicators.goldKr = true; t.chartPrefs.indicatorScales.us2y = 3; t.chartPrefs.matongClosedIds.A4 = true; m.chartPrefs.fxSlotCount = 4;
+  m.chartPrefs.indicatorScales.us10y = 5; t.chartPrefs.indicatorScales.us2y = 3; t.chartPrefs.matongClosedIds.A4 = true; m.chartPrefs.fxSlotCount = 4;
   m.chartPrefs.intHiddenDivMonths.expected = [3]; t.chartPrefs.intHiddenDivMonths.actual = [];
   m.chartPrefs.intDashCompStocks.push({ id: 2, code: '069500', active: true }); t.chartPrefs.intDashCompStocks.push({ id: 2, code: '411060', active: false });
   let r = run(b, m, t), cp = r.merged.chartPrefs;
-  T('#C1 지표 켜기·배율·마통 닫기·환율 칸 수·월 숨김·비교 종목 — 칸마다', () => cp.goldIndicators.goldKr === true && cp.indicatorScales.us2y === 3 && cp.matongClosedIds.A4 === true && cp.fxSlotCount === 4 && sameJson(cp.intHiddenDivMonths, { expected: [3], actual: [] }) && sameJson(cp.intDashCompStocks.map((x) => x.code).sort(), ['069500', '360750', '411060']) && r.conflicts.length === 0 && r.sc.ok);
+  T('#C1 배율·마통 닫기·환율 칸 수·월 숨김·비교 종목 — 칸마다', () => cp.indicatorScales.us10y === 5 && cp.indicatorScales.us2y === 3 && cp.matongClosedIds.A4 === true && cp.fxSlotCount === 4 && sameJson(cp.intHiddenDivMonths, { expected: [3], actual: [] }) && sameJson(cp.intDashCompStocks.map((x) => x.code).sort(), ['069500', '360750', '411060']) && r.conflicts.length === 0 && r.sc.ok);
   m = clone(b); t = clone(b); m.chartPrefs.fxCurrencies = ['USD', 'JPY', 'CNY']; t.chartPrefs.fxCurrencies = ['USD', 'GBP', 'EUR'];
   r = run(b, m, t);
   T('#C2 환율 통화(통째) 둘 다 고침 — 나중 것 · 조용히', () => sameJson(r.merged.chartPrefs.fxCurrencies, ['USD', 'GBP', 'EUR']) && loud(r).length === 0 && r.conflicts.length === 1 && r.sc.ok);
@@ -543,6 +543,11 @@ console.log('\n[2] 필드 표의 줄마다');
   for (const f of VIEW_PREF_FIELDS) { m.chartPrefs[f] = `m-${f}`; t.chartPrefs[f] = `t-${f}`; }
   r = run(b, m, t);
   T(`#C3 보기 칸 ${VIEW_PREF_FIELDS.length}개 — 전부 이 기기 것 · 충돌 0 · 데이터는 같다`, () => VIEW_PREF_FIELDS.every((f) => r.merged.chartPrefs[f] === `m-${f}`) && r.conflicts.length === 0 && !r.needWrite && !r.needApply && r.viewDiffers && r.sc.ok);
+  T('#C3b 보기 칸 목록 고정(21개) — 늘리거나 줄일 때는 이 줄·기기 저장소(viewStore)·「받은 내용 넣기」를 같이', () => sameJson([...VIEW_PREF_FIELDS].sort(), ['accountChartStates', 'acctHistPeriod', 'goldIndicatorColors', 'goldIndicators', 'hideAmounts', 'intAppliedRange', 'intChartPeriod', 'intDateRange', 'intHistPeriod', 'intSec', 'rebalanceSortConfigMap', 'sectionCollapsedMap', 'showIndicatorsInChart', 'showKospi', 'showMarketPanel', 'showNasdaq', 'showReturnRate', 'showSp500', 'showTotalEval', 'watchlistSize', 'watchlistView']));
+  m = clone(b); t = clone(b);
+  t.chartPrefs.showIndicatorsInChart = { us10y: false, vix: true }; t.chartPrefs.goldIndicators = { goldIntl: false, goldKr: true }; t.chartPrefs.goldIndicatorColors = { goldIntl: '#000000' };
+  r = run(b, m, t);
+  T('#C3c 차트 지표 세 칸(지금 보는 계좌 것의 사본) — 다른 기기가 계좌를 바꿔 달라져도 이 기기 것 그대로 · 넣을 것·쓸 것 없음', () => sameJson(r.merged.chartPrefs.showIndicatorsInChart, b.chartPrefs.showIndicatorsInChart) && sameJson(r.merged.chartPrefs.goldIndicators, b.chartPrefs.goldIndicators) && sameJson(r.merged.chartPrefs.goldIndicatorColors, b.chartPrefs.goldIndicatorColors) && r.conflicts.length === 0 && !r.needWrite && !r.needApply && r.viewDiffers && r.sc.ok);
   m = clone(b); t = clone(b);
   m.dividendLinks[2] = { initial: 'M', url: 'https://example.com/m' }; t.dividendLinks[5] = { initial: 'T', url: 'https://example.com/t' }; t.dividendLinksSeen = clone(b.dividendLinks);
   r = run(b, m, t);
@@ -702,7 +707,7 @@ function catalog(b) {
   put('T/flow/fm1', (s, tag) => { s.flowMaps = s.flowMaps.map((x) => (x.id === 'fm1' ? { ...x, name: `v${tag}`, updatedAt: tag } : x)); }, (g, tag) => g.flowMaps.find((x) => x.id === 'fm1').name === `v${tag}`);
   put((tag) => `T/flow/n${tag}`, (s, tag) => { s.flowMaps = [...s.flowMaps, { id: `fm${tag}`, name: 'n', nodes: [], edges: [], updatedAt: tag }]; }, (g, tag) => ids(g.flowMaps).includes(`fm${tag}`));
   put('T/customLinks', (s, tag) => { s.customLinks = [...s.customLinks, { name: `l${tag}`, url: 'https://example.com/x' }]; }, (g, tag) => g.customLinks.some((x) => x.name === `l${tag}`));
-  for (const k of ['goldIntl', 'goldKr']) put(`C/gold/${k}`, (s, tag) => { s.chartPrefs.goldIndicators = { ...s.chartPrefs.goldIndicators, [k]: tag }; }, (g, tag) => g.chartPrefs.goldIndicators[k] === tag);
+  for (const k of ['us10y', 'us2y']) put(`C/scale/${k}`, (s, tag) => { s.chartPrefs.indicatorScales = { ...s.chartPrefs.indicatorScales, [k]: tag }; }, (g, tag) => g.chartPrefs.indicatorScales[k] === tag);
   put('C/fxSlotCount', (s, tag) => { s.chartPrefs.fxSlotCount = tag; }, (g, tag) => g.chartPrefs.fxSlotCount === tag);
   put((tag) => `T/watch/g1/n${tag}`, (s, tag) => { s.watchlistGroups[1].stocks.push({ id: `ws${tag}`, code: `W${tag}`, market: 'kr', name: 'n', addedAt: tag }); }, (g, tag) => g.watchlistGroups.find((x) => x.id === 'g1').stocks.some((x) => x.code === `W${tag}`));
   return out;

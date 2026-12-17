@@ -826,6 +826,135 @@ await T('#K9 계보 붙이기 — STATE에 두지 않는 칸은 빼고 · 교체
     && nextSync(null, 'x', 'd', 1).anc.length === 0 && syncOf({ _sync: { v: 1, rev: 'a', dev: 'd', at: 1, anc: [], rst: 'q' } }).rst === 'q' && !('rst' in syncOf({ _sync: { v: 1, rev: 'a', dev: 'd', at: 1, anc: [], rst: 5 } }));
 });
 
+// ═══ [2b] 보기는 이 기기 것(③ — viewLocal) ═══
+console.log('\n[2b] 보기는 이 기기 것 — 보기만 바뀐 저장은 쓰지 않는다');
+const VL = { engine: { viewLocal: true } };
+const viewEdit = (id, period) => (s) => { s.activePortfolioId = id; s.chartPrefs = { ...s.chartPrefs, intChartPeriod: period, showKospi: !s.chartPrefs.showKospi, sectionCollapsedMap: { [id]: { table: true } } }; };
+
+await T('#V1 보기만 바꾸고 저장 — 쓰지 않는다(ok · viewOnly) · Drive 글·서명 그대로 · Drive에는 확인 한 번뿐 · 안전 파일 0', async () => {
+  const { drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  const text0 = drive.files.get(STATE), sig0 = drive.stateSig(), w0 = drive.stateWrites, t0 = drive.trace.length;
+  pc.edit(viewEdit('A2', '3m'));
+  const r = await pc.sync(true);
+  return r.ok && r.viewOnly === true && !r.wrote && !r.recheckMs && drive.stateWrites === w0 && drive.versionWrites === 0 && drive.files.get(STATE) === text0 && drive.stateSig() === sig0
+    && drive.trace.slice(t0).join() === 'pc:stat' && drive.safeWrites.length === 0 && !pc.eng.state().owed && pc.local.activePortfolioId === 'A2';
+});
+
+await T('#V1b 옵션이 없으면(②) 같은 장면에서 쓴다 — 기본값은 전과 같다', async () => {
+  const { drive, pc } = setup(['pc']);
+  const w0 = drive.stateWrites;
+  pc.edit(viewEdit('A2', '3m'));
+  const r = await pc.sync(true);
+  return r.ok && r.wrote && r.viewOnly === false && drive.stateWrites === w0 + 1 && drive.state().activePortfolioId === 'A2';
+});
+
+await T('#V2 데이터를 바꾸면 쓴다 — 쓴 묶음에 이 기기의 보기가 실린다(새 기기의 첫 모습)', async () => {
+  const { drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  pc.edit(viewEdit('A2', '3m'));
+  pc.edit(setQty('A1', 's1', 77));
+  const r = await pc.sync(true);
+  const d = drive.state();
+  return r.ok && r.wrote && !r.viewOnly && qty(d) === 77 && d.activePortfolioId === 'A2' && d.chartPrefs.intChartPeriod === '3m';
+});
+
+await T('#V3 다른 기기가 고친 것을 받는 차례에 내 보기만 다르면 — 받아 넣고 다시 쓰지 않는다(옵션이 없으면 다시 쓴다)', async () => {
+  const out = [];
+  for (const on of [true, false]) {
+    const o = on ? { pc: VL, ph: VL } : {};
+    const { drive, pc, ph } = setup(['pc', 'ph'], seeded(), o);
+    ph.edit(setQty('A1', 's1', 55));
+    await ph.sync(true);
+    const w = drive.stateWrites;
+    pc.edit(viewEdit('A3', '6m'));
+    const r = await pc.sync(true);
+    const got = r.ok && qty(pc.local) === 55 && pc.local.activePortfolioId === 'A3' && pc.local.chartPrefs.intChartPeriod === '6m' && pc.applies.length === 1 && !pc.eng.state().owed;
+    out.push(on ? got && !r.wrote && drive.stateWrites === w && drive.state().activePortfolioId === 'A1' : got && r.wrote && drive.stateWrites === w + 1);
+  }
+  return out.every(Boolean);
+});
+
+await T('#V4 두 기기가 보기만 번갈아 바꿔 가며 저장·받기 — Drive 쓰기 0 · 받아 넣기 0 · 서로의 보기는 그대로', async () => {
+  const { drive, pc, ph, devs } = setup(['pc', 'ph'], seeded(), { pc: VL, ph: VL });
+  const w = drive.stateWrites, text0 = drive.files.get(STATE);
+  for (let i = 0; i < 6; i++) {
+    pc.edit(viewEdit(i % 2 ? 'A1' : 'A2', `p${i}`));
+    await pc.sync(true);
+    ph.edit(viewEdit('A3', `h${i}`));
+    await ph.sync(true);
+    await settle(devs, 2);
+  }
+  return drive.stateWrites === w && drive.files.get(STATE) === text0 && pc.local.chartPrefs.intChartPeriod === 'p5' && pc.local.activePortfolioId === 'A1' && ph.local.chartPrefs.intChartPeriod === 'h5' && ph.local.activePortfolioId === 'A3'
+    && pc.applies.length === 0 && ph.applies.length === 0 && devs.every((d) => !d.dirty && !d.eng.state().owed);
+});
+
+await T('#V5 지금 쓸 것이 없는가(inSync) — 보기만 다르면 참 · 데이터가 다르면 거짓 · 쓰고 나면 다시 참 · 옵션이 없으면 늘 거짓 · Drive를 부르지 않는다', async () => {
+  const { drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  const t0 = drive.trace.length;
+  const a = pc.eng.inSync(pc.local);
+  pc.edit(viewEdit('A2', '3m'));
+  const b = pc.eng.inSync(pc.local), b2 = pc.eng.inSync(pc.local);
+  pc.edit(setQty('A1', 's1', 9));
+  const c = pc.eng.inSync(pc.local);
+  const quiet = drive.trace.length === t0;
+  await pc.sync(true);
+  const d = pc.eng.inSync(pc.local);
+  const old = setup(['pc']).pc;
+  return a === true && b === true && b2 === true && c === false && quiet && d === true && old.eng.inSync(old.local) === false && pc.eng.inSync(null) === false && pc.eng.inSync(undefined) === false;
+});
+
+await T('#V5b 밀린 쓰기가 있는 동안은 「쓸 것 없음」이 아니다 — 연결이 돌아오면 그 차례가 마친다', async () => {
+  const { ctl, drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  pc.edit(setQty('A1', 's1', 31));
+  ctl.fault = (dev, type) => (type === 'write' ? 'drop' : null);
+  const r1 = await pc.sync(true);
+  const owed = pc.eng.state().owed, mid = pc.eng.inSync(pc.local);
+  ctl.fault = null;
+  const r2 = await pc.sync(false);
+  return !r1.ok && owed === true && mid === false && r2.ok && r2.wrote && qty(drive.state()) === 31 && pc.eng.inSync(pc.local) === true;
+});
+
+await T('#V6 시세 칸만 다른 채 보기를 바꿔 저장 — 쓰지 않는다(시세는 기기마다 스스로 받는다)', async () => {
+  const { drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  const w0 = drive.stateWrites;
+  pc.touch((s) => { item(s, 'A1', 's1').currentPrice = 9999; item(s, 'A1', 's1').changeRate = -3.3; });
+  pc.edit(viewEdit('A2', '3m'));
+  const r = await pc.sync(true);
+  return r.ok && r.viewOnly && drive.stateWrites === w0 && item(drive.state(), 'A1', 's1').currentPrice === 1100;
+});
+
+await T('#V7 도장을 올리지 않고 바뀐 데이터가 있으면 보기 저장 때 함께 쓴다(내용으로 판단 — 저장이 빠지지 않는다)', async () => {
+  const { drive, pc } = setup(['pc'], seeded(), { pc: VL });
+  pc.touch(addNote('A1', 'n-quiet'));
+  pc.edit(viewEdit('A2', '3m'));
+  const r = await pc.sync(true);
+  return r.ok && r.wrote && !r.viewOnly && hasNote(drive.state(), 'A1', 'n-quiet') && drive.state().activePortfolioId === 'A2';
+});
+
+await T('#V8 두 기기가 데이터와 보기를 같이 고침 — 데이터는 양쪽에 모두 · 보기는 각자 것 · 맞춘 뒤 다시 쓰지 않는다', async () => {
+  const { drive, pc, ph, devs } = setup(['pc', 'ph'], seeded(), { pc: VL, ph: VL });
+  pc.edit(viewEdit('A2', 'pc'));
+  pc.edit(setQty('A1', 's1', 800));
+  ph.edit(viewEdit('A3', 'ph'));
+  ph.edit(addNote('A1', 'n-ph'));
+  await ph.sync(true);
+  await pc.sync(true);
+  await settle(devs, 3);
+  const w = drive.stateWrites;
+  await settle(devs, 2);
+  return drive.stateWrites === w && [pc.local, ph.local, drive.state()].every((x) => qty(x) === 800 && hasNote(x, 'A1', 'n-ph'))
+    && pc.local.activePortfolioId === 'A2' && pc.local.chartPrefs.intChartPeriod === 'pc' && ph.local.activePortfolioId === 'A3' && ph.local.chartPrefs.intChartPeriod === 'ph' && allSame(drive, devs);
+});
+
+await T('#V9 처음 사본·합치기 전 사본은 진짜로 쓸 때만 — 보기 저장으로는 안전 파일이 생기지 않는다(계보 없는 파일도)', async () => {
+  const { drive, pc } = setup(['pc'], mini(), { pc: VL });
+  pc.edit(viewEdit('A2', '3m'));
+  const r1 = await pc.sync(true);
+  const none = drive.safeWrites.length === 0 && drive.stateWrites === 0 && !syncOf(drive.state());
+  pc.edit(setQty('A1', 's1', 12));
+  const r2 = await pc.sync(true);
+  return r1.ok && r1.viewOnly && none && r2.wrote && drive.safeWrites.includes(SAFE_ORIGIN) && !!syncOf(drive.state());
+});
+
 // ═══ [3] 무작위 ═══
 const K = Math.max(1, Number(process.env.SYNC_ENGINE_ROUNDS) || 1);
 console.log(`\n[3] 무작위 — 저장 걸음 섞기 (배수 ${K})`);
@@ -849,6 +978,8 @@ function clashEdit(d, rnd, tag) {
   else d.edit((s) => { const rows = acc(s, 'A1').investmentNotes; if (rows.length && rnd() < 0.5) rows.splice(Math.floor(rnd() * rows.length), 1); else rows.push({ id: `${d.name}-${tag}`, date: D(3), content: 'x' }); });
 }
 const noise = (d, rnd) => d.touch((s) => { item(s, 'A1', 's1').currentPrice = 1000 + Math.floor(rnd() * 500); if (rnd() < 0.3) s.chartPrefs.showKospi = rnd() < 0.5; });
+// 보기만 바꾸고 저장을 부르는 조작(계좌 전환·기간) — 「저장할 것」 도장이 오른다
+const viewTap = (d, rnd) => d.edit((s) => { s.activePortfolioId = ['A1', 'A2', 'A3'][Math.floor(rnd() * 3)]; s.chartPrefs = { ...s.chartPrefs, intChartPeriod: `${d.name}${Math.floor(rnd() * 9)}` }; });
 const missingOf = (state, want) => {
   let n = 0;
   for (const [aid, list, id] of want.rows) if (!acc(state, aid)[list].some((x) => x.id === id)) n++;
@@ -856,13 +987,13 @@ const missingOf = (state, want) => {
   for (const [aid, v] of want.memo) if (acc(state, aid).memo !== v) n++;
   return n;
 };
-async function chaos(seed, mode, faultP, verbose = false) {
+async function chaos(seed, mode, faultP, verbose = false, engine = null) {
   const say = (...a) => { if (verbose) console.log('   ', ...a); };
   const rnd = mulberry32(seed);
   const ctl = newCtl();
   const drive = new Drive(rnd() < 0.3 ? mini() : seeded());
   const names = mode === 'old' ? ['a', 'b'] : ['a', 'b', 'c'];
-  const devs = names.map((n) => new Dev(n, drive, ctl));
+  const devs = names.map((n) => new Dev(n, drive, ctl, engine ? { engine } : {}));
   const old = mode === 'old' ? new OldTab('old', drive, ctl) : null;
   const want = { rows: [], qty: new Map(), memo: new Map() };
   const flights = [];
@@ -875,7 +1006,7 @@ async function chaos(seed, mode, faultP, verbose = false) {
     const d = devs[Math.floor(rnd() * devs.length)];
     const act = rnd();
     if (act < 0.28) { if (mode === 'clash') clashEdit(d, rnd, s); else uniqueEdit(d, rnd, want, s); edits++; say(s, d.name, '고침'); }
-    else if (act < 0.34) noise(d, rnd);
+    else if (act < 0.34) { if (engine && engine.viewLocal && rnd() < 0.6) viewTap(d, rnd); else noise(d, rnd); }
     else if (act < 0.55) { say(s, d.name, '차례 시작', d.dirty ? '(저장할 것 있음)' : ''); flights.push(d.sync(rnd() < 0.8 ? undefined : false).then((r) => { say('  →', d.name, '차례 끝', r.stop || 'ok', `읽기 ${r.reads} 넣기 ${r.applied} 쓰기 ${r.wrote ? r.rev : '-'} 되살림 ${r.revived}`, r.error); return r; })); }
     else if (old && act < 0.62) { const k = rnd(); if (k < 0.4) old.reload(); else if (k < 0.7) old.edit(addNote('A3', `old-${s}`)); else old.save(); }
     else if (ctl.pending.length) { const i = Math.floor(rnd() * ctl.pending.length); const [j] = ctl.pending.splice(i, 1); say(s, '놓음', `${j.dev}:${j.type}`); j.run(); await tick(); }
@@ -903,11 +1034,11 @@ async function chaos(seed, mode, faultP, verbose = false) {
     deleted: SAFE_FILES.concat([STATE]).filter((n) => drive.safeWrites.includes(n) && !drive.files.has(n)).length,
   };
 }
-async function sweep(label, mode, rounds, faultP, seed0) {
+async function sweep(label, mode, rounds, faultP, seed0, engine = null) {
   const sum = { edits: 0, lost: 0, diverged: 0, pingpong: 0, stuck: 0, badStops: 0, checkOk: 0, revived: 0, deleted: 0 };
   const bad = [];
   for (let i = 0; i < rounds; i++) {
-    const r = await chaos(seed0 + i, mode, faultP);
+    const r = await chaos(seed0 + i, mode, faultP, false, engine);
     for (const k of Object.keys(sum)) sum[k] += r[k];
     if ((r.lost || r.diverged || r.pingpong || r.stuck || r.badStops || r.checkOk) && bad.length < 5) bad.push(seed0 + i);
   }
@@ -918,7 +1049,7 @@ async function sweep(label, mode, rounds, faultP, seed0) {
 
 if (process.env.SYNC_ENGINE_SEED) {
   const [mode, seed, p] = process.env.SYNC_ENGINE_SEED.split(':');
-  console.log(JSON.stringify(await chaos(Number(seed), mode, Number(p) || 0, true)));
+  console.log(JSON.stringify(await chaos(Number(seed), mode, Number(p) || 0, true, process.env.SYNC_ENGINE_VIEW ? { viewLocal: true } : null)));
   process.exit(0);
 }
 {
@@ -942,6 +1073,12 @@ if (process.env.SYNC_ENGINE_SEED) {
   ok(`#P4 옛 방식 탭이 섞여도 — 멈춤 0 · 새 기기끼리 같음 · 되풀이 0 (${40 * K}판)`, s.diverged === 0 && s.pingpong === 0 && s.stuck === 0 && s.badStops === 0);
   ok('#P5 어느 판에서도 Drive의 파일이 사라지지 않았다', s.deleted === 0);
 }
+{
+  const s = await sweep('보기는 이 기기 것 — 서로 다른 칸 + 보기 바꾸기 + 연결 끊김', 'unique', 90 * K, 0.06, 170000, { viewLocal: true });
+  ok(`#P6 보기는 이 기기 것(③) — 빠진 칸 0 · 모두 같음 · 되풀이 0 · 멈춤 0 (${90 * K}판)`, s.lost === 0 && s.diverged === 0 && s.pingpong === 0 && s.stuck === 0 && s.badStops === 0 && s.checkOk === 0 && s.deleted === 0);
+  const c = await sweep('보기는 이 기기 것 — 같은 칸', 'clash', 50 * K, 0.04, 210000, { viewLocal: true });
+  ok(`#P6b 보기는 이 기기 것(③) · 같은 칸 — 모두 같은 값으로 · 되풀이 0 · 멈춤 0 (${50 * K}판)`, c.diverged === 0 && c.pingpong === 0 && c.stuck === 0 && c.badStops === 0 && c.checkOk === 0);
+}
 
 // ═══ [4] 소스 대조 ═══
 console.log('\n[4] 소스 대조');
@@ -964,6 +1101,10 @@ console.log('\n[4] 소스 대조');
   ok('#G9 이 모듈을 부르는 곳은 연결 모듈(src/syncLink.ts)뿐', users.every((p) => p === 'src/syncLink.ts'));
   const sm = read('src/stateMerge.ts').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   ok('#G10 합치기 모듈은 여전히 import 0', !/^import\s/m.test(sm));
+  ok('#G13 보기만 바뀐 저장을 건너뛰는 줄은 옵션(viewLocal)이 켜진 때만 — 잘못된 내용 검사 뒤 · 처음 사본·쓰기보다 앞 · 밀린 쓰기 표시를 닫는다', /const viewLocal = !!opts\.viewLocal;/.test(code)
+    && /if \(badLocal\(local\)\) \{ owed = false; return end\(res, 'bad-local'\); \}\n\s*if \(viewLocal && sameAsBase\(local\)\) \{ owed = false; res\.viewOnly = true; return end\(res\); \}\n\s*await ensureOrigin\(base, res\);/.test(code)
+    && /want = !!\(r\.needWrite \|\| \(!viewLocal && want && r\.viewDiffers\)\);/.test(code) && (code.match(/viewLocal/g) || []).length === 6);
+  ok('#G14 「쓸 것 없음」 판단(inSync)은 도는 차례·밀린 쓰기·멈춤·확인 안 된 내 저장이 없을 때만 참', /const inSync = \(local: any\) => viewLocal && ready && !busy && !owed && !hold && mine\.every\(w => w\.sure\) && sameAsBase\(local\);/.test(code));
   const pkg = JSON.parse(read('package.json'));
   ok('#G11 package.json에 verify:sync-engine 등록', pkg.scripts['verify:sync-engine'] === 'node scripts/verify-sync-engine.mjs');
   ok('#G12 한도 숫자 — 다시 받기 3번 · 쓴 뒤 확인 4초 · 다시 시도 15초 · 받기 20초 · 벨 3번째', SYNC_LIMITS.tries === 3 && SYNC_LIMITS.recheckMs === 4000 && SYNC_LIMITS.retryMs === 15000 && SYNC_LIMITS.pollMs === 20000 && SYNC_LIMITS.bellAt === 3 && SYNC_LIMITS.mineMs === 600000 && SYNC_LIMITS.ancNear < M.SYNC_ANC_MAX);

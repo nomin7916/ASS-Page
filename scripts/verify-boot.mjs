@@ -815,7 +815,7 @@ console.log('\n── 파트⑧ 로드 실패·지연 세션의 쓰기 차단 (2
   ok('G27 handleAppClose의 직접 STATE 쓰기가 stateAppliedRef로 게이팅된다',
     hac.length > 100 && /if \(driveTokenRef\.current && stateAppliedRef\.current\) \{/.test(hac)
       && hac.indexOf('stateAppliedRef.current') < hac.indexOf('saveDriveFile(token, folderId, DRIVE_FILES.STATE'));
-  ok('G27b App이 useDriveSync에서 stateAppliedRef를 받는다', /lastAutoBackupAtRef, stateAppliedRef,\s*syncApplyingRef, syncCloseSave,\s*\} = useDriveSync\(/.test(app));
+  ok('G27b App이 useDriveSync에서 stateAppliedRef를 받는다', /lastAutoBackupAtRef, stateAppliedRef,\s*syncApplyingRef, syncCloseSave, syncKeepView,\s*\} = useDriveSync\(/.test(app));
 
   // G28 토큰 갱신 대기가 영영 끝나지 않는 경로 차단 — GIS 오류는 error_callback으로만 온다.
   const itc = slice(ds, 'const initTokenClient = () => {', 'const checkAndSyncFromDrive = async');
