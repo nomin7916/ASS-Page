@@ -21,11 +21,12 @@ let pass = 0, fail = 0;
 const ok = (label, cond) => { if (cond) { pass++; console.log(`  ✓ ${label}`); } else { fail++; console.log(`  ✗ ${label}`); } };
 const T = async (label, fn) => { let r = false; try { r = await fn(); } catch (e) { console.log(`    (오류) ${String((e && e.stack) || e).split('\n').slice(0, 4).join(' | ')}`); } ok(label, r === true); };
 
-let M, E, L;
+let M, E, L, AV;
 try {
   M = await import(pathToFileURL(join(ROOT, 'src/stateMerge.ts')).href);
   E = await import(pathToFileURL(join(ROOT, 'src/syncEngine.ts')).href);
   L = await import(pathToFileURL(join(ROOT, 'src/syncLink.ts')).href);
+  AV = await import(pathToFileURL(join(ROOT, 'src/syncAdminView.ts')).href);
 } catch (e) {
   if (e && e.code === 'ERR_UNKNOWN_FILE_EXTENSION') {
     console.log('  (건너뜀) 이 Node는 .ts 를 직접 읽지 못합니다 — Node 22.18 이상에서 실행하세요');
@@ -36,6 +37,8 @@ try {
 const { sameData, syncOf, resetOf, NON_STATE_KEYS, VIEW_PREF_FIELDS } = M;
 const { SAFE_ORIGIN, SAFE_LOG, SAFE_FILES, SYNC_LIMITS } = E;
 const { createSyncLink, snapshotOf, sameSlice, remergeSlice, mixer, sigText, LINK_BRAKE, LINK_OFF, LINK_PAUSED, LINK_TEXT } = L;
+
+const { adminViewDrive, adminSafeName, ADMIN_SAFE_PREFIX } = AV;
 
 const STATE = 'portfolio_state.json';
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -109,7 +112,7 @@ function mkDev(drive, name, o = {}) {
   };
   d.deps = {
     stateName: STATE,
-    drive: drive.api(name),
+    drive: o.driveApi || drive.api(name),
     dev: name,
     now: () => d.now,
     rand: () => `${name}-${++d.revN}`,
@@ -625,6 +628,170 @@ console.log('[8b] 보기는 이 기기 것(③) — 보기만 바뀐 저장');
   });
 }
 
+// ═══ [8c] 관리자 접속 탭 — 사용자 폴더에 새 파일 0 · 안전 파일은 관리자 폴더 ═══
+console.log('\n[8c] 관리자 접속 탭 — 사용자 폴더에는 있는 파일만 고쳐 쓴다 · 안전 파일은 관리자 폴더에');
+{
+  const WHO = 'User.One@Example.org';
+  const U = 'folder-user', ADM = 'folder-admin';
+  // 폴더가 있는 가짜 Drive — 파일마다 어느 폴더에 누가 만들었는지 적는다(id는 Drive 전체에서 하나)
+  class FDrive {
+    constructor() { this.files = []; this.n = 0; this.log = []; this.fail = null; this.versions = []; }
+    find(folder, name) { return this.files.find((f) => f.folder === folder && f.name === name) || null; }
+    byId(id) { return this.files.find((f) => f.id === id) || null; }
+    put(folder, name, data, by) {
+      let f = this.find(folder, name);
+      if (!f) { f = { id: `g${this.files.length + 1}`, folder, name, by }; this.files.push(f); }
+      f.text = typeof data === 'string' ? data : JSON.stringify(data);
+      f.n = ++this.n;
+      return f;
+    }
+    sig(f) { return { id: f.id, md5: `m${f.n}`, rev: `r${f.n}` }; }
+    names(folder) { return this.files.filter((f) => f.folder === folder).map((f) => f.name).sort(); }
+    state() { const f = this.find(U, STATE); return f ? JSON.parse(f.text) : null; }
+    at(dev) {
+      return (folder) => ({
+        stat: async (name, id) => { await tick(); this.log.push(`${dev} stat ${folder}/${name}`); const f = id ? this.byId(id) : this.find(folder, name); return f ? this.sig(f) : null; },
+        text: async (id) => { await tick(); const f = this.byId(id); if (!f) throw new Error('[Drive] 파일 읽기 실패 404'); this.log.push(`${dev} text ${f.folder}/${f.name}`); return f.text; },
+        save: async (name, data, id) => {
+          await tick();
+          this.log.push(`${dev} save ${folder}/${name}`);
+          const e = this.fail ? this.fail(dev, folder, name) : null;
+          if (e) throw new Error(e);
+          if (id) { const f = this.byId(id); if (!f) throw new Error(`[Drive] 파일 덮어쓰기(${name}) 실패 404: File not found`); f.text = JSON.stringify(data); f.n = ++this.n; return this.sig(f); }
+          return this.sig(this.put(folder, name, data, dev));
+        },
+      });
+    }
+  }
+  const userApi = (fd, dev) => ({ ...fd.at(dev)(U), saveVersion: async (ts) => { fd.versions.push([dev, ts]); } });
+  const adminApi = (fd, o = {}) => adminViewDrive({
+    stateName: STATE, email: WHO, userFolder: U, at: fd.at('admin'),
+    sideFolder: o.sideFolder || (async () => ADM),
+    patchVersion: async (ts) => { fd.versions.push(['admin', ts]); },
+  });
+  const bootOn = async (fd, d) => {
+    const f = fd.find(U, STATE);
+    if (!f) { d.live = mini(); d.link.boot(null, null, ''); return; }
+    d.live = { ...bundle(JSON.parse(f.text)), stockHistoryMap: { x: { '2026-12-01': 1 } } };
+    d.link.boot(f.text, sigText(fd.sig(f)), f.id);
+  };
+  const seed = () => { const fd = new FDrive(); fd.put(U, STATE, mini(), 'user'); fd.put(U, 'portfolio_version.json', { portfolioUpdatedAt: 1000 }, 'user'); return fd; };
+  const sideOf = (name) => adminSafeName(WHO, name);
+
+  ok('#AV1 안전 파일 이름 — 「sync_admin_<누구>_<이름>」 · 소문자 · 이름에 못 쓰는 글자는 _ · 누구·이름이 비면 빈 글', sideOf(SAFE_ORIGIN) === 'sync_admin_user.one@example.org_sync_origin_state.json' && ADMIN_SAFE_PREFIX === 'sync_admin_'
+    && adminSafeName(" A b'c/d@x.y ", 'k.json') === 'sync_admin_a_b_c_d@x.y_k.json' && adminSafeName('', SAFE_LOG) === '' && adminSafeName(WHO, '') === '' && SAFE_FILES.every((n) => sideOf(n).startsWith(ADMIN_SAFE_PREFIX) && sideOf(n).endsWith(n) && !SAFE_FILES.includes(sideOf(n))));
+
+  await T('#AV2 관리자 접속 탭의 저장 — STATE는 사용자 폴더의 그 파일을 고쳐 쓴다 · 사용자 폴더의 파일 목록은 그대로 · 「처음 사본」은 관리자 폴더에', async () => {
+    const fd = seed();
+    const before = fd.names(U).join(), sid = fd.find(U, STATE).id;
+    const a = mkDev(null, 'admin', { driveApi: adminApi(fd) }); await bootOn(fd, a);
+    a.edit((s) => { item(s, 'A1', 's1').quantity = 31; });
+    const r = await a.link.save();
+    const on = fd.state();
+    return r.ok && r.wrote && item(on, 'A1', 's1').quantity === 31 && syncOf(on).dev === 'admin' && fd.find(U, STATE).id === sid
+      && fd.names(U).join() === before && fd.files.filter((f) => f.by === 'admin').every((f) => f.folder === ADM && f.name.startsWith(ADMIN_SAFE_PREFIX))
+      && !!fd.find(ADM, sideOf(SAFE_ORIGIN)) && sameData(JSON.parse(fd.find(ADM, sideOf(SAFE_ORIGIN)).text), mini())
+      && fd.versions.length === 1 && fd.versions[0][0] === 'admin' && !fd.log.some((x) => /^admin save folder-user\/(?!portfolio_state\.json$)/.test(x));
+  });
+
+  await T('#AV3 사용자 휴대폰과 관리자 접속 탭이 같이 고친다 — 둘 다 남는다 · 서로 받는다 · 관리자의 「합치기 전 사본」은 관리자 폴더에 · 사용자 폴더의 안전 파일은 사용자 기기가 만든 것뿐', async () => {
+    const fd = seed();
+    const ph = mkDev(null, 'phone', { driveApi: userApi(fd, 'phone') }); await bootOn(fd, ph);
+    const ad = mkDev(null, 'admin', { driveApi: adminApi(fd) }); await bootOn(fd, ad);
+    ph.edit((s) => { item(s, 'A1', 's1').quantity = 50; });
+    ad.edit((s) => { item(s, 'A1', 'c1').depositAmount = 123456; });
+    const r1 = await ph.link.save();
+    const r2 = await ad.link.save();
+    const r3 = await ph.link.poll();
+    ph.edit((s) => { item(s, 'A1', 's2').quantity = 7; });
+    const r4 = await ph.link.save();
+    const r5 = await ad.link.poll();
+    const on = fd.state();
+    const inU = fd.files.filter((f) => f.folder === U);
+    return r1.ok && r2.ok && r2.applied === 1 && r2.wrote && r3.ok && r3.applied === 1 && r4.ok && r5.ok && r5.applied === 1 && !r5.wrote
+      && item(on, 'A1', 's1').quantity === 50 && item(on, 'A1', 'c1').depositAmount === 123456 && item(on, 'A1', 's2').quantity === 7
+      && sameData(ph.live, on) && sameData(ad.live, on)
+      && inU.every((f) => f.by === 'user' || f.by === 'phone') && inU.some((f) => f.name === SAFE_ORIGIN && f.by === 'phone')
+      && fd.files.some((f) => f.folder === ADM && /^sync_admin_user\.one@example\.org_sync_keep_\d\.json$/.test(f.name) && f.by === 'admin')
+      && !fd.log.some((x) => /^admin (save|stat|text) folder-user\/sync_/.test(x)) && !fd.log.some((x) => /^phone \w+ folder-admin\//.test(x));
+  });
+
+  await T('#AV4 사용자 폴더에 사용자 기기의 안전 파일이 있어도 관리자 접속 탭은 읽지도 고쳐 쓰지도 않는다', async () => {
+    const fd = seed();
+    const own = SAFE_FILES.map((n) => fd.put(U, n, n === SAFE_LOG ? { v: 1, lines: [{ at: 1, dev: 'phone', what: 'x' }] } : { mark: n }, 'phone'));
+    const ph = mkDev(null, 'phone', { driveApi: userApi(fd, 'phone') }); await bootOn(fd, ph);
+    const ad = mkDev(null, 'admin', { driveApi: adminApi(fd) }); await bootOn(fd, ad);
+    ph.edit((s) => { item(s, 'A1', 's1').quantity = 5; });
+    await ph.link.save();
+    const mid = own.map((f) => `${f.id}:${f.n}:${f.text}`).join('|');
+    ad.edit((s) => { item(s, 'A2', 'u1').quantity = 90; });
+    const r = await ad.link.save();
+    return r.ok && r.wrote && r.applied === 1 && own.map((f) => `${f.id}:${f.n}:${f.text}`).join('|') === mid && !fd.log.some((x) => /^admin \w+ folder-user\/sync_/.test(x))
+      && item(fd.state(), 'A1', 's1').quantity === 5 && item(fd.state(), 'A2', 'u1').quantity === 90
+      && fd.files.filter((f) => f.by === 'admin').length > 0 && fd.files.filter((f) => f.by === 'admin').every((f) => f.folder === ADM);
+  });
+
+  await T('#AV5 관리자 폴더에 닿지 못하면 — 안전 사본이 먼저라 STATE를 쓰지 않는다(사용자 폴더 그대로) · 닿으면 다음 차례가 마친다', async () => {
+    const fd = seed();
+    const before = fd.find(U, STATE).text, list = fd.names(U).join();
+    let up = false, asked = 0;
+    const a = mkDev(null, 'admin', { driveApi: adminApi(fd, { sideFolder: async () => { asked++; if (!up) throw new Error('[Drive] 관리자 폴더 검색 실패 503'); return ADM; } }) }); await bootOn(fd, a);
+    a.edit((s) => { item(s, 'A1', 's1').quantity = 44; });
+    const r1 = await a.link.save();
+    const held = fd.find(U, STATE).text === before && fd.names(U).join() === list && fd.names(ADM).length === 0;
+    up = true;
+    const r2 = await a.link.save();
+    const n = asked;
+    a.edit((s) => { item(s, 'A1', 's2').quantity = 3; });
+    const r3 = await a.link.save();
+    return !r1.ok && !r1.wrote && held && r2.ok && r2.wrote && item(fd.state(), 'A1', 's1').quantity === 44 && r3.ok && asked === n && fd.names(U).join() === list;
+  });
+
+  await T('#AV6 관리자 폴더가 사용자 폴더와 같거나 비어 있으면 안전 파일을 쓰지 않는다(STATE도 쓰지 않는다)', async () => {
+    const out = [];
+    for (const bad of [U, '']) {
+      const fd = seed();
+      const before = fd.find(U, STATE).text, list = fd.names(U).join();
+      const a = mkDev(null, 'admin', { driveApi: adminApi(fd, { sideFolder: async () => bad }) }); await bootOn(fd, a);
+      a.edit((s) => { item(s, 'A1', 's1').quantity = 9; });
+      const r = await a.link.save();
+      out.push(!r.ok && fd.find(U, STATE).text === before && fd.names(U).join() === list);
+    }
+    return out.every(Boolean);
+  });
+
+  await T('#AV7 사용자 폴더에 STATE가 없으면 만들지 않는다(실패로 끝난다 · 어느 폴더에도 STATE를 만들지 않는다)', async () => {
+    const fd = new FDrive();
+    const a = mkDev(null, 'admin', { driveApi: adminApi(fd) }); await bootOn(fd, a);
+    a.edit((s) => { item(s, 'A1', 's1').quantity = 2; });
+    const r = await a.link.save();
+    const api = adminApi(fd);
+    let threw = '';
+    try { await api.save(STATE, { a: 1 }, ''); } catch (e) { threw = String(e.message || e); }
+    return !r.ok && !r.wrote && fd.names(U).length === 0 && !fd.files.some((f) => f.name === STATE) && /\[Drive\] 관리자 접속 — 사용자 폴더에 새 파일을 만들지 않음/.test(threw);
+  });
+
+  await T('#AV8 버전 파일 — 있는 것만 고쳐 쓰는 함수로만(연결의 쓰기 함수로 만들지 않는다) · 통째 교체(복원)의 「복원 전 사본」도 관리자 폴더에', async () => {
+    const fd = seed();
+    const list = fd.names(U).join();
+    const a = mkDev(null, 'admin', { driveApi: adminApi(fd) }); await bootOn(fd, a);
+    const payload = clone(mini()); item(payload, 'A1', 's1').quantity = 1; payload.portfolioUpdatedAt = 5000;
+    const r = await a.link.restore(payload);
+    return r.ok && r.wrote && item(fd.state(), 'A1', 's1').quantity === 1 && fd.names(U).join() === list && fd.versions.every((v) => v[0] === 'admin')
+      && !fd.log.some((x) => /^admin save folder-user\/portfolio_version\.json/.test(x)) && fd.files.filter((f) => f.by === 'admin').every((f) => f.folder === ADM && f.name.startsWith(ADMIN_SAFE_PREFIX))
+      && fd.files.some((f) => f.folder === ADM && /_sync_keep_\d\.json$/.test(f.name) && JSON.parse(f.text)._keep.kind === 'before-restore');
+  });
+
+  await T('#AV9 관리자 접속 탭이 화면만 바꾼 것(보는 계좌·기간)은 사용자 STATE에 쓰지 않는다(③과 같은 규칙)', async () => {
+    const fd = seed();
+    const before = fd.find(U, STATE).n;
+    const a = mkDev(null, 'admin', { driveApi: adminApi(fd), engineOpts: { viewLocal: true } }); await bootOn(fd, a);
+    a.edit((s) => { s.activePortfolioId = 'A2'; s.chartPrefs.intChartPeriod = '3m'; });
+    const r = await a.link.save();
+    return r.ok && !r.wrote && fd.find(U, STATE).n === before && fd.names(ADM).length === 0 && a.link.viewOnly() === true;
+  });
+}
+
 console.log('[9] 소스 대조');
 const src = read('src/syncLink.ts');
 const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
@@ -638,6 +805,14 @@ const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => { const p = `$
 const users = walk('src').filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncLink.ts' && /from '[^']*syncLink(\.ts)?'/.test(read(p)));
 ok('#G7 이 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐이거나 아직 없다', users.every((p) => p === 'src/hooks/useDriveSync.ts'));
 ok('#G9 「쓸 것 없음」 물음은 화면을 건드리지 않는다(prepare 없음) · 도는 차례·밀린 저장 요청이 있으면 거짓', /viewOnly: \(\) => \{\n\s*if \(dead \|\| running \|\| wantSave\) return false;\n\s*try \{\n\s*const live = deps\.getLive\(\);\n\s*if \(live !== snapLive\) \{ snapLive = live; snap = snapshotOf\(live\); \}\n\s*return engine\.inSync\(snap\);\n\s*\} catch \(e\) \{[^\n]*return false; \}\n\s*\},/.test(code) && (code.match(/deps\.prepare\(\)/g) || []).length === 1);
+{
+  const av = read('src/syncAdminView.ts');
+  const avc = av.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  ok('#G10 관리자 접속 길 모듈 — import 0 · Drive·시계·저장소·화면을 스스로 부르지 않는다 · 지우는 동작 없음', !/^\s*import\s/m.test(avc) && !/\bfetch\(|googleapis|localStorage|sessionStorage|indexedDB|Date\.now\(|new Date\(|Math\.random\(|setTimeout\(|setInterval\(|\bdocument\b|\bwindow\b/.test(avc) && !/\bdelete\b|trash|remove\(|DELETE/i.test(avc));
+  ok('#G11 관리자 접속 길 모듈 — 사용자 폴더 쓰기는 STATE 한 곳(파일 id가 있을 때만) · 그 밖의 이름은 모두 관리자 폴더로', (avc.match(/user\.save\(/g) || []).length === 1 && /if \(!fid\) throw new Error\('\[Drive\] 관리자 접속 — 사용자 폴더에 새 파일을 만들지 않음'\);\n\s*return user\.save\(name, data, fid\);/.test(avc) && /if \(name !== o\.stateName\) return \(await side\(\)\)\.save\(sideName\(name\), data, id\);/.test(avc) && /if \(!id \|\| id === o\.userFolder\) throw new Error\(/.test(avc));
+  const usersAv = walk('src').filter((p) => /\.(ts|tsx)$/.test(p) && p !== 'src/syncAdminView.ts' && /from '[^']*syncAdminView(\.ts)?'/.test(read(p)));
+  ok('#G12 관리자 접속 길 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐', usersAv.join() === 'src/hooks/useDriveSync.ts');
+}
 ok('#G8 package.json에 verify:sync-link 등록', JSON.parse(read('package.json')).scripts['verify:sync-link'] === 'node scripts/verify-sync-link.mjs');
 
 // ═══ [10] 앱 연결 대조 — App·useDriveSync ═══
@@ -670,7 +845,7 @@ console.log('\n[10] 앱 연결 대조');
   ok('#W8 App이 넣을 곳·올릴 곳을 등록하고 훅에 넘긴다 · 깃발과 닫기 저장을 받는다', /syncHostRef\.current = \{\n\s*prepare: \(\) => \{\n\s*try \{ flowExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*try \{ backtestExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*try \{ ledgerExitCommitRef\.current\?\.\(\); \} catch \{\}\n\s*\},\n\s*apply: applySyncState,\n\s*\};/.test(app) && /\n\s*syncHostRef,\n/.test(app) && /syncApplyingRef, syncCloseSave,/.test(app));
   ok('#W9 앱 닫기 — 새 길이 아니면(null) 종전 STATE 쓰기 · 새 길이 실패면 백업을 남기지 않는다', /const viaSync = await syncCloseSave\(state\);\n\s*if \(viaSync === null\) await saveDriveFile\(token, folderId, DRIVE_FILES\.STATE, stateCore\);\n\s*else if \(!viaSync\.ok\) return;/.test(app) && /await saveVersionedBackup\(token, folderId, viaSync === null \? stateCore : syncedCore, 'auto'\);/.test(app));
   ok('#W10 복원 두 곳 — 복원 파일의 계보·사본 표시는 싣지 않는다', (uds.match(/indicatorHistoryMap, _sync, _keep, \.\.\.stateCore \} = stateData;/g) || []).length === 2);
-  ok('#W11 새 길은 관리자 접속·다른 폴더에서 조용히 멈춘다(물러섬 표시·벨 없음) · 부팅 때의 묶음으로는 쓰지 않는다', /if \(adminViewingAsRef\.current \|\| driveFolderIdRef\.current !== folderId\) \{ link\.stop\(\); throw new Error\('\[Drive\] stopped'\); \}/.test(uds) && /const syncLiveReady = \(\) => !!saveStateRef\.current && saveStateRef\.current !== syncBootLiveRef\.current;/.test(uds) && (uds.match(/if \(!syncLiveReady\(\)\) return/g) || []).length === 2 && /if \(viaLink\) syncBootLiveRef\.current = saveStateRef\.current;\n\s*applyStateData\(stateToApply, null, marketData, opts\);/.test(uds));
+  ok('#W11 새 길은 관리자 접속 대상이 바뀌거나 다른 폴더가 되면 조용히 멈춘다(물러섬 표시·벨 없음) · 부팅 때의 묶음으로는 쓰지 않는다', /const adminAs = adminViewingAsRef\.current \|\| '';/.test(uds) && /if \(\(adminViewingAsRef\.current \|\| ''\) !== adminAs \|\| driveFolderIdRef\.current !== folderId\) \{ link\.stop\(\); throw new Error\('\[Drive\] stopped'\); \}/.test(uds) && /const syncLiveReady = \(\) => !!saveStateRef\.current && saveStateRef\.current !== syncBootLiveRef\.current;/.test(uds) && (uds.match(/if \(!syncLiveReady\(\)\) return/g) || []).length === 2 && /if \(viaLink\) syncBootLiveRef\.current = saveStateRef\.current;\n\s*applyStateData\(stateToApply, null, marketData, opts\);/.test(uds));
   ok('#W12 물러서기 = 그 탭만 옛 방식 + 벨 한 줄 · 받기 타이머는 화면이 보일 때만', /onFallback: \(why\) => \{\n\s*syncOffRef\.current = true;\n[^\n]*\n\s*syncNotifyRef\.current\(LINK_TEXT\.fallback, 'warning'\);\n\s*\},/.test(uds) && /const id = setInterval\(\(\) => \{ if \(!document\.hidden && !isInitialLoad\.current\) syncPoll\(\); \}, LINK_POLL_MS\);/.test(uds) && L.LINK_POLL_MS === 20000);
 }
 

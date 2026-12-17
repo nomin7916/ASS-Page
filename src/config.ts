@@ -50,3 +50,5 @@ export const APPROVED_SHEET_NAME = 'approved_users';
 export const SYNC_MODE = 'all';
 // ③ 보기 상태를 기기마다 — 새 길(engine) 탭에서만 · false면 ② 그대로(src/viewStore.ts)
 export const SYNC_VIEW_LOCAL = true;
+// 관리자 접속 탭도 새 길로(SYNC_MODE가 all일 때만) — 안전 파일은 관리자 본인 폴더에 · false면 관리자 접속 탭만 옛 방식(src/syncAdminView.ts)
+export const SYNC_ADMIN_VIEW = true;

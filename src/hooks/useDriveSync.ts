@@ -8,8 +8,10 @@ import {
   grantAdminReadAccess, revokeAdminReadAccess,
   getManualLatestEntry,
   driveFileStat, driveFileText, saveDriveFileSig,
+  getOrCreateAdminFolder, updateDriveFileIfExists,
 } from '../driveStorage';
 import { syncPathFor, oneDeviceRule } from '../syncSwitch';
+import { adminViewDrive } from '../syncAdminView';
 import { createSyncLink, mixer, sameSlice, sigText, LINK_OFF, LINK_TEXT, LINK_POLL_MS, LINK_RECHECK_MS } from '../syncLink';
 import { readDeviceView, writeDeviceView, overlayView, sameParts } from '../viewStore';
 import { flowMapsHaveContent } from '../flowMap';
@@ -68,7 +70,7 @@ function _preserveStickyPersonalData(stateCore: any, current: any) {
     ledgerSnapshots: keepLedgerSnaps ? curLedgerSnaps : (stateCore.ledgerSnapshots ?? curLedgerSnaps),
   };
 }
-import { GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL } from '../config';
+import { GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL, SYNC_ADMIN_VIEW } from '../config';
 
 // SyncStatus 상태 머신
 // idle    → 로그인 전
@@ -235,7 +237,8 @@ export function useDriveSync({
   };
 
   // ── 여러 기기 동시 사용 ②-b — 새 저장·받기 길(연결 모듈 · 명세 「다기기_동시사용_설계_2026-12.md」 §5 ②-b) ──
-  // ⚠️ 스위치가 이 탭을 새 길로 보낼 때만 돈다 — 관리자 접속·다른 사용자·?sync=classic·물러선 탭은 syncLinkFor가 null이라 아래 옛 코드 그대로다.
+  // ⚠️ 스위치가 이 탭을 새 길로 보낼 때만 돈다 — ?sync=classic·물러선 탭·(스위치가 꺼진) 관리자 접속 탭은 syncLinkFor가 null이라 아래 옛 코드 그대로다.
+  // ⚠️ 관리자 접속 탭(SYNC_ADMIN_VIEW)의 연결은 사용자 폴더에 새 파일을 만들지 않는다 — 안전 파일은 관리자 본인 폴더에(src/syncAdminView.ts) · 기기 보기 저장소는 읽지도 쓰지도 않는다.
   // ⚠️ 받은 내용을 넣는 동안(syncApplyingRef)에는 App의 저장 효과가 「바뀜」 도장을 올리지 않는다 — 그래서 넣기 전에 밀린 효과를 먼저 흘려보낸다(syncApply).
   const syncLinkRef = useRef<any>(null);
   const syncOffRef = useRef(false);
@@ -248,12 +251,12 @@ export function useDriveSync({
   syncNotifyRef.current = notify;
   const [, setSyncBeat] = useState(0);
 
-  const syncWanted = () => !syncOffRef.current && !adminViewingAsRef.current && syncPathFor({
-    mode: SYNC_MODE, email: authUser?.email, adminEmail: ADMIN_EMAIL, impersonating: !!adminViewingAsRef.current, search: window.location.search,
+  const syncWanted = () => !syncOffRef.current && syncPathFor({
+    mode: SYNC_MODE, email: authUser?.email, adminEmail: ADMIN_EMAIL, impersonating: !!adminViewingAsRef.current, adminView: SYNC_ADMIN_VIEW, search: window.location.search,
   }) === 'engine';
   const syncLinkFor = (folderId: string) => {
     const cur = syncLinkRef.current;
-    if (!cur || syncOffRef.current || adminViewingAsRef.current || cur.folderId !== folderId || !cur.link.alive()) return null;
+    if (!cur || syncOffRef.current || cur.adminAs !== (adminViewingAsRef.current || '') || cur.folderId !== folderId || !cur.link.alive()) return null;
     return cur.link;
   };
   const syncLinkOn = () => syncLinkFor(driveFolderIdRef.current);
@@ -311,22 +314,30 @@ export function useDriveSync({
   // 부팅에서 STATE를 읽은 직후 — text = Drive 글 그대로(없으면 null) · sig = 읽기 전에 잰 서명
   const startSyncLink = (folderId: string, text: string | null, sig: any) => {
     if (syncLinkRef.current) syncLinkRef.current.link.stop();
-    if (!syncDevRef.current) syncDevRef.current = `${/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'pc'}-${Math.random().toString(36).slice(2, 8)}`;
+    const adminAs = adminViewingAsRef.current || '';
+    if (!syncDevRef.current) syncDevRef.current = `${adminAs ? 'admin' : /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'pc'}-${Math.random().toString(36).slice(2, 8)}`;
     const tok = () => driveTokenRef.current;
+    const at = (folder: string) => ({
+      stat: (name, id) => driveFileStat(tok(), folder, name, id),
+      text: (id) => driveFileText(tok(), id),
+      save: (name, data, id) => saveDriveFileSig(tok(), folder, name, data, id),
+    });
+    // 관리자 접속 탭 — 사용자 폴더에는 있는 STATE·VERSION만 고쳐 쓰고, 안전 파일은 관리자 본인 폴더에(사용자 폴더에 관리자 소유 파일을 만들지 않는다)
+    const adminDrive = adminAs ? adminViewDrive({
+      stateName: DRIVE_FILES.STATE, email: adminAs, userFolder: folderId, at,
+      sideFolder: () => getOrCreateAdminFolder(tok()),
+      patchVersion: (ts) => updateDriveFileIfExists(tok(), folderId, DRIVE_FILES.VERSION, { portfolioUpdatedAt: ts }),
+    }) : null;
+    if (adminDrive) adminDrive.warm();
     const link = createSyncLink({
       stateName: DRIVE_FILES.STATE,
-      drive: {
-        stat: (name, id) => driveFileStat(tok(), folderId, name, id),
-        text: (id) => driveFileText(tok(), id),
-        save: (name, data, id) => saveDriveFileSig(tok(), folderId, name, data, id),
-        saveVersion: (at) => saveVersionFile(tok(), folderId, at),
-      },
+      drive: adminDrive || { ...at(folderId), saveVersion: (ts) => saveVersionFile(tok(), folderId, ts) },
       dev: syncDevRef.current,
       engineOpts: { viewLocal: SYNC_VIEW_LOCAL },
       now: () => Date.now(),
       rand: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
       getLive: () => {
-        if (adminViewingAsRef.current || driveFolderIdRef.current !== folderId) { link.stop(); throw new Error('[Drive] stopped'); }
+        if ((adminViewingAsRef.current || '') !== adminAs || driveFolderIdRef.current !== folderId) { link.stop(); throw new Error('[Drive] stopped'); }
         return saveStateRef.current;
       },
       prepare: () => { const h = syncHostRef?.current; if (h?.prepare) flushSync(() => h.prepare()); },
@@ -355,7 +366,7 @@ export function useDriveSync({
       log: (...a) => console.warn(...a),
     });
     link.boot(text, sig ? sigText(sig) : null, sig ? sig.id : '');
-    syncLinkRef.current = { link, folderId, email: authUser?.email || '' };
+    syncLinkRef.current = { link, folderId, email: authUser?.email || '', adminAs };
   };
   const syncPoll = () => {
     const link = syncLinkOn();
@@ -407,7 +418,7 @@ export function useDriveSync({
   const syncViewTextRef = useRef<string | null>(null);
   const syncViewTimerRef = useRef<any>(null);
   const lastSavedMarketRef = useRef<any>(null);
-  const syncViewStore = () => { try { return window.localStorage; } catch { return null; } };
+  const syncViewStore = () => { if (adminViewingAsRef.current) return null; try { return window.localStorage; } catch { return null; } };
   const syncViewOn = () => {
     if (!SYNC_VIEW_LOCAL || !stateAppliedRef.current || adminTransitioningRef.current || syncStatusRef.current === 'loading') return null;
     const cur = syncLinkRef.current;

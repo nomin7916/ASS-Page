@@ -232,11 +232,11 @@ console.log('\n[6] 소스 대조');
   const srcFiles = walk('src').filter((p) => /\.(ts|tsx)$/.test(p));
   ok('#G5 이 모듈을 부르는 곳은 저장·받기 훅(useDriveSync)뿐', srcFiles.filter((p) => p !== 'src/viewStore.ts' && /viewStore/.test(strip(read(p)))).join() === 'src/hooks/useDriveSync.ts');
   ok('#G6 저장 칸 이름(assPage:view)을 다른 파일이 직접 쓰지 않는다', srcFiles.filter((p) => p !== 'src/viewStore.ts' && /assPage:view/.test(strip(read(p)))).length === 0);
-  ok('#G7 스위치 — config의 한 줄(true·false) · App은 스위치를 모른다', /^export const SYNC_VIEW_LOCAL = (true|false);$/m.test(cfg) && !/SYNC_VIEW_LOCAL/.test(app) && /import \{ GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL \} from '\.\.\/config';/.test(uds));
+  ok('#G7 스위치 — config의 한 줄(true·false) · App은 스위치를 모른다', /^export const SYNC_VIEW_LOCAL = (true|false);$/m.test(cfg) && !/SYNC_VIEW_LOCAL/.test(app) && /import \{ GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL, SYNC_ADMIN_VIEW \} from '\.\.\/config';/.test(uds));
   ok('#G8 엔진에는 연결을 만들 때 옵션으로만 넘긴다(연결 1곳)', cnt(uds, /engineOpts: \{ viewLocal: SYNC_VIEW_LOCAL \},/g) === 1 && cnt(uds, /createSyncLink\(/g) === 1);
   ok('#G9 켜진 조건 = 스위치 · STATE를 정상으로 읽은 뒤 · 전환 중·읽는 중 아님 · 살아 있는 새 길 연결(이 폴더) · 그 연결의 계정 · 넣은 내용이 저장 묶음에 실린 뒤',
     /const syncViewOn = \(\) => \{\n\s*if \(!SYNC_VIEW_LOCAL \|\| !stateAppliedRef\.current \|\| adminTransitioningRef\.current \|\| syncStatusRef\.current === 'loading'\) return null;\n\s*const cur = syncLinkRef\.current;\n\s*return cur && cur\.email && cur\.email === \(authUser\?\.email \|\| ''\) && syncLinkOn\(\) === cur\.link && syncLiveReady\(\) \? cur : null;\n\s*\};/.test(uds)
-    && /syncLinkRef\.current = \{ link, folderId, email: authUser\?\.email \|\| '' \};/.test(uds));
+    && /syncLinkRef\.current = \{ link, folderId, email: authUser\?\.email \|\| '', adminAs \};/.test(uds));
   ok('#G10 기기 저장소 쓰기는 한 곳 — 0.6초 모아 · 그때 다시 조건을 본다 · 저장 묶음에서 고른다',
     /const syncKeepView = \(\) => \{\n\s*if \(syncViewTimerRef\.current \|\| !syncViewOn\(\)\) return;\n\s*syncViewTimerRef\.current = setTimeout\(\(\) => \{\n\s*syncViewTimerRef\.current = null;\n\s*const cur = syncViewOn\(\);\n\s*if \(cur\) syncViewTextRef\.current = writeDeviceView\(syncViewStore\(\), cur\.email, saveStateRef\.current, syncViewTextRef\.current\);\n\s*\}, 600\);\n\s*\};/.test(uds)
     && cnt(uds, /writeDeviceView\(/g) === 1 && cnt(uds, /readDeviceView\(/g) === 1 && cnt(uds, /overlayView\(/g) === 1 && cnt(uds, /localStorage/g) === 1);

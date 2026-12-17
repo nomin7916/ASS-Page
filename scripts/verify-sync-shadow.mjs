@@ -22,12 +22,13 @@ let pass = 0, fail = 0;
 const ok = (label, cond) => { if (cond) { pass++; console.log(`  ✓ ${label}`); } else { fail++; console.log(`  ✗ ${label}`); } };
 const T = async (label, fn) => { let r = false; try { r = await fn(); } catch (e) { console.log(`    (오류) ${String((e && e.stack) || e).split('\n').slice(0, 4).join(' | ')}`); } ok(label, r === true); };
 
-let M, S, R, W;
+let M, S, R, W, AV;
 try {
   M = await import(pathToFileURL(join(ROOT, 'src/stateMerge.ts')).href);
   S = await import(pathToFileURL(join(ROOT, 'src/syncShadow.ts')).href);
   R = await import(pathToFileURL(join(ROOT, 'src/syncShadowRun.ts')).href);
   W = await import(pathToFileURL(join(ROOT, 'src/syncSwitch.ts')).href);
+  AV = await import(pathToFileURL(join(ROOT, 'src/syncAdminView.ts')).href);
 } catch (e) {
   if (e && e.code === 'ERR_UNKNOWN_FILE_EXTENSION') {
     console.log('  (건너뜀) 이 Node는 .ts 를 직접 읽지 못합니다 — Node 22.18 이상에서 실행하세요');
@@ -39,6 +40,7 @@ const { sameData } = M;
 const { shadowStep, shadowFlag, gapWhere, safeSeg, safePath, safeError, safeMsg } = S;
 const { createShadowRunner, trimShadow, deviceKind, isAuthError, SHADOW_LIMITS } = R;
 const { syncPathFor, syncClassicAsked, SYNC_MODES, oneDeviceRule } = W;
+const { adminSafeName, adminViewDrive, ADMIN_SAFE_PREFIX } = AV;
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const acc = (s, id) => s.portfolios.find((p) => p.id === id);
@@ -80,7 +82,9 @@ console.log('\n[1] 스위치 — 이 탭이 어느 길로 가는가');
   ok('#W6 all = 모두 새 길', at('all') === 'engine' && at('all', { email: 'u@example.org' }) === 'engine');
   ok('#W7 주소 ?sync=classic = 어느 값이든 옛 방식', SYNC_MODES.every((m) => at(m, { search: '?sync=classic' }) === 'classic' && at(m, { search: '?a=1&sync=classic&b=2' }) === 'classic'));
   ok('#W8 비슷한 주소는 아니다', !syncClassicAsked('?sync=classical') && !syncClassicAsked('?async=classic') && !syncClassicAsked('?xsync=classic') && syncClassicAsked('?sync=classic'));
-  ok('#W9 관리자 접속(다른 사용자 데이터) 중에는 어느 값이든 옛 방식', SYNC_MODES.every((m) => at(m, { impersonating: true }) === 'classic'));
+  ok('#W9 관리자 접속(다른 사용자 데이터) — 스위치(adminView)가 없거나 꺼졌으면 어느 값이든 옛 방식', SYNC_MODES.every((m) => at(m, { impersonating: true }) === 'classic' && at(m, { impersonating: true, adminView: false }) === 'classic' && at(m, { impersonating: true, email: 'u@example.org', adminView: undefined }) === 'classic'));
+  ok('#W9b 관리자 접속 — 스위치가 켜졌고 모든 사용자가 새 길(all)일 때만 새 길 · admin·shadow·off면 옛 방식 · 참이 아닌 값(글자 등)은 꺼짐', at('all', { impersonating: true, adminView: true, email: 'u@example.org' }) === 'engine' && ['off', 'shadow', 'admin'].every((m) => at(m, { impersonating: true, adminView: true, email: 'u@example.org' }) === 'classic') && at('all', { impersonating: true, adminView: 'yes', email: 'u@example.org' }) === 'classic' && at('all', { impersonating: true, adminView: 1, email: 'u@example.org' }) === 'classic');
+  ok('#W9c 관리자 접속 — 주소 ?sync=classic·로그인 전은 스위치가 켜져도 옛 방식 · 관리자 접속이 아닌 탭은 이 스위치와 무관', at('all', { impersonating: true, adminView: true, email: 'u@example.org', search: '?adminView=u%40example.org&sync=classic' }) === 'classic' && at('all', { impersonating: true, adminView: true, email: '' }) === 'classic' && SYNC_MODES.every((m) => at(m, { adminView: true }) === at(m) && at(m, { adminView: false, email: 'u@example.org' }) === at(m, { email: 'u@example.org' })));
   ok('#W10 로그인 전·모르는 값 = 옛 방식', at('shadow', { email: '' }) === 'classic' && at('all', { email: null }) === 'classic' && at('engine') === 'classic' && at(undefined) === 'classic');
   ok('#W11 이메일 대소문자·빈칸은 같게 본다', at('shadow', { email: ' Boss@Example.org ' }) === 'shadow');
   ok('#W12 관리자 이메일이 비면 아무도 관리자가 아니다', at('shadow', { adminEmail: '' }) === 'classic' && at('admin', { adminEmail: null }) === 'classic');
@@ -368,9 +372,10 @@ console.log('\n[5] 소스 대조 — 옛 길은 그대로 · 그림자 길은 ST
   const udc = strip(uds);
   const cnt = (re) => (udc.match(re) || []).length;
   ok('#G16 저장·받기 훅(useDriveSync) — 새 길은 스위치·연결 모듈로만(엔진·합치기·그림자 모듈을 직접 쓰지 않는다)', !/syncShadow|syncEngine|stateMerge/.test(uds) && importsOf(uds).includes('../syncSwitch') && importsOf(uds).includes('../syncLink')
-    && /const syncWanted = \(\) => !syncOffRef\.current && !adminViewingAsRef\.current && syncPathFor\(\{\s*mode: SYNC_MODE, email: authUser\?\.email, adminEmail: ADMIN_EMAIL, impersonating: !!adminViewingAsRef\.current, search: window\.location\.search,\s*\}\) === 'engine';/.test(udc));
+    && /const syncWanted = \(\) => !syncOffRef\.current && syncPathFor\(\{\s*mode: SYNC_MODE, email: authUser\?\.email, adminEmail: ADMIN_EMAIL, impersonating: !!adminViewingAsRef\.current, adminView: SYNC_ADMIN_VIEW, search: window\.location\.search,\s*\}\) === 'engine';/.test(udc));
   ok('#G16b 연결을 만드는 곳 = 부팅 읽기 두 자리뿐(둘 다 새 길일 때만) · 연결이 없으면 새 길 함수는 모두 「옛 방식」을 돌려준다', cnt(/createSyncLink\(/g) === 1 && cnt(/\bstartSyncLink\(/g) === 2 && /const startSyncLink = \(folderId: string, text: string \| null, sig: any\) => \{/.test(udc) && cnt(/if \(viaLink\) \{[^\n]*startSyncLink\(folderId, /g) + cnt(/if \(viaLink\) \{\n(?:[^\n]*\n){1,6}?\s*startSyncLink\(folderId, bootText, bootSig\);/g) === 2
-    && /if \(!cur \|\| syncOffRef\.current \|\| adminViewingAsRef\.current \|\| cur\.folderId !== folderId \|\| !cur\.link\.alive\(\)\) return null;/.test(udc)
+    && /if \(!cur \|\| syncOffRef\.current \|\| cur\.adminAs !== \(adminViewingAsRef\.current \|\| ''\) \|\| cur\.folderId !== folderId \|\| !cur\.link\.alive\(\)\) return null;/.test(udc)
+    && /syncLinkRef\.current = \{ link, folderId, email: authUser\?\.email \|\| '', adminAs \};/.test(udc)
     && /const syncSaveState = async [^\n]*\n\s*const link = syncLinkFor\(folderId\);\n\s*if \(!link\) return null;/.test(udc)
     && /const syncRestoreState = async [^\n]*\n\s*const link = syncLinkFor\(folderId\);\n\s*if \(!link\) return false;/.test(udc)
     && /const syncCloseSave = async [^\n]*\n\s*const link = syncLinkOn\(\);\n\s*if \(!link\) return null;/.test(udc));
@@ -393,6 +398,13 @@ console.log('\n[5] 소스 대조 — 옛 길은 그대로 · 그림자 길은 ST
       && cnt(/syncNoteAccess\(/g) === 1 && /if \(!adminViewingAsRef\.current && syncLinkFor\(folderId\)\) syncNoteAccess\(token, folderId\);/.test(udc)
       && /SYNC_ACCESS:\s+'sync_access\.json',/.test(read('src/driveStorage.ts'));
   })());
+
+  ok('#G17e 관리자 접속 탭의 새 길 — 스위치 한 줄(SYNC_ADMIN_VIEW = true|false) · 훅은 그 값을 스위치 함수에 넘길 뿐 · 관리자 접속 탭의 Drive 길은 관리자 접속 모듈 하나', /^export const SYNC_ADMIN_VIEW = (true|false);$/m.test(cfg) && cnt(/SYNC_ADMIN_VIEW/g) === 2 && /import \{ GOOGLE_CLIENT_ID, ADMIN_EMAIL, SYNC_MODE, SYNC_VIEW_LOCAL, SYNC_ADMIN_VIEW \} from '\.\.\/config';/.test(udc) && cnt(/adminViewDrive\(/g) === 1 && /import \{ adminViewDrive \} from '\.\.\/syncAdminView';/.test(udc)
+    && /const adminDrive = adminAs \? adminViewDrive\(\{\n\s*stateName: DRIVE_FILES\.STATE, email: adminAs, userFolder: folderId, at,\n\s*sideFolder: \(\) => getOrCreateAdminFolder\(tok\(\)\),\n\s*patchVersion: \(ts\) => updateDriveFileIfExists\(tok\(\), folderId, DRIVE_FILES\.VERSION, \{ portfolioUpdatedAt: ts \}\),\n\s*\}\) : null;/.test(udc)
+    && /drive: adminDrive \|\| \{ \.\.\.at\(folderId\), saveVersion: \(ts\) => saveVersionFile\(tok\(\), folderId, ts\) \},/.test(udc));
+  ok('#G17f 관리자 접속 탭은 사용자 폴더에 새 파일을 만들 수 있는 새 길 호출이 없다 — 관리자 폴더 함수·있는 파일만 고쳐 쓰는 함수는 그 자리 한 번씩 · 접속 기록 파일은 관리자 접속이 아닐 때만', cnt(/getOrCreateAdminFolder\(/g) === 1 && cnt(/updateDriveFileIfExists\(/g) === 1 && /if \(!adminViewingAsRef\.current && syncLinkFor\(folderId\)\) syncNoteAccess\(token, folderId\);/.test(udc));
+  ok('#G17g 관리자 접속 탭은 기기 보기 저장소를 읽지도 쓰지도 않는다 — 저장소를 내주는 곳이 관리자 접속이면 null · 저장소를 직접 부르는 곳은 그 한 줄뿐', /const syncViewStore = \(\) => \{ if \(adminViewingAsRef\.current\) return null; try \{ return window\.localStorage; \} catch \{ return null; \} \};/.test(udc) && cnt(/window\.localStorage/g) === 1 && cnt(/readDeviceView\(syncViewStore\(\),/g) === 1 && cnt(/writeDeviceView\(syncViewStore\(\),/g) === 1 && cnt(/readDeviceView\(/g) === 1 && cnt(/writeDeviceView\(/g) === 1);
+  ok('#G17h 관리자 접속 길 모듈 — import 0 · 이름 규칙(sync_admin_<누구>_<이름>)', importsOf(read('src/syncAdminView.ts')).length === 0 && adminSafeName('U@Example.org', 'sync_log.json') === 'sync_admin_u@example.org_sync_log.json' && ADMIN_SAFE_PREFIX === 'sync_admin_' && typeof adminViewDrive === 'function');
 
   const fnOf = (name) => { const i = ds.indexOf(`export async function ${name}(`); if (i < 0) return ''; const j = ds.indexOf('\n}\n', i); return ds.slice(i, j + 3); };
   const save = fnOf('saveDriveFile'), saveSig = fnOf('saveDriveFileSig'), stat = fnOf('driveFileStat'), txt = fnOf('driveFileText');
