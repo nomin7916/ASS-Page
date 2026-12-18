@@ -12,7 +12,8 @@ import { formatNumber, formatShortDate } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep } from '../taxCalcPaste';
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
-import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS, planTradeFix, applyTradeFix, TRADE_FIX_TEXT } from '../tradePhoto';
+import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS, planTradeFix, applyTradeFix, photoShotOf } from '../tradePhoto';
+import TradeFixResult from './TradeFixResult';
 import { TradeGapPick } from './PhotoExtraResult';
 import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
 import { ocrTradePlan, tradeMergeAsk, closeOfMap } from '../photoRoute';
@@ -33,12 +34,14 @@ const SHARE_NOTE = {
 const canShareFiles = (() => { try { return typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function'; } catch { return false; } })();
 const fmtQty = (n) => (Number(n) || 0).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 
-export default function TradePhotoSync({ open, onClose, account = null, isAdmin = false, viewingAs = false, keyApi = null, patchAccount, stockHistoryMap = null, fixStart = false }) {
+export default function TradePhotoSync({ open, onClose, account = null, isAdmin = false, viewingAs = false, keyApi = null, patchAccount, stockHistoryMap = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
-  // 날짜 정정(해외 계좌 — 사용자 요청 2026-12-18): 사진에 나온 날짜·종목의 매매 내역을 사진대로 바꾼다 · 미리 보기(fixask) → 「정정」을 누를 때만 applyTradeFix
+  // 날짜 정정(해외 계좌 기본 — 사용자 요청 2026-12-18 「최신 사진의 내용으로 반영」): 사진에 나온 날짜·종목의 매매 내역을 사진대로 바꾼다 ·
+  // 미리 보기(fixask — 다른 날만 알림) → 「정정」을 누를 때만 applyTradeFix · 사진 시각(shotRef — 파일 시각)보다 늦게 찍은 사진의 기록은 덮지 않는다
   const [fixMode, setFixMode] = useState(false);
   const fixRef = useRef(false);
   fixRef.current = fixMode;
+  const shotRef = useRef('');
   const cashOn = false;   // 매매 기록은 예수금을 바꾸지 않는다(2026-12-15)
   const [keyState, setKeyState] = useState({ loaded: false, key: '', canSave: false, error: '' });
   const [keyInput, setKeyInput] = useState('');
@@ -77,7 +80,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     return () => { alive = false; };
   }, [open, keyApi, viewingAs]);
 
-  useEffect(() => { if (open) setFixMode(!!fixStart && account?.accountType === 'overseas'); }, [open, fixStart]);
+  useEffect(() => { if (open) setFixMode(account?.accountType === 'overseas'); }, [open]);
 
   useEffect(() => () => { runId.current += 1; if (abortRef.current) { try { abortRef.current.abort(); } catch { /* 끝남 */ } } }, []);
 
@@ -108,6 +111,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
         if (got && got.st === 'done') {
           setPcJob(null);
           const text = String(got.a || '');
+          shotRef.current = photoShotOf([job0.atMs]);
           applyText(text, job0.n, pcModelLabel('Claude', got.m || 'Claude'), job0.cash);
           if (!/^\s*[|*>`-]*\s*매매\s*\|/m.test(text) && /사진\s*없음/.test(text)) setPcMsg('PC의 Claude가 사진을 열지 못했습니다 — 아래 「맥의 Claude 대화에 붙여 넣을 규칙」을 넣어 주세요.');
           return;
@@ -169,6 +173,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       over > 0 ? `한 번에 ${PASTE_PHOTO_MAX}장까지라 ${over}장은 뺐습니다` : '',
     ].filter(Boolean).join(' · '));
     if (add.length === 0) return;
+    shotRef.current = photoShotOf(add.map(f => f.lastModified));
     readAndApply(add);
   };
 
@@ -253,6 +258,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       over > 0 ? `한 번에 ${PASTE_PHOTO_MAX}장까지라 ${over}장은 뺐습니다` : '',
     ].filter(Boolean).join(' · '));
     if (add.length === 0) return;
+    shotRef.current = photoShotOf(add.map(f => f.lastModified));
     const id = ++runId.current;
     const live = () => runId.current === id;
     const n = add.length;
@@ -301,7 +307,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash, merge });
     const checks = tp.checks;
     if (fixRef.current) {
-      setRun({ phase: 'fixask', n, groups: tp.apply, plan: planTradeFix(acct, tp.apply, { today }), undo: null, model: '프로그램 글자 인식(AI 없이)',
+      setRun({ phase: 'fixask', n, groups: tp.apply, shot: shotRef.current, plan: planTradeFix(acct, tp.apply, { today, shot: shotRef.current }), undo: null, model: '프로그램 글자 인식(AI 없이)',
         parsed: { rows: [], skipped: [] }, ocr: { anchors: [], checks, unknown, holds: holds.length, orderPhotos: perTrades.length, merge: tp.merge } });
       if (checks.length) { setPasteText(checks.map(t => `매매 | ${t.date || t.rawDate || '-'} | ${t.code || '-'} | ${t.name || '-'} | ${t.side === 'buy' ? '매수' : '매도'} | ${t.qty} | ${t.price > 0 ? t.price : '-'}`).join('\n')); setShowAi(true); setShowSub(true); }
       return;
@@ -323,7 +329,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const groups = groupTrades(parsed.rows);
     const acct = accountRef.current;
     if (fixRef.current) {
-      if (acct) setRun({ phase: 'fixask', n, groups, plan: planTradeFix(acct, groups, { today }), undo: null, parsed, model });
+      if (acct) setRun({ phase: 'fixask', n, groups, shot: shotRef.current, plan: planTradeFix(acct, groups, { today, shot: shotRef.current }), undo: null, parsed, model });
       return;
     }
     const out = acct ? runTradePhoto(acct, groups, { accountType: acct.accountType, cashOn: cash, today }) : null;
@@ -431,6 +437,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
   const applyPasted = () => {
     if (busy) return;
     runId.current += 1;
+    shotRef.current = photoShotOf([]);
     applyText(pasteText, 0, '내 구독 AI(붙여넣기)', cashOn);
   };
 
@@ -446,10 +453,11 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     if (run.phase !== 'fixask' || !acct || !patchAccount) return;
     const today = getTodayKST();
     const groups = run.groups || [];
-    const plan = planTradeFix(acct, groups, { today });
+    const shot = run.shot || '';
+    const plan = planTradeFix(acct, groups, { today, shot });
     if (plan.changes === 0) { setRun(r => ({ ...r, plan })); return; }
     const undo = tradePhotoUndo(acct);
-    patchAccount(p => applyTradeFix(p, groups, { today }).next);
+    patchAccount(p => applyTradeFix(p, groups, { today, shot }).next);
     setRun(r => ({ ...r, phase: 'fixdone', plan, undo }));
   };
 
@@ -531,7 +539,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
 
           {isUsd && (
             <div className="inline-flex rounded-lg border border-gray-700 overflow-hidden text-[12.5px]" role="group" aria-label="넣는 방법">
-              {[[false, '더하기'], [true, '날짜 정정']].map(([v, label]) => (
+              {[[true, '사진대로 정정'], [false, '더하기']].map(([v, label]) => (
                 <button key={label} type="button" disabled={busy || run.phase === 'ocr'} aria-pressed={fixMode === v}
                   onClick={() => { if (fixMode !== v) { setFixMode(v); if (run.phase === 'fixask' || run.phase === 'done' || run.phase === 'tradeask') setRun({ phase: 'idle' }); } }}
                   className={`px-3 py-1.5 font-semibold ${fixMode === v ? 'bg-sky-700 text-white' : 'bg-gray-900/40 text-gray-400 hover:text-gray-200'}`}>{label}</button>
@@ -676,53 +684,9 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
           )}
 
           {(run.phase === 'fixask' || run.phase === 'fixdone' || run.phase === 'fixundone') && run.plan && (
-            <div className="rounded-lg border border-amber-600/50 bg-gray-900/40 px-3 py-2 space-y-2">
-              {run.plan.rows.length === 0 ? (
-                <p className="text-amber-200">사진에서 체결된 매매를 찾지 못했습니다</p>
-              ) : run.phase === 'fixask' ? (
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className={run.plan.changes > 0 ? 'text-amber-200 font-semibold' : 'text-gray-300'}>{run.plan.changes > 0 ? `정정 ${run.plan.changes}건` : '정정할 매매가 없습니다'}</p>
-                  <div className="flex items-center gap-2">
-                    {run.plan.changes > 0 && <button onClick={confirmFix} disabled={!patchAccount} className="px-3 py-1 rounded-md bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 text-white font-bold text-[12px]">정정</button>}
-                    <button onClick={() => setRun({ phase: 'idle' })} className="px-3 py-1 rounded-md border border-gray-600 text-gray-300 hover:bg-gray-800 text-[12px]">취소</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className={run.phase === 'fixundone' ? 'text-gray-400' : 'text-emerald-300 font-semibold'}>{run.phase === 'fixundone' ? '되돌렸습니다' : `정정했습니다 — ${run.plan.changes}건`}</p>
-                  {run.phase === 'fixdone' && run.undo && (
-                    <button onClick={undoApply} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gray-700 hover:bg-gray-600 text-gray-100 text-[12px] font-bold"><RotateCcw size={12} />되돌리기</button>
-                  )}
-                </div>
-              )}
-              {run.plan.rows.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px] min-w-[440px]">
-                    <thead><tr className="text-gray-500 border-b border-gray-700/60">
-                      <th className="text-left py-1 pr-2 font-normal">날짜</th><th className="text-left py-1 px-2 font-normal">종목</th>
-                      <th className="text-right py-1 px-2 font-normal">지금</th><th className="text-right py-1 px-2 font-normal">사진</th>
-                      <th className="text-right py-1 pl-2 font-normal">처리</th>
-                    </tr></thead>
-                    <tbody>
-                      {run.plan.rows.map((r, i) => {
-                        const lines = (xs) => (xs.length ? xs.map((x, j) => (
-                          <span key={j} className={`block whitespace-nowrap ${x.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{x.side === 'buy' ? '매수' : '매도'} {fmtQty(x.qty)}주 <span className="text-gray-400 tabular-nums">{x.price > 0 ? money(x.price) : '-'}</span></span>
-                        )) : <span className="text-gray-600">-</span>);
-                        const go = r.status === 'fix' || r.status === 'add';
-                        return (
-                          <tr key={`${r.d}-${r.k}-${i}`} className="border-b border-gray-800/60 align-top">
-                            <td className="py-1 pr-2 text-gray-300 whitespace-nowrap">{r.d ? formatShortDate(r.d) : (r.rawDate || '-')}</td>
-                            <td className="py-1 px-2 text-gray-200 max-w-[96px] sm:max-w-[170px] truncate">{r.name || r.code}</td>
-                            <td className={`py-1 px-2 text-right ${go ? 'line-through decoration-gray-500' : ''}`}>{lines(r.before)}</td>
-                            <td className="py-1 px-2 text-right">{lines(r.after)}</td>
-                            <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${go ? 'text-amber-300' : r.status === 'same' ? 'text-gray-500' : 'text-gray-400'}`}>{TRADE_FIX_TEXT[r.status] || r.status}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+            <div className="space-y-2">
+              <TradeFixResult plan={run.plan} money={money} phase={run.phase === 'fixask' ? 'ask' : run.phase === 'fixdone' ? 'done' : 'undone'}
+                onFix={patchAccount ? confirmFix : null} onCancel={() => setRun({ phase: 'idle' })} onUndo={run.undo ? undoApply : null} />
               {run.ocr && run.ocr.checks.length > 0 && (
                 <div className="text-[11.5px] text-amber-200 space-y-0.5">
                   <p className="font-semibold">확인 필요 {run.ocr.checks.length}건 — 정정에서 뺌</p>

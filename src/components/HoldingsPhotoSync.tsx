@@ -18,7 +18,7 @@ import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
-import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup, TRADE_STATUS_TEXT } from '../tradePhoto';
+import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup, TRADE_STATUS_TEXT, planTradeFix, applyTradeFix, photoShotOf } from '../tradePhoto';
 import { buildOcrIssue, sendOcrIssue } from '../ocrLog';
 import { learnPhotoName } from '../etfBrand';
 import PhotoExtraResult from './PhotoExtraResult';
@@ -545,7 +545,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       if (r.kind === 'holdings') {
         holds.push(...parseOcrHoldings(lines, cands).holds);
         if (r.cash && !cashInHold) cashInHold = r.cash;
-      } else if (r.kind === 'other') others.push({ ...r.other, divs: (r.other.divs || []).map(d => (d.date ? d : { ...d, date: p.shot || today })), usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
+      } else if (r.kind === 'other') others.push({ ...r.other, ms: p.file && p.file.lastModified, divs: (r.other.divs || []).map(d => (d.date ? d : { ...d, date: p.shot || today })), usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
       else if (r.kind === 'cash') { if (!cash) cash = r.cash; }
       else unknown++;
     }
@@ -631,13 +631,19 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     let after = acct;
     if (per.length && acct) {
       const tp = ocrTradePlan(acct, per, holds, closeOfMap(shmRef.current), { today, merge });
-      let undo = null;
-      if (tp.out.applied > 0 && patchAccount) {
-        undo = tradePhotoUndo(acct);
-        patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
-        after = tp.out.next;
+      // 해외 계좌 = 사진대로 정정(사용자 요청 2026-12-18 「최신 사진의 내용으로 · 다르면 알려 주고 반영」) — 바로 넣지 않고 다른 날만 보여 주고 「정정」을 누를 때만
+      if (usd) {
+        const shot = photoShotOf(others.filter(o => o.trades).map(o => o.ms));
+        ex.fix = { groups: tp.apply, shot, plan: planTradeFix(acct, tp.apply, { today, shot }), checks: tp.checks, state: 'ask', undo: null };
+      } else {
+        let undo = null;
+        if (tp.out.applied > 0 && patchAccount) {
+          undo = tradePhotoUndo(acct);
+          patchAccount(p => runTradePhoto(p, tp.apply, { ...tp.opts, accountType: p.accountType }).next);
+          after = tp.out.next;
+        }
+        ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo, merge: tp.merge, opts: tp.opts };
       }
-      ex.trade = { results: tp.out.results, applied: patchAccount ? tp.out.applied : 0, undo, merge: tp.merge, opts: tp.opts };
     }
     const rows = others.flatMap(o => o.divs);
     if (rows.length) {
@@ -736,8 +742,29 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     setDivPlan(() => put);
   };
 
+  // 해외 매매 정정 — 「정정」을 누른 순간의 계좌로 다시 계획 → 앱 탭의 최신 계좌 위에서 같은 함수로(주문내역 사진 창과 같은 applyTradeFix)
+  const confirmTradeFix = () => {
+    const f = run.ocr && run.ocr.fix;
+    const acct = acctNow();
+    if (!f || f.state !== 'ask' || !acct || !patchAccount || run.phase !== 'done') return;
+    const today = getTodayKST();
+    const plan = planTradeFix(acct, f.groups, { today, shot: f.shot });
+    if (plan.changes === 0) { setRun(x => ({ ...x, ocr: { ...x.ocr, fix: { ...f, plan } } })); return; }
+    const undo = tradePhotoUndo(acct);
+    patchAccount(p => applyTradeFix(p, f.groups, { today, shot: f.shot }).next);
+    setRun(x => ({ ...x, ocr: { ...x.ocr, fix: { ...f, plan, state: 'done', undo } } }));
+  };
+  const undoTradeFix = () => {
+    const f = run.ocr && run.ocr.fix;
+    if (!f || f.state !== 'done' || !f.undo || !patchAccount) return;
+    patchAccount(p => undoTradePhoto(p, f.undo));
+    setRun(x => ({ ...x, ocr: { ...x.ocr, fix: { ...f, state: 'undone', undo: null } } }));
+  };
+
   const undoApply = () => {
     const u = run.undo, cp = run.cashPlan && !run.cashPlan.same ? run.cashPlan : null;
+    const fu = run.ocr && run.ocr.fix && run.ocr.fix.state === 'done' ? run.ocr.fix.undo : null;
+    if (fu && patchAccount) patchAccount(p => undoTradePhoto(p, fu));
     const tu = run.ocr && run.ocr.trade ? run.ocr.trade.undo : null;
     const dv = run.ocr && run.ocr.div ? divDone(run.ocr.div.plan) : [];
     const txu = run.ocr && run.ocr.taxPlan ? run.ocr.taxPlan.stocks.filter(t => t.undo) : [];
@@ -1053,6 +1080,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
           )}
           {(run.phase === 'done' || run.phase === 'undone') && run.ocr && (
             <PhotoExtraResult ex={run.ocr} phase={run.phase} usd={usd} onPickDiv={pickDivRow} onYearDiv={yearDivRow} onPickTax={pickTaxAsk} onPickTrade={pickTradeGap}
+              onFixTrade={patchAccount ? confirmTradeFix : null} onUndoFix={undoTradeFix}
               onUndo={run.phase === 'done' && !holdUndoShown && (!!(run.ocr.trade && run.ocr.trade.undo) || (run.ocr.div && divDone(run.ocr.div.plan).length > 0) || (run.ocr.taxPlan && run.ocr.taxPlan.stocks.some(t => t.undo)) || (run.ocr.usDiv && run.ocr.usDiv.plan.some(r => r.done))) ? undoApply : null} />
           )}
           {(run.phase === 'done' || run.phase === 'undone') && !run.plan && run.ocr && run.ocr.unknown > 0 && (

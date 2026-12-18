@@ -645,7 +645,6 @@ export default function App() {
   const [sharedPhotos, setSharedPhotos] = useState(null);
   const sharedTakenRef = useRef(false);
   const [tradePhotoPid, setTradePhotoPid] = useState(null);
-  const [tradePhotoFix, setTradePhotoFix] = useState(false);   // 휴대폰 해외 계좌 「매매내역」 카메라 = 날짜 정정으로 열기(2026-12-18)
   // 휴대폰 화면(화면 폭과 상관없이 기본 · 'PC 화면으로 보기'를 고른 탭만 PC) — PC 본문은 그대로 두고 그 위에 덮는다(규칙 src/mobileView.ts·components/MobileView.tsx).
   const mobile = useMobileView();
   const [showCalendarModal, setShowCalendarModal] = useState(false);
@@ -6266,7 +6265,7 @@ export default function App() {
             rebalSettings={settings}
             trades={activeTrades}
             onPatchAcct={(pid, fn) => setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p))))}
-            onTradePhotoFix={(pid) => { setTradePhotoFix(true); setTradePhotoPid(pid); }}
+            onTradePhotoFix={(pid) => setTradePhotoPid(pid)}
             onDeleteItem={(pid, id) => (pid === activePortfolioId ? handleDeleteStock(id) : null)}
             intSortedHistory={intSortedHistory}
             intTwrCumByDate={intTwrCumByDate}
@@ -6337,8 +6336,7 @@ export default function App() {
       />
       <TradePhotoSync
         open={!!tradePhotoPid}
-        onClose={() => { setTradePhotoPid(null); setTradePhotoFix(false); }}
-        fixStart={tradePhotoFix}
+        onClose={() => setTradePhotoPid(null)}
         account={portfolios.find(p => p.id === tradePhotoPid) || null}
         patchAccount={(fn) => { const pid = tradePhotoPid; if (pid) setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p)))); }}
         isAdmin={(authUser?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()}

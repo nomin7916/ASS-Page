@@ -246,6 +246,17 @@ if (T && U && S) {
     eq('#XF8 체결가 없는 매수가 섞이면 그 묶음은 정정하지 않음 · 계좌에 없는 종목·오늘 뒤·날짜 없음은 줄만',
       T.planTradeFix(us0, groupsOf(['매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 12 | -', '매매 | 2026-11-20 | GPIQ | GPIQ | 매도 | 3 | 51', '매매 | 2026-11-20 | SCHD | SCHD | 매수 | 1 | 27', '매매 | 2026-12-30 | QQQI | QQQI | 매수 | 1 | 50'].join('\n')), { today: TODAY }).rows.map(r => r.status).sort(),
       ['future', 'noitem', 'noprice'].sort());
+    // #XF10 최신 사진 우선 — 기록에 사진 시각(shot)을 남기고, 더 늦게 찍은 사진의 기록은 옛 사진으로 덮지 않는다
+    const late = T.applyTradeFix(us0, groupsOf(photo), { today: TODAY, shot: '2026-11-25T10:00:00.000Z' }).next;
+    ok('#XF10 정정한 기록에 사진 시각(shot)', late.tradeLog.filter(e => e.d === '2026-11-20' && e.code === 'GPIQ').every(e => e.shot === '2026-11-25T10:00:00.000Z'));
+    const oldPhoto = '매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 10 | 50';
+    eq('#XF11 더 일찍 찍은 사진 = 「더 최신 사진으로 기록됨」 · 안 바꿈 / 더 늦게 찍은 사진 = 정정',
+      [T.planTradeFix(late, groupsOf(oldPhoto), { today: TODAY, shot: '2026-11-24T00:00:00.000Z' }).rows.map(r => r.status), T.applyTradeFix(late, groupsOf(oldPhoto), { today: TODAY, shot: '2026-11-24T00:00:00.000Z' }).next === late,
+        T.planTradeFix(late, groupsOf(oldPhoto), { today: TODAY, shot: '2026-11-26T00:00:00.000Z' }).rows.map(r => r.status)],
+      [['newer'], true, ['fix']]);
+    eq('#XF12 사진 시각 = 파일 시각 가운데 가장 늦은 것 · 없거나 먼 미래면 지금', [T.photoShotOf([Date.UTC(2026, 10, 20), Date.UTC(2026, 10, 22)], Date.UTC(2026, 10, 26)), T.photoShotOf([], Date.UTC(2026, 10, 26)), T.photoShotOf([Date.UTC(2027, 0, 1)], Date.UTC(2026, 10, 26))],
+      ['2026-11-22T00:00:00.000Z', '2026-11-26T00:00:00.000Z', '2026-11-26T00:00:00.000Z']);
+    eq('#XF13 더하기(runTradePhoto)도 사진 시각을 남긴다', T.runTradePhoto(us0, groupsOf('매매 | 2026-11-24 | GPIQ | GPIQ | 매수 | 4 | 52'), { today: TODAY, shot: '2026-11-25T00:00:00.000Z' }).next.tradeLog.slice(-1)[0].shot, '2026-11-25T00:00:00.000Z');
     const u = T.tradePhotoUndo(us0);
     eq('#XF9 되돌리기 = 정정 전 매매 내역 그대로', T.undoTradePhoto(fx.next, u).tradeLog, us0.tradeLog);
   }
@@ -292,16 +303,29 @@ ok('#W17 맨 위 = 프로그램 읽기(사진 올리기) · AI 방법(내 AI·Ge
 {
   const mv = stripComments(read('src/components/MobileView.tsx'));
   const mat = stripComments(read('src/components/MobileAcctTrades.tsx'));
-  ok('#W18 날짜 정정 — 해외 계좌만 토글 · 미리 보기(fixask: planTradeFix) → 「정정」(confirmFix)만 patchAccount(applyTradeFix) · 되돌리기',
-    /import \{[^}]*planTradeFix[^}]*applyTradeFix[^}]*TRADE_FIX_TEXT[^}]*\} from '\.\.\/tradePhoto'/.test(win)
+  const hps = stripComments(read('src/components/HoldingsPhotoSync.tsx'));
+  const per = stripComments(read('src/components/PhotoExtraResult.tsx'));
+  const tfr = stripComments(read('src/components/TradeFixResult.tsx'));
+  ok('#W18 사진대로 정정 — 해외 계좌 기본(토글) · 미리 보기(fixask: planTradeFix + 사진 시각 shot) → 「정정」(confirmFix)만 patchAccount(applyTradeFix) · 되돌리기',
+    /import \{[^}]*planTradeFix[^}]*applyTradeFix[^}]*photoShotOf[^}]*\} from '\.\.\/tradePhoto'/.test(win) && /import TradeFixResult from '\.\/TradeFixResult'/.test(win)
+    && /useEffect\(\(\) => \{ if \(open\) setFixMode\(account\?\.accountType === 'overseas'\); \}, \[open\]\)/.test(win)
     && /\{isUsd && \(\s*<div className="inline-flex rounded-lg/.test(win)
-    && /if \(fixRef\.current\) \{\s*if \(acct\) setRun\(\{ phase: 'fixask', n, groups, plan: planTradeFix\(acct, groups,/.test(win)
-    && /if \(fixRef\.current\) \{\s*setRun\(\{ phase: 'fixask', n, groups: tp\.apply, plan: planTradeFix\(acct, tp\.apply,/.test(win)
-    && (win.match(/applyTradeFix\(/g) || []).length === 1 && /const confirmFix = [\s\S]{0,600}patchAccount\(p => applyTradeFix\(p, groups, \{ today \}\)\.next\)/.test(win)
-    && /onClick=\{confirmFix\}/.test(win));
-  ok('#W19 휴대폰 해외 계좌 「매매내역」 카메라 → 날짜 정정으로 창 열기',
-    /onTradePhotoFix=\{\(pid\) => \{ setTradePhotoFix\(true\); setTradePhotoPid\(pid\); \}\}/.test(app) && /fixStart=\{tradePhotoFix\}/.test(app)
+    && /if \(fixRef\.current\) \{\s*if \(acct\) setRun\(\{ phase: 'fixask', n, groups, shot: shotRef\.current, plan: planTradeFix\(acct, groups, \{ today, shot: shotRef\.current \}\)/.test(win)
+    && /if \(fixRef\.current\) \{\s*setRun\(\{ phase: 'fixask', n, groups: tp\.apply, shot: shotRef\.current, plan: planTradeFix\(acct, tp\.apply, \{ today, shot: shotRef\.current \}\)/.test(win)
+    && (win.match(/shotRef\.current = photoShotOf\(add\.map\(f => f\.lastModified\)\)/g) || []).length === 2
+    && (win.match(/applyTradeFix\(/g) || []).length === 1 && /const confirmFix = [\s\S]{0,700}patchAccount\(p => applyTradeFix\(p, groups, \{ today, shot \}\)\.next\)/.test(win)
+    && /onFix=\{patchAccount \? confirmFix : null\}/.test(win));
+  ok('#W19 휴대폰 해외 계좌 「매매내역」 카메라 → 주문내역 사진 창(해외 = 사진대로 정정이 기본)',
+    /onTradePhotoFix=\{\(pid\) => setTradePhotoPid\(pid\)\}/.test(app)
     && /onFixPhoto=\{onTradePhotoFix && acctPf\.accountType === 'overseas' \?/.test(mv) && /\{onFixPhoto && <button[^>]*onClick=\{onFixPhoto\}/.test(mat) && /import \{[^}]*Camera[^}]*\} from 'lucide-react'/.test(mat));
+  ok('#W20 ⚠️ 사진 맞추기 창(휴대폰 카메라) — 해외 계좌 주문내역은 바로 넣지 않고 정정 미리 보기(ex.fix) · 「정정」을 누를 때만 applyTradeFix · 국내는 그대로 runTradePhoto',
+    /import \{[^}]*planTradeFix[^}]*applyTradeFix[^}]*photoShotOf[^}]*\} from '\.\.\/tradePhoto'/.test(hps)
+    && /if \(usd\) \{\s*const shot = photoShotOf\(others\.filter\(o => o\.trades\)\.map\(o => o\.ms\)\);\s*ex\.fix = \{ groups: tp\.apply, shot, plan: planTradeFix\(acct, tp\.apply, \{ today, shot \}\)/.test(hps)
+    && /\} else \{\s*let undo = null;\s*if \(tp\.out\.applied > 0 && patchAccount\) \{/.test(hps)
+    && (hps.match(/applyTradeFix\(/g) || []).length === 1 && /const confirmTradeFix = [\s\S]{0,700}patchAccount\(p => applyTradeFix\(p, f\.groups, \{ today, shot: f\.shot \}\)\.next\)/.test(hps)
+    && /ms: p\.file && p\.file\.lastModified/.test(hps) && /onFixTrade=\{patchAccount \? confirmTradeFix : null\}/.test(hps)
+    && /import TradeFixResult from '\.\/TradeFixResult'/.test(per) && /<TradeFixResult plan=\{ex\.fix\.plan\}/.test(per)
+    && !/fetch\(|patchAccount|localStorage/.test(tfr));
 }
 ok('#W11 package.json에 verify:trade-photo 등록', pkg.scripts['verify:trade-photo'] === 'node scripts/verify-trade-photo.mjs');
 
