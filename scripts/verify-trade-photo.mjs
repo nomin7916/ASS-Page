@@ -211,6 +211,44 @@ if (T && U && S) {
     const out2 = run(out.next, [`매매 | 11-25 | 0177R0 | ${NAME} | 매도 | 5 | 7,500`].join('\n'));
     eq('#U4 한 줄 더 적은 뒤 되돌리기 = 앞의 세 줄로', [out2.next.tradeLog.length, T.undoTradePhoto(out2.next, u2).tradeLog.length], [4, 3]);
   }
+  // ── #XF 사진으로 그날 매매 내역 정정(사용자 요청 2026-12-18 — 해외 계좌) ──
+  // 해외 계좌: GPIQ·QQQI 보유 · 매매 내역 11/20 GPIQ 매수 10 @50 + 매도 3 @51 · 11/21 GPIQ 매수 5 · 11/20 QQQI 매수 7
+  {
+    const usLive = () => [
+      { id: 'd', type: 'deposit', depositAmount: 100 },
+      { id: 'g', type: 'stock', code: 'GPIQ', name: 'GPIQ', quantity: 2644, investAmountUsd: 130000, purchasePrice: 49, currentPrice: 52 },
+      { id: 'q', type: 'stock', code: 'QQQI', name: 'QQQI', quantity: 500, investAmountUsd: 25000, purchasePrice: 50, currentPrice: 51 },
+    ];
+    const ent = (id, d, code, side, qty, price) => ({ id, d, k: `stock|c:${code}`, code, name: code, side, qty, price, src: 'photo', at: '2026-11-22T00:00:00Z' });
+    const us0 = {
+      id: 'p9', name: '해외계좌8559', accountType: 'overseas', baselineDate: '2026-10-28',
+      holdingSnapshots: [{ date: '2026-10-28', kind: 'baseline', items: U.snapshotItemsFromPortfolio(usLive()) }],
+      portfolio: usLive(),
+      tradeLog: [ent('a1', '2026-11-20', 'GPIQ', 'buy', 10, 50), ent('a2', '2026-11-20', 'GPIQ', 'sell', 3, 51), ent('a3', '2026-11-21', 'GPIQ', 'buy', 5, 50.5), ent('a4', '2026-11-20', 'QQQI', 'buy', 7, 50)],
+    };
+    const groupsOf = (text) => T.groupTrades(T.parseTradeText(text, TODAY).rows);
+    const photo = ['매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 12 | 49.8', '매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 3 | 49.9'].join('\n');
+    const plan = T.planTradeFix(us0, groupsOf(photo), { today: TODAY });
+    eq('#XF1 미리 보기 — 11/20 GPIQ 한 줄 「정정」 · 지금(매수 10·매도 3) → 사진(매수 15)', [plan.changes, plan.rows.map(r => [r.d, r.code, r.status, r.before.map(x => [x.side, x.qty]), r.after.map(x => [x.side, x.qty])])],
+      [1, [['2026-11-20', 'GPIQ', 'fix', [['buy', 10], ['sell', 3]], [['buy', 15]]]]]);
+    const fx = T.applyTradeFix(us0, groupsOf(photo), { today: TODAY });
+    const rows = (p) => (p.tradeLog || []).map(e => [e.d, e.code, e.side, e.qty]).sort((a, b) => String(a).localeCompare(String(b)));
+    eq('#XF2 그 날짜·종목만 사진대로 · 다른 날짜(11/21)·같은 날 다른 종목(QQQI)은 그대로', rows(fx.next),
+      [['2026-11-20', 'GPIQ', 'buy', 15], ['2026-11-20', 'QQQI', 'buy', 7], ['2026-11-21', 'GPIQ', 'buy', 5]].sort((a, b) => String(a).localeCompare(String(b))));
+    ok('#XF3 다른 기록은 같은 객체(id 그대로) · 새 줄 단가 = 가중평균 · src photo · 줄 기록(parts)',
+      fx.next.tradeLog.some(e => e.id === 'a3') && fx.next.tradeLog.some(e => e.id === 'a4') && !fx.next.tradeLog.some(e => e.id === 'a1' || e.id === 'a2')
+      && (() => { const e = fx.next.tradeLog.find(x => x.d === '2026-11-20' && x.code === 'GPIQ'); return Math.abs(e.price - (12 * 49.8 + 3 * 49.9) / 15) < 1e-9 && e.src === 'photo' && e.parts.length === 2; })());
+    eq('#XF4 ⚠️ 계좌 표·보유 기록·예수금은 같은 객체(매매 내역만 바뀜) · 원본 tradeLog 그대로', [fx.next.portfolio === us0.portfolio, fx.next.holdingSnapshots === us0.holdingSnapshots, us0.tradeLog.length], [true, true, 4]);
+    eq('#XF5 같은 사진을 다시 — 「같음」 · 바꾸지 않음', [T.planTradeFix(fx.next, groupsOf(photo), { today: TODAY }).rows.map(r => r.status), T.applyTradeFix(fx.next, groupsOf(photo), { today: TODAY }).next === fx.next], [['same'], true]);
+    eq('#XF6 기록이 없던 날 = 「새로 기록」', T.planTradeFix(us0, groupsOf('매매 | 2026-11-24 | GPIQ | GPIQ | 매수 | 4 | 52'), { today: TODAY }).rows.map(r => r.status), ['add']);
+    const handAcct = { ...us0, holdingSnapshots: [...us0.holdingSnapshots, { date: '2026-11-20', kind: 'manual', items: U.snapshotItemsFromPortfolio(usLive()), trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 10, price: 50, src: 'hand' }] }] };
+    eq('#XF7 ⚠️ 그날 보유 기록에 넣은 매매가 있는 종목은 정정하지 않음(hand)', [T.planTradeFix(handAcct, groupsOf(photo), { today: TODAY }).rows.map(r => r.status), T.applyTradeFix(handAcct, groupsOf(photo), { today: TODAY }).next === handAcct], [['hand'], true]);
+    eq('#XF8 체결가 없는 매수가 섞이면 그 묶음은 정정하지 않음 · 계좌에 없는 종목·오늘 뒤·날짜 없음은 줄만',
+      T.planTradeFix(us0, groupsOf(['매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 12 | -', '매매 | 2026-11-20 | GPIQ | GPIQ | 매도 | 3 | 51', '매매 | 2026-11-20 | SCHD | SCHD | 매수 | 1 | 27', '매매 | 2026-12-30 | QQQI | QQQI | 매수 | 1 | 50'].join('\n')), { today: TODAY }).rows.map(r => r.status).sort(),
+      ['future', 'noitem', 'noprice'].sort());
+    const u = T.tradePhotoUndo(us0);
+    eq('#XF9 되돌리기 = 정정 전 매매 내역 그대로', T.undoTradePhoto(fx.next, u).tradeLog, us0.tradeLog);
+  }
 }
 
 console.log('\n── 파트② 배선 (소스 텍스트 가드) ──');
@@ -237,7 +275,7 @@ ok('#W12 관리자도 내 키 칸이 보이고 내 키를 먼저 보낸다(사�
   /if \(!keyApi \|\| viewingAs\) \{/.test(win) && /\{viewingAs \? \(/.test(win) && /if \(keyState\.key\) headers\['X-Gemini-Key'\] = keyState\.key/.test(win));
 ok('#W13 구독 AI 길 = 부탁 글 복사(tradeAskPrompt) + Gemini·Claude 열기(aiHandById) + 붙여넣기 → 같은 applyText → runTradePhoto',
   /import \{[^}]*tradeAskPrompt[^}]*\} from '\.\.\/tradePhoto'/.test(win) && /import \{ aiHandById \} from '\.\.\/aiProviders'/.test(win)
-  && /applyText\(pasteText,/.test(win) && /applyText\(st\.text,/.test(win) && /const applyText = [\s\S]{0,400}runTradePhoto\(acct, groups/.test(win));
+  && /applyText\(pasteText,/.test(win) && /applyText\(st\.text,/.test(win) && /const applyText = [\s\S]{0,700}runTradePhoto\(acct, groups/.test(win));
 ok('#W14 키·한도 오류에서 무료 키 받는 법과 구독 AI 길을 함께 보여 준다(nokey 포함)', /\['needkey', 'nokey', 'badkey', 'credit', 'quota0', 'rate', 'rate1m'\]\.includes\(run\.code\)/.test(win) && /setShowSub\(true\)/.test(win));
 ok('#W15 내 PC의 Claude로 읽기 — pcAsk 도구 import · 사진은 target claude + imgs · 한도 PC_PHOTO_N/CHARS · 답은 같은 applyText · 관리자 접속 중 숨김',
   /import \{[^}]*pcWaitText[^}]*pcPhotoAddendum[^}]*PC_PHOTO_N[^}]*PC_PHOTO_CHARS[^}]*\} from '\.\.\/pcAsk'/.test(win)
@@ -251,6 +289,20 @@ ok('#W17 맨 위 = 프로그램 읽기(사진 올리기) · AI 방법(내 AI·Ge
   /const \[showAi, setShowAi\] = useState\(false\)/.test(win) && /\{showAi && \(\s*<div[^>]*>\s*\{subSection\}/.test(win)
   && win.indexOf('onChange={readByOcr}') < win.indexOf('{showAi && (') && /PHOTO_AI_IDS\.map\(id =>/.test(win)
   && /const share = photoShareData\(navigator, sharePhotos, prompt\);\s*let sharing = null;\s*if \(share\) \{ try \{ sharing = navigator\.share\(share\.data\)/.test(win));
+{
+  const mv = stripComments(read('src/components/MobileView.tsx'));
+  const mat = stripComments(read('src/components/MobileAcctTrades.tsx'));
+  ok('#W18 날짜 정정 — 해외 계좌만 토글 · 미리 보기(fixask: planTradeFix) → 「정정」(confirmFix)만 patchAccount(applyTradeFix) · 되돌리기',
+    /import \{[^}]*planTradeFix[^}]*applyTradeFix[^}]*TRADE_FIX_TEXT[^}]*\} from '\.\.\/tradePhoto'/.test(win)
+    && /\{isUsd && \(\s*<div className="inline-flex rounded-lg/.test(win)
+    && /if \(fixRef\.current\) \{\s*if \(acct\) setRun\(\{ phase: 'fixask', n, groups, plan: planTradeFix\(acct, groups,/.test(win)
+    && /if \(fixRef\.current\) \{\s*setRun\(\{ phase: 'fixask', n, groups: tp\.apply, plan: planTradeFix\(acct, tp\.apply,/.test(win)
+    && (win.match(/applyTradeFix\(/g) || []).length === 1 && /const confirmFix = [\s\S]{0,600}patchAccount\(p => applyTradeFix\(p, groups, \{ today \}\)\.next\)/.test(win)
+    && /onClick=\{confirmFix\}/.test(win));
+  ok('#W19 휴대폰 해외 계좌 「매매내역」 카메라 → 날짜 정정으로 창 열기',
+    /onTradePhotoFix=\{\(pid\) => \{ setTradePhotoFix\(true\); setTradePhotoPid\(pid\); \}\}/.test(app) && /fixStart=\{tradePhotoFix\}/.test(app)
+    && /onFixPhoto=\{onTradePhotoFix && acctPf\.accountType === 'overseas' \?/.test(mv) && /\{onFixPhoto && <button[^>]*onClick=\{onFixPhoto\}/.test(mat) && /import \{[^}]*Camera[^}]*\} from 'lucide-react'/.test(mat));
+}
 ok('#W11 package.json에 verify:trade-photo 등록', pkg.scripts['verify:trade-photo'] === 'node scripts/verify-trade-photo.mjs');
 
 console.log(`\n  총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);

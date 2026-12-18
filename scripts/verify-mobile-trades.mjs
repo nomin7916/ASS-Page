@@ -341,7 +341,7 @@ ok('#MT59 휴대폰 계좌 화면 「매매내역」 단추(깃발 계좌만) �
   /^import MobileAcctTrades from '\.\/MobileAcctTrades';$/m.test(read('src/components/MobileView.tsx')) && /^import \{ ACCT_TRADE_SKIP \} from '\.\.\/mobileTrades';$/m.test(read('src/components/MobileView.tsx'))
   && /const canAcctTrade = !showDashboard && !ACCT_TRADE_SKIP\.includes\(activeAccountType\);/.test(MV)
   && /data-acct-btn="trade" onClick=\{\(\) => openAcctView\('trade'\)\}/.test(MV)
-  && /<MobileAcctTrades C=\{C\} hideAmounts=\{hideAmounts\} acct=\{acctPf\} name=\{activeTitle\} trades=\{trades\} onClose=\{closeAcctView\} backRef=\{acctBackRef\}\s+onPatch=\{onPatchAcct \? \(fn\) => onPatchAcct\(acctPf\.id, fn\) : null\} \/>/.test(MV)
+  && /<MobileAcctTrades C=\{C\} hideAmounts=\{hideAmounts\} acct=\{acctPf\} name=\{activeTitle\} trades=\{trades\} onClose=\{closeAcctView\} backRef=\{acctBackRef\}\s+onPatch=\{onPatchAcct \? \(fn\) => onPatchAcct\(acctPf\.id, fn\) : null\}\s+onFixPhoto=\{[^}]*\} \/>/.test(MV)
   && /const acctPf = !showDashboard && acctView \? \(\(portfolios \|\| \[\]\)\.find\(\(p\) => p && p\.id === activePortfolioId\) \|\| null\) : null;/.test(MV));
 if (W) {
   const PF2 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 10, investAmountUsd: 500 }],
