@@ -257,6 +257,23 @@ if (T && U && S) {
     eq('#XF12 사진 시각 = 파일 시각 가운데 가장 늦은 것 · 없거나 먼 미래면 지금', [T.photoShotOf([Date.UTC(2026, 10, 20), Date.UTC(2026, 10, 22)], Date.UTC(2026, 10, 26)), T.photoShotOf([], Date.UTC(2026, 10, 26)), T.photoShotOf([Date.UTC(2027, 0, 1)], Date.UTC(2026, 10, 26))],
       ['2026-11-22T00:00:00.000Z', '2026-11-26T00:00:00.000Z', '2026-11-26T00:00:00.000Z']);
     eq('#XF13 더하기(runTradePhoto)도 사진 시각을 남긴다', T.runTradePhoto(us0, groupsOf('매매 | 2026-11-24 | GPIQ | GPIQ | 매수 | 4 | 52'), { today: TODAY, shot: '2026-11-25T00:00:00.000Z' }).next.tradeLog.slice(-1)[0].shot, '2026-11-25T00:00:00.000Z');
+    // #XF14 사진에 없는 기록은 지움(사용자 요청 2026-12-18) — 사진 기간(첫 날~끝 날) 안 · 사진이 한 종목뿐이면 그 종목만
+    const two = ['매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 10 | 50', '매매 | 2026-11-20 | GPIQ | GPIQ | 매도 | 3 | 51', '매매 | 2026-11-22 | GPIQ | GPIQ | 매수 | 1 | 50'].join('\n');
+    const dp = T.planTradeFix(us0, groupsOf(two), { today: TODAY });
+    eq('#XF14 한 종목 사진 — 기간 안(11/21) GPIQ 기록 「지움」 · QQQI는 그대로', [dp.changes, dp.rows.map(r => [r.d, r.code, r.status])],
+      [2, [['2026-11-20', 'GPIQ', 'same'], ['2026-11-21', 'GPIQ', 'drop'], ['2026-11-22', 'GPIQ', 'add']]]);
+    eq('#XF15 정정 뒤 — 11/21 GPIQ 없어짐 · QQQI 그대로', rows(T.applyTradeFix(us0, groupsOf(two), { today: TODAY }).next),
+      [['2026-11-20', 'GPIQ', 'buy', 10], ['2026-11-20', 'GPIQ', 'sell', 3], ['2026-11-20', 'QQQI', 'buy', 7], ['2026-11-22', 'GPIQ', 'buy', 1]].sort((a, b) => String(a).localeCompare(String(b))));
+    const mix = ['매매 | 2026-11-20 | GPIQ | GPIQ | 매수 | 10 | 50', '매매 | 2026-11-20 | GPIQ | GPIQ | 매도 | 3 | 51', '매매 | 2026-11-21 | QQQI | QQQI | 매수 | 2 | 50'].join('\n');
+    eq('#XF16 여러 종목 사진 — 기간 안 모든 종목에서 사진에 없는 것 「지움」 · 기간 밖(11/24)은 그대로',
+      T.planTradeFix({ ...us0, tradeLog: [...us0.tradeLog, ent('a5', '2026-11-24', 'QQQI', 'buy', 1, 50)] }, groupsOf(mix), { today: TODAY }).rows.map(r => [r.d, r.code, r.status]),
+      [['2026-11-20', 'GPIQ', 'same'], ['2026-11-20', 'QQQI', 'drop'], ['2026-11-21', 'GPIQ', 'drop'], ['2026-11-21', 'QQQI', 'add']]);
+    const handDrop = { ...us0, holdingSnapshots: [...us0.holdingSnapshots, { date: '2026-11-21', kind: 'manual', items: U.snapshotItemsFromPortfolio(usLive()), trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 5, price: 50.5, src: 'hand' }] }] };
+    const lateLog = { ...us0, tradeLog: us0.tradeLog.map(e => e.id === 'a3' ? { ...e, shot: '2026-11-30T00:00:00.000Z' } : e) };
+    eq('#XF17 지울 기록도 — 보유 기록 매매 있는 날(hand)·더 늦게 찍은 사진의 기록(newer)은 지우지 않음',
+      [T.planTradeFix(handDrop, groupsOf(two), { today: TODAY }).rows.find(r => r.d === '2026-11-21').status,
+        T.planTradeFix(lateLog, groupsOf(two), { today: TODAY, shot: '2026-11-25T00:00:00.000Z' }).rows.find(r => r.d === '2026-11-21').status],
+      ['hand', 'newer']);
     const u = T.tradePhotoUndo(us0);
     eq('#XF9 되돌리기 = 정정 전 매매 내역 그대로', T.undoTradePhoto(fx.next, u).tradeLog, us0.tradeLog);
   }

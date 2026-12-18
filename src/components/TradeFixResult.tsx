@@ -4,7 +4,7 @@
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import { formatShortDate } from '../utils';
-import { TRADE_FIX_TEXT } from '../tradePhoto';
+import { TRADE_FIX_TEXT, tradeFixGo } from '../tradePhoto';
 
 const FMT_QTY = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
 
@@ -44,7 +44,7 @@ export default function TradeFixResult({ plan, phase, money, onFix = null, onCan
             </tr></thead>
             <tbody>
               {rows.map((r, i) => {
-                const go = r.status === 'fix' || r.status === 'add';
+                const go = tradeFixGo(r.status);
                 return (
                   <tr key={`${r.d}-${r.k}-${i}`} className="border-b border-gray-800/60 align-top">
                     <td className="py-1 pr-2 text-gray-300 whitespace-nowrap">{r.d ? formatShortDate(r.d) : (r.rawDate || '-')}</td>
