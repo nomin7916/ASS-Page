@@ -71,7 +71,7 @@ export default function MobileView({
   showDashboard, activePortfolioId, activeTitle, activeTotals, activeAccountType,
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
-  rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct, onDeleteItem = null,
+  rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct, onTradePhotoFix = null, onDeleteItem = null,
   intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
   div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
   watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null, cal = null,
@@ -867,7 +867,8 @@ export default function MobileView({
         <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text }}>
           <ErrorBoundary label="매매내역">
             <MobileAcctTrades C={C} hideAmounts={hideAmounts} acct={acctPf} name={activeTitle} trades={trades} onClose={closeAcctView} backRef={acctBackRef}
-              onPatch={onPatchAcct ? (fn) => onPatchAcct(acctPf.id, fn) : null} />
+              onPatch={onPatchAcct ? (fn) => onPatchAcct(acctPf.id, fn) : null}
+              onFixPhoto={onTradePhotoFix && acctPf.accountType === 'overseas' ? () => onTradePhotoFix(acctPf.id) : null} />
           </ErrorBoundary>
         </div>
       )}

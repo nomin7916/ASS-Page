@@ -168,7 +168,7 @@ export function markTradeRows(marks: any, now: any, daily?: any): MobileTradeRow
 // ── 과표 계산기가 없는 종목(해외 등 — 사용자 요청 2026-12-15 「해외 계좌도 일반 계좌처럼 날짜별 평균 매수가·매도 계산」) ──
 // 이동평균(계좌 표·지난 날짜 매매 backdatedTrade와 같은 규칙): 매수 = 원가 += 수량 × 단가 · 매도 = 평균 그대로 수량만 줄임 ·
 // 매도 실현손익 = (매도단가 − 그때 평균) × 수량(기준단가 'running' = PC 계산기 러닝 평균과 같은 이름).
-export type MarkLedgerStart = { qty: number; cost: number; d: string };
+export type MarkLedgerStart = { qty: number; cost: number; d: string; gap?: number };
 
 /** 첫 매매 전 보유 — 첫 깃발 날짜보다 앞선 마지막 보유 기록의 그 종목(수량·원가). 기록이 없으면 0(기록 = 매매가 전부). */
 export function markLedgerStart(acct: any, code: any, marks: any): MarkLedgerStart | null {
@@ -180,15 +180,31 @@ export function markLedgerStart(acct: any, code: any, marks: any): MarkLedgerSta
     .filter((x: any) => x && ISO.test(String(x.date || '')) && String(x.date) < first && Array.isArray(x.items))
     .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
   const snap = snaps[0];
+  const qc = (it: any): { q: number; c: number } => {
+    if (!it) return { q: 0, c: 0 };
+    const q = Math.max(0, num(it.quantity));
+    const usdCost = it.investAmountUsd !== undefined && it.investAmountUsd !== null && it.investAmountUsd !== '' ? num(it.investAmountUsd) : null;
+    const c = acct.accountType === 'overseas' || acct.accountType === 'gold'
+      ? (usdCost !== null ? usdCost : num(it.purchasePrice) * q)
+      : (num(it.investAmount) > 0 ? num(it.investAmount) : num(it.purchasePrice) * q);
+    return { q, c: q > 0 ? Math.max(0, c) : 0 };
+  };
+  const pick = (items: any) => (Array.isArray(items) ? items : []).find((x: any) => x && x.type !== 'deposit' && String(x.code || '').toUpperCase() === want);
+  const s0 = qc(snap ? pick(snap.items) : null);
+  // 지금 실제 수량에 맞춘다(사용자 요청 2026-12-18 「매매 내역의 보유가 실제 수량과 다름」) — 첫 보유 = 지금 계좌 수량 − 깃발의 순매수.
+  //   그러면 마지막 「매매 뒤 보유」는 늘 지금 계좌 수량이다(기록이 겹쳐도 보유가 부풀지 않는다). 평균은 그때 기록의 평균(없으면 지금 표의 평균).
+  //   ⚠️ 계좌 수량을 바꾸지 않는다 — 읽기만. 순매수가 지금 수량보다 많으면(빠진 매도·겹친 매수) 0에서 시작하고 `gap`에 남긴 수량.
+  const cur = Array.isArray(acct.portfolio) ? qc(pick(acct.portfolio)) : null;
+  if (cur) {
+    const net = (Array.isArray(marks) ? marks : []).reduce((a: number, m: any) => a + (m && m.side === 's' ? -1 : 1) * Math.max(0, num(m && m.qty)), 0);
+    const q = Math.round((cur.q - net) * 1e6) / 1e6;
+    const avg = s0.q > 0 && s0.c > 0 ? s0.c / s0.q : cur.q > 0 && cur.c > 0 ? cur.c / cur.q : 0;
+    const out: MarkLedgerStart = { qty: Math.max(0, q), cost: q > 0 ? q * avg : 0, d: snap ? String(snap.date) : '' };
+    if (q < -1e-6) out.gap = -q;
+    return out;
+  }
   if (!snap) return { qty: 0, cost: 0, d: '' };
-  const it = snap.items.find((x: any) => x && x.type !== 'deposit' && String(x.code || '').toUpperCase() === want);
-  if (!it) return { qty: 0, cost: 0, d: String(snap.date) };
-  const q = Math.max(0, num(it.quantity));
-  const usdCost = it.investAmountUsd !== undefined && it.investAmountUsd !== null && it.investAmountUsd !== '' ? num(it.investAmountUsd) : null;
-  const cost = acct.accountType === 'overseas' || acct.accountType === 'gold'
-    ? (usdCost !== null ? usdCost : num(it.purchasePrice) * q)
-    : (num(it.investAmount) > 0 ? num(it.investAmount) : num(it.purchasePrice) * q);
-  return { qty: q, cost: q > 0 ? Math.max(0, cost) : 0, d: String(snap.date) };
+  return { qty: s0.q, cost: s0.c, d: String(snap.date) };
 }
 
 /** 'mark' 줄에 이동평균을 매긴다(rows를 고친다 — 날짜 오름차순 · 같은 날은 매수 먼저). 반환 = 마지막 보유 수량·원가·평균을 아는가. */

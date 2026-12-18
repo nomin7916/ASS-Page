@@ -1028,13 +1028,25 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
       }
     }
     const snapsAll = (Array.isArray(p.holdingSnapshots) ? p.holdingSnapshots : []).filter((s: any) => s && ISO_D.test(String(s.date)));
+    // 사진 매매가 있는 기간(종목마다 첫 날~끝 날)은 사진 기록만(사용자 요청 2026-12-18 「매매 내역이 중복돼 실제 수량과 다름 · 사진으로 재조정」) —
+    //   그 기간의 보유 기록 매매·기록 사이 수량 변화 짐작은 그리지 않는다(같은 매매를 두 번 셌다). 보유 기록·계좌 수량은 그대로(그리기만).
+    const photoSpan = new Map<string, [string, string]>();
+    for (const t of Array.isArray(p.tradeLog) ? p.tradeLog : []) {
+      if (!t || t.del || t.src !== 'photo' || !ISO_D.test(String(t.d || ''))) continue;
+      const m = /^(stock|fund)\|c:(.+)$/.exec(String(t.k || ''));
+      if (!m) continue;
+      const key = holdingKey(m[2]);
+      const sp = photoSpan.get(key);
+      photoSpan.set(key, sp ? [t.d < sp[0] ? t.d : sp[0], t.d > sp[1] ? t.d : sp[1]] : [t.d, t.d]);
+    }
+    const inSpan = (key: string, lo: string, hi: string) => { const sp = photoSpan.get(key); return !!sp && lo <= sp[1] && hi >= sp[0]; };
     for (const s of snapsAll) {
       for (const t of Array.isArray(s.trades) ? s.trades : []) {
         if (!t) continue;
         const m = /^(stock|fund)\|c:(.+)$/.exec(String(t.k || ''));
         if (!m) continue;
         const key = holdingKey(m[2]);
-        if (taxKeys.has(key)) continue;
+        if (taxKeys.has(key) || inSpan(key, s.date, s.date)) continue;
         const side = t.side === 'buy' ? 'b' : t.side === 'sell' ? 's' : null;
         if (side) put(1, key, s.date, side, Math.abs(holdNum(t.qty)), holdNum(t.price));
       }
@@ -1089,7 +1101,7 @@ export function buildTradeMarks(portfolios: any): Record<string, TradeMark[]> {
       if (baselineDate && s.date <= baselineDate) continue;
       const a = sumOf(prev.items), b = sumOf(s.items);
       for (const key of new Set([...a.keys(), ...b.keys()])) {
-        if (taxKeys.has(key)) continue;
+        if (taxKeys.has(key) || inSpan(key, String(prev.date), String(s.date))) continue;
         const x = a.get(key) || { qty: 0, cost: 0 }, y = b.get(key) || { qty: 0, cost: 0 };
         const dq = r6(y.qty - x.qty);
         if (!dq) continue;

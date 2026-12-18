@@ -7,6 +7,7 @@ import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import { formatNumber } from '../utils';
 import { TRADE_STATUS_TEXT } from '../tradePhoto';
+import TradeFixResult from './TradeFixResult';
 
 const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d).slice(5).replace('-', '.') : String(d || '') || '-');
 const won = (n) => `${formatNumber(Math.round(Number(n) || 0))}원`;
@@ -100,8 +101,8 @@ export function TaxAskRow({ a, canPick, onPick, preview = false }) {
   );
 }
 
-export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onPickTax = null, onPickTrade = null, onUndo = null }) {
-  if (!ex || !(ex.div || ex.trade || ex.taxPlan || ex.usDiv || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0 || ex.usDivSkip > 0)) return null;
+export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, onYearDiv, onPickTax = null, onPickTrade = null, onUndo = null, onFixTrade = null, onUndoFix = null }) {
+  if (!ex || !(ex.div || ex.trade || ex.fix || ex.taxPlan || ex.usDiv || ex.taxSkip > 0 || ex.divNoName > 0 || ex.divSkip > 0 || ex.usDivSkip > 0)) return null;
   const undone = phase === 'undone';
   const canPick = phase === 'done';
   const money = (n) => (usd ? `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : won(n));
@@ -186,6 +187,13 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
               );
             })}
           </div>
+        </div>
+      )}
+      {ex.fix && (
+        <div className="space-y-1">
+          <TradeFixResult plan={ex.fix.plan} money={money} phase={undone && ex.fix.state !== 'ask' ? 'undone' : ex.fix.state}
+            onFix={canPick ? onFixTrade : null} onUndo={canPick && ex.fix.undo ? onUndoFix : null} />
+          {ex.fix.checks && ex.fix.checks.length > 0 && <p className="text-[11.5px] text-amber-200/90">확인 필요 {ex.fix.checks.length}건 — 정정에서 뺌 · {ex.fix.checks.map(t => `${md(t.date || t.rawDate)} ${t.name || ''} ${t.side === 'buy' ? '매수' : '매도'}${t.qty > 0 ? ` ${qty(t.qty)}주` : ''}`).join(' · ')}</p>}
         </div>
       )}
       {trade && (

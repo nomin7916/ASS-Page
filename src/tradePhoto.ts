@@ -213,7 +213,7 @@ export function leftOfOld(parts: [number, number][], olds: { qty: unknown; price
 // tradeLog 한 줄 = { id, d(YYYY-MM-DD), k(tradeKeyOf — 'stock|c:CODE'), code, name, side, qty, price, src('photo'), parts?, at }
 // 읽는 곳 = watchlistChart.buildTradeMarks ②(지난 날짜 기록 holdingSnapshots[].trades와 같은 자리) → 휴대폰·PC 매매 내역·차트 깃발.
 // ⚠️ 저장 = App Drive 구조 지문의 tradeLogKey — 빼면 기록이 저장되지 않는다.
-export interface TradeLogEntry { id: string; d: string; k: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; src: string; parts?: [number, number][]; at: string }
+export interface TradeLogEntry { id: string; d: string; k: string; code: string; name: string; side: 'buy' | 'sell'; qty: number; price: number; src: string; parts?: [number, number][]; shot?: string; at: string }
 export const MAX_TRADE_LOG = 3000;
 const ISO_D = /^\d{4}-\d{2}-\d{2}$/;
 export function tradeLogOf(p: any): TradeLogEntry[] {
@@ -238,7 +238,7 @@ function tradeItemOf(p: any, g: { code: string; name: string }, date: string): a
 // 기록 — 계좌 객체 p(계좌 하나)를 받아 새 계좌(tradeLog만 늘어남)와 건마다의 결과를 돌려준다(원본은 바꾸지 않는다).
 // 화면은 미리 한 번(결과·되돌리기 준비) · 앱 탭 갱신 함수 안에서 최신 계좌 위에서 한 번 더 부른다(같은 결과).
 // live·cash·moved 는 늘 빈 값(계좌 표·예수금을 바꾸지 않는다) — 화면 코드와 맞추려고 남겨 둔 자리.
-export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType?: string; cashOn?: boolean; today: string; anchored?: boolean }): {
+export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType?: string; cashOn?: boolean; today: string; anchored?: boolean; shot?: string }): {
   next: any; results: TradeResult[]; live: { k: string; name: string; qtyBefore: number; qtyAfter: number; costBefore: number; costAfter: number }[];
   cash: { before: number; after: number } | null; applied: number; moved: string[];
 } {
@@ -339,7 +339,8 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     add.push({
       id: generateId(), d: r.date, k: r.k, code: codeOf.get(r) || '', name: r.itemName || r.name || '', side: r.side,
       qty: r15(r.qty), price: r.price > 0 ? r15(r.price) : 0, src: 'photo',
-      ...(Array.isArray(r.parts) && r.parts.length ? { parts: r.parts.map(([q, pr]) => [num(q), num(pr)] as [number, number]) } : {}), at,
+      ...(Array.isArray(r.parts) && r.parts.length ? { parts: r.parts.map(([q, pr]) => [num(q), num(pr)] as [number, number]) } : {}),
+      ...(opts.shot ? { shot: String(opts.shot) } : {}), at,
     });
   }
   const applied = add.length;
@@ -363,6 +364,127 @@ export function tradeGapGroup(r: TradeResult): TradeGroup | null {
   if (!r || r.status !== 'oldmix' || !r.gap || !(r.gap.qty > 0)) return null;
   return { date: r.date, rawDate: r.rawDate, code: r.code, name: r.name, side: r.side, qty: r.gap.qty, price: r.gap.price, fills: 1, force: true };
 }
+
+// ── 사진으로 그날 매매 내역 정정(사용자 요청 2026-12-18 — 해외 계좌 「매수 내역 사진 → 그 날짜의 기존 매매 내역을 사진의 최신 내용으로」) ──
+// 정정 단위 = 사진에 나온 (날짜, 종목) — 그 날짜·종목의 매매 기록(tradeLog, 매수·매도 모두)을 사진의 매매로 바꾼다.
+//   사진에 없는 날짜·종목은 그대로(다른 종목만 찍힌 같은 날 기록도 그대로).
+// ⚠️ 매매 내역(tradeLog)만 바꾼다 — 계좌 수량·평균단가·예수금·지난 보유 기록은 그대로(위 「매매 기록 = 매매 내역에만」).
+// ⚠️ 그날 보유 기록에 넣은 매매(holdingSnapshots[].trades — 자산검증에서 넣어 보유 수량에 들어간 매매)가 있는 종목은 정정하지 않는다('hand') —
+//    그 매매는 보유 수량과 묶여 있어 사진으로 바꾸면 수량과 어긋난다(자산검증에서 고친다).
+// ⚠️ 같은 날·같은 종목 묶음에 체결가를 못 읽은 매수가 하나라도 있으면 그 묶음 전체를 정정하지 않는다('noprice' — 반쪽 정정 금지).
+// 화면은 planTradeFix로 미리 보기 → 사용자가 「정정」을 누를 때만 applyTradeFix(앱 탭의 최신 계좌 위에서 다시 계산 — 같은 결과).
+// 최신 사진 우선(사용자 요청 2026-12-18 「사진이 가진 생성 날짜를 기준으로 · 최신 사진의 내용으로」): 사진 기록마다 그 사진을 찍은 때(`shot` — 파일 시각)를 남기고,
+//   지금 기록이 더 늦게 찍은 사진에서 온 것이면 이번(옛) 사진으로 덮지 않는다('newer'). shot 이 없는 예전 기록은 옛것으로 본다.
+// 사진에 없는 기록은 지운다(사용자 요청 2026-12-18 「사진에는 매도·매수 기록이 없는데 기존에 입력된 것이 있다면 사진을 기준으로」) — 'drop':
+//   사진이 보여 준 기간(사진 매매의 첫 날 ~ 끝 날) 안의 매매 기록 가운데 사진에 없는 (날짜, 종목). 사진이 한 종목뿐이면(종목으로 걸러 본 화면일 수 있다) 그 종목만.
+//   그날 보유 기록에 넣은 매매가 있는 종목('hand')·더 늦게 찍은 사진의 기록('newer')은 지우지 않는다. 미리 보기에 보이고 「정정」을 누를 때만.
+export type TradeFixStatus = 'fix' | 'add' | 'drop' | 'same' | 'hand' | 'newer' | 'nodate' | 'future' | 'noitem' | 'noprice';
+export const tradeFixGo = (s: TradeFixStatus | string): boolean => s === 'fix' || s === 'add' || s === 'drop';
+// 사진 파일 시각(ms) 여럿 → 가장 늦은 시각(ISO) · 없거나 미래(1일 넘게)면 지금
+export function photoShotOf(ms: unknown[], now: number = Date.now()): string {
+  const t = (Array.isArray(ms) ? ms : []).map(Number).filter(x => Number.isFinite(x) && x > 0 && x <= now + 864e5);
+  return new Date(t.length ? Math.max(...t) : now).toISOString();
+}
+export interface TradeFixLine { side: 'buy' | 'sell'; qty: number; price: number; parts?: [number, number][] }
+export interface TradeFixRow { d: string; rawDate: string; k: string; code: string; name: string; status: TradeFixStatus; before: TradeFixLine[]; after: TradeFixLine[]; ids: string[]; shot?: string }
+const fixSame = (a: TradeFixLine[], b: TradeFixLine[]): boolean => {
+  if (a.length !== b.length) return false;
+  const key = (x: TradeFixLine) => `${x.side}|${r15(num(x.qty))}|${r15(num(x.price))}`;
+  const ka = a.map(key).sort(), kb = b.map(key).sort();
+  return ka.every((x, i) => x === kb[i]);
+};
+export function planTradeFix(p0: any, groups: TradeGroup[], opts: { today: string; shot?: string }): { rows: TradeFixRow[]; changes: number } {
+  const today = opts.today || '';
+  const shot = String(opts.shot || '');
+  const snaps0 = sortedSnaps(p0);
+  const log0 = tradeLogOf(p0);
+  const rows: TradeFixRow[] = [];
+  const buckets = new Map<string, TradeFixRow & { gs: TradeGroup[] }>();
+  const bad = (g: TradeGroup, status: TradeFixStatus): TradeFixRow => ({ d: g.date || '', rawDate: g.rawDate || '', k: '', code: g.code || '', name: g.name || '', status,
+    before: [], after: [{ side: g.side, qty: r15(g.qty), price: g.price > 0 ? r15(g.price) : 0 }], ids: [] });
+  for (const g of groups || []) {
+    if (!g || !g.date) { if (g) rows.push(bad(g, 'nodate')); continue; }
+    if (today && g.date > today) { rows.push(bad(g, 'future')); continue; }
+    const item = tradeItemOf(p0, g, g.date);
+    if (!item) { rows.push(bad(g, 'noitem')); continue; }
+    const k = tradeKeyOf(item);
+    const bk = `${g.date}|${k}`;
+    const b = buckets.get(bk) || { d: g.date, rawDate: g.rawDate || '', k, code: String(item.code || g.code || '').trim(), name: item.name || g.name || '', status: 'fix' as TradeFixStatus, before: [], after: [], ids: [], gs: [] };
+    b.gs.push(g);
+    buckets.set(bk, b);
+  }
+  for (const b of buckets.values()) {
+    const { gs, ...row } = b;
+    row.after = gs.map(g => ({ side: g.side, qty: r15(g.qty), price: g.price > 0 ? r15(g.price) : 0,
+      ...(Array.isArray(g.parts) && g.parts.length ? { parts: g.parts.map(([q, pr]) => [num(q), num(pr)] as [number, number]) } : {}) }));
+    const mine = log0.filter(e => e.d === row.d && e.k === row.k && !(e as any).del);
+    row.before = mine.map(e => ({ side: e.side, qty: r15(num(e.qty)), price: r15(num(e.price)) }));
+    row.ids = mine.map(e => String(e.id));
+    const lastShot = mine.map(e => String((e as any).shot || '')).sort().pop() || '';
+    if (lastShot) row.shot = lastShot;
+    const day = snaps0.find((s: any) => s.date === row.d);
+    const hands = (day && Array.isArray(day.trades) ? day.trades : []).filter((t: any) => t && t.k === row.k);
+    if (hands.length) {
+      row.status = 'hand';
+      row.before = [...row.before, ...hands.map((t: any) => ({ side: t.side === 'sell' ? 'sell' : 'buy', qty: r15(num(t.qty)), price: r15(num(t.price)) } as TradeFixLine))];
+    } else if (gs.some(g => g.side === 'buy' && !(g.price > 0))) row.status = 'noprice';
+    else if (fixSame(row.before, row.after)) row.status = 'same';
+    else if (shot && lastShot > shot) row.status = 'newer';
+    else row.status = row.before.length ? 'fix' : 'add';
+    rows.push(row);
+  }
+  const ds = [...buckets.values()].map(b => b.d).sort();
+  if (ds.length) {
+    const lo = ds[0], hi = ds[ds.length - 1];
+    const ks = new Set([...buckets.values()].map(b => b.k));
+    const gone = new Map<string, TradeFixRow>();
+    for (const e of log0) {
+      if (!e || (e as any).del || !(e.d >= lo && e.d <= hi) || buckets.has(`${e.d}|${e.k}`)) continue;
+      if (ks.size === 1 && !ks.has(e.k)) continue;
+      const gk = `${e.d}|${e.k}`;
+      const r = gone.get(gk) || { d: e.d, rawDate: '', k: e.k, code: String(e.code || ''), name: e.name || '', status: 'drop' as TradeFixStatus, before: [], after: [], ids: [] };
+      r.before.push({ side: e.side, qty: r15(num(e.qty)), price: r15(num(e.price)) });
+      r.ids.push(String(e.id));
+      const es = String((e as any).shot || '');
+      if (es && es > String(r.shot || '')) r.shot = es;
+      gone.set(gk, r);
+    }
+    for (const r of gone.values()) {
+      const day = snaps0.find((s: any) => s.date === r.d);
+      if ((day && Array.isArray(day.trades) ? day.trades : []).some((t: any) => t && t.k === r.k)) r.status = 'hand';
+      else if (shot && String(r.shot || '') > shot) r.status = 'newer';
+      rows.push(r);
+    }
+  }
+  rows.sort((a, b) => String(a.d).localeCompare(String(b.d)) || String(a.name).localeCompare(String(b.name)));
+  return { rows, changes: rows.filter(r => tradeFixGo(r.status)).length };
+}
+// 정정 — 새 계좌(tradeLog만 바뀜)와 계획. 고칠 (날짜, 종목)의 기존 기록을 모두 빼고 사진의 매매를 넣는다. 원본은 바꾸지 않는다.
+export function applyTradeFix(p0: any, groups: TradeGroup[], opts: { today: string; shot?: string }): { next: any; plan: { rows: TradeFixRow[]; changes: number } } {
+  const plan = planTradeFix(p0, groups, opts);
+  const go = plan.rows.filter(r => tradeFixGo(r.status));
+  if (!go.length) return { next: p0, plan };
+  const drop = new Set(go.map(r => `${r.d}|${r.k}`));
+  const at = new Date().toISOString();
+  const keep = (Array.isArray(p0?.tradeLog) ? p0.tradeLog : []).filter((e: any) => !(e && drop.has(`${e.d}|${e.k}`)));
+  const add: TradeLogEntry[] = go.flatMap(r => r.after.map(x => ({
+    id: generateId(), d: r.d, k: r.k, code: r.code, name: r.name, side: x.side, qty: r15(x.qty), price: x.price > 0 ? r15(x.price) : 0,
+    src: 'photo', ...(Array.isArray(x.parts) && x.parts.length ? { parts: x.parts } : {}), ...(opts.shot ? { shot: String(opts.shot) } : {}), at,
+  })));
+  return { next: { ...p0, tradeLog: [...keep, ...add].slice(-MAX_TRADE_LOG) }, plan };
+}
+export const TRADE_FIX_TEXT: Record<TradeFixStatus, string> = {
+  fix: '정정',
+  add: '새로 기록',
+  drop: '사진에 없음 — 지움',
+  same: '같음',
+  newer: '더 최신 사진으로 기록됨',
+  hand: '보유 기록의 매매 — 자산검증에서',
+  nodate: '날짜를 못 읽음',
+  future: '오늘 이후 날짜',
+  noitem: '이 계좌에 없는 종목',
+  noprice: '체결가를 못 읽음(매수)',
+};
 
 export const TRADE_STATUS_TEXT: Record<TradeStatus, string> = {
   ok: '매매 내역에 기록',

@@ -6265,6 +6265,7 @@ export default function App() {
             rebalSettings={settings}
             trades={activeTrades}
             onPatchAcct={(pid, fn) => setPortfolios(prev => prev.map(p => (p.id !== pid ? p : fn(p))))}
+            onTradePhotoFix={(pid) => setTradePhotoPid(pid)}
             onDeleteItem={(pid, id) => (pid === activePortfolioId ? handleDeleteStock(id) : null)}
             intSortedHistory={intSortedHistory}
             intTwrCumByDate={intTwrCumByDate}

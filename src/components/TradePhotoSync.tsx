@@ -12,7 +12,8 @@ import { formatNumber, formatShortDate } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep } from '../taxCalcPaste';
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
-import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
+import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS, planTradeFix, applyTradeFix, photoShotOf } from '../tradePhoto';
+import TradeFixResult from './TradeFixResult';
 import { TradeGapPick } from './PhotoExtraResult';
 import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
 import { ocrTradePlan, tradeMergeAsk, closeOfMap } from '../photoRoute';
@@ -35,6 +36,12 @@ const fmtQty = (n) => (Number(n) || 0).toLocaleString('ko-KR', { maximumFraction
 
 export default function TradePhotoSync({ open, onClose, account = null, isAdmin = false, viewingAs = false, keyApi = null, patchAccount, stockHistoryMap = null }) {
   const [run, setRun] = useState({ phase: 'idle' });
+  // 날짜 정정(해외 계좌 기본 — 사용자 요청 2026-12-18 「최신 사진의 내용으로 반영」): 사진에 나온 날짜·종목의 매매 내역을 사진대로 바꾼다 ·
+  // 미리 보기(fixask — 다른 날만 알림) → 「정정」을 누를 때만 applyTradeFix · 사진 시각(shotRef — 파일 시각)보다 늦게 찍은 사진의 기록은 덮지 않는다
+  const [fixMode, setFixMode] = useState(false);
+  const fixRef = useRef(false);
+  fixRef.current = fixMode;
+  const shotRef = useRef('');
   const cashOn = false;   // 매매 기록은 예수금을 바꾸지 않는다(2026-12-15)
   const [keyState, setKeyState] = useState({ loaded: false, key: '', canSave: false, error: '' });
   const [keyInput, setKeyInput] = useState('');
@@ -73,6 +80,8 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     return () => { alive = false; };
   }, [open, keyApi, viewingAs]);
 
+  useEffect(() => { if (open) setFixMode(account?.accountType === 'overseas'); }, [open]);
+
   useEffect(() => () => { runId.current += 1; if (abortRef.current) { try { abortRef.current.abort(); } catch { /* 끝남 */ } } }, []);
 
   // PC 연결 상태 — 관리자 접속(impersonation) 중엔 안 본다(우편함은 로그인한 본인 것).
@@ -102,6 +111,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
         if (got && got.st === 'done') {
           setPcJob(null);
           const text = String(got.a || '');
+          shotRef.current = photoShotOf([job0.atMs]);
           applyText(text, job0.n, pcModelLabel('Claude', got.m || 'Claude'), job0.cash);
           if (!/^\s*[|*>`-]*\s*매매\s*\|/m.test(text) && /사진\s*없음/.test(text)) setPcMsg('PC의 Claude가 사진을 열지 못했습니다 — 아래 「맥의 Claude 대화에 붙여 넣을 규칙」을 넣어 주세요.');
           return;
@@ -163,6 +173,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       over > 0 ? `한 번에 ${PASTE_PHOTO_MAX}장까지라 ${over}장은 뺐습니다` : '',
     ].filter(Boolean).join(' · '));
     if (add.length === 0) return;
+    shotRef.current = photoShotOf(add.map(f => f.lastModified));
     readAndApply(add);
   };
 
@@ -247,6 +258,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
       over > 0 ? `한 번에 ${PASTE_PHOTO_MAX}장까지라 ${over}장은 뺐습니다` : '',
     ].filter(Boolean).join(' · '));
     if (add.length === 0) return;
+    shotRef.current = photoShotOf(add.map(f => f.lastModified));
     const id = ++runId.current;
     const live = () => runId.current === id;
     const n = add.length;
@@ -294,6 +306,12 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     // 검수 → 기록 계획은 사진 맞추기 창(휴대폰 카메라)과 같은 함수 하나(src/photoRoute.ts ocrTradePlan).
     const tp = ocrTradePlan(acct, perTrades, holds, closeOfMap(shmRef.current), { today, cashOn: cash, merge });
     const checks = tp.checks;
+    if (fixRef.current) {
+      setRun({ phase: 'fixask', n, groups: tp.apply, shot: shotRef.current, plan: planTradeFix(acct, tp.apply, { today, shot: shotRef.current }), undo: null, model: '프로그램 글자 인식(AI 없이)',
+        parsed: { rows: [], skipped: [] }, ocr: { anchors: [], checks, unknown, holds: holds.length, orderPhotos: perTrades.length, merge: tp.merge } });
+      if (checks.length) { setPasteText(checks.map(t => `매매 | ${t.date || t.rawDate || '-'} | ${t.code || '-'} | ${t.name || '-'} | ${t.side === 'buy' ? '매수' : '매도'} | ${t.qty} | ${t.price > 0 ? t.price : '-'}`).join('\n')); setShowAi(true); setShowSub(true); }
+      return;
+    }
     let undo = null;
     if (tp.out.applied > 0 && patchAccount) {
       undo = tradePhotoUndo(acct);
@@ -310,6 +328,10 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const parsed = parseTradeText(String(text || '').trim(), today);
     const groups = groupTrades(parsed.rows);
     const acct = accountRef.current;
+    if (fixRef.current) {
+      if (acct) setRun({ phase: 'fixask', n, groups, shot: shotRef.current, plan: planTradeFix(acct, groups, { today, shot: shotRef.current }), undo: null, parsed, model });
+      return;
+    }
     const out = acct ? runTradePhoto(acct, groups, { accountType: acct.accountType, cashOn: cash, today }) : null;
     let undo = null;
     if (out && out.applied > 0 && patchAccount) {
@@ -415,6 +437,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
   const applyPasted = () => {
     if (busy) return;
     runId.current += 1;
+    shotRef.current = photoShotOf([]);
     applyText(pasteText, 0, '내 구독 AI(붙여넣기)', cashOn);
   };
 
@@ -422,7 +445,20 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const u = run.undo;
     if (!u || !patchAccount) return;
     patchAccount(p => undoTradePhoto(p, u));
-    setRun(r => ({ ...r, phase: 'undone', undo: null }));
+    setRun(r => ({ ...r, phase: r.phase === 'fixdone' ? 'fixundone' : 'undone', undo: null }));
+  };
+  // 「정정」 — 누른 순간의 계좌로 다시 계획해 미리 보기와 같은지 본 뒤, 앱 탭의 최신 계좌 위에서 같은 함수로 바꾼다
+  const confirmFix = () => {
+    const acct = accountRef.current;
+    if (run.phase !== 'fixask' || !acct || !patchAccount) return;
+    const today = getTodayKST();
+    const groups = run.groups || [];
+    const shot = run.shot || '';
+    const plan = planTradeFix(acct, groups, { today, shot });
+    if (plan.changes === 0) { setRun(r => ({ ...r, plan })); return; }
+    const undo = tradePhotoUndo(acct);
+    patchAccount(p => applyTradeFix(p, groups, { today, shot }).next);
+    setRun(r => ({ ...r, phase: 'fixdone', plan, undo }));
   };
 
   const out = run.out;
@@ -492,7 +528,7 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Camera size={16} className="text-sky-300 shrink-0" />
-            <span className="text-gray-100 font-semibold text-sm truncate">주문내역 사진으로 매매 넣기{accountName ? ` — ${accountName}` : ''}</span>
+            <span className="text-gray-100 font-semibold text-sm truncate">{fixMode ? '주문내역 사진으로 매매 내역 정정' : '주문내역 사진으로 매매 넣기'}{accountName ? ` — ${accountName}` : ''}</span>
           </div>
           <button onClick={close} title="닫기" className="p-1 rounded hover:bg-gray-800 text-gray-400 hover:text-white transition"><X size={16} /></button>
         </div>
@@ -500,6 +536,16 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
           <div className="space-y-1">
             <p>증권사 앱의 <b className="text-gray-100">주문내역(체결내역) 화면</b>을 캡처해 올리면, 체결된 매매를 <b className="text-blue-200">매매 내역</b>에만 기록합니다 — 계좌 수량·평균단가·예수금은 그대로입니다.</p>
           </div>
+
+          {isUsd && (
+            <div className="inline-flex rounded-lg border border-gray-700 overflow-hidden text-[12.5px]" role="group" aria-label="넣는 방법">
+              {[[true, '사진대로 정정'], [false, '더하기']].map(([v, label]) => (
+                <button key={label} type="button" disabled={busy || run.phase === 'ocr'} aria-pressed={fixMode === v}
+                  onClick={() => { if (fixMode !== v) { setFixMode(v); if (run.phase === 'fixask' || run.phase === 'done' || run.phase === 'tradeask') setRun({ phase: 'idle' }); } }}
+                  className={`px-3 py-1.5 font-semibold ${fixMode === v ? 'bg-sky-700 text-white' : 'bg-gray-900/40 text-gray-400 hover:text-gray-200'}`}>{label}</button>
+              ))}
+            </div>
+          )}
 
           <div className="rounded-lg border border-sky-600/60 bg-sky-950/30 px-3 py-2.5 space-y-1.5">
             <div className="flex items-center gap-1.5 text-gray-100 font-semibold"><ScanText size={15} className="text-sky-300" />프로그램이 읽어 넣습니다 <span className="font-normal text-gray-400">— AI 없이 · 무료</span></div>
@@ -634,6 +680,27 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                   <button onClick={() => setShowSub(true)} className="text-[11.5px] text-sky-200 underline">키 없이 구독 AI(Gemini·Claude 앱)로 읽기</button>
                 </div>
               )}
+            </div>
+          )}
+
+          {(run.phase === 'fixask' || run.phase === 'fixdone' || run.phase === 'fixundone') && run.plan && (
+            <div className="space-y-2">
+              <TradeFixResult plan={run.plan} money={money} phase={run.phase === 'fixask' ? 'ask' : run.phase === 'fixdone' ? 'done' : 'undone'}
+                onFix={patchAccount ? confirmFix : null} onCancel={() => setRun({ phase: 'idle' })} onUndo={run.undo ? undoApply : null} />
+              {run.ocr && run.ocr.checks.length > 0 && (
+                <div className="text-[11.5px] text-amber-200 space-y-0.5">
+                  <p className="font-semibold">확인 필요 {run.ocr.checks.length}건 — 정정에서 뺌</p>
+                  <ul className="list-disc pl-4">{run.ocr.checks.map((t, i) => <li key={i}>{t.date ? formatShortDate(t.date) : (t.rawDate || '날짜?')} {t.name} {t.side === 'buy' ? '매수' : '매도'}{t.qty > 0 ? ` ${fmtQty(t.qty)}주` : ''} {t.price > 0 ? money(t.price) : ''} — {t.flags.map(f => OCR_FLAG_TEXT[f]).join(' · ')}</li>)}</ul>
+                </div>
+              )}
+              {run.ocr && run.ocr.unknown > 0 && <p className="text-[11.5px] text-amber-300/90">표를 찾지 못한 사진 {run.ocr.unknown}장</p>}
+              {run.parsed && run.parsed.skipped.length > 0 && (
+                <details className="text-[11.5px] text-gray-500">
+                  <summary className="cursor-pointer">읽지 못한 줄 {run.parsed.skipped.length}개</summary>
+                  <ul className="mt-1 space-y-0.5">{run.parsed.skipped.map((s, i) => <li key={i} className="break-all">· {s.line} — <span className="text-amber-300/80">{s.reason}</span></li>)}</ul>
+                </details>
+              )}
+              {run.model && <p className="text-[10.5px] text-gray-600">읽은 AI: {run.model}</p>}
             </div>
           )}
 

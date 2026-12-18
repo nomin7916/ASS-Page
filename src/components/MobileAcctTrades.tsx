@@ -4,7 +4,7 @@
 // 숫자 = src/mobileTrades.ts acctTradeView(종목마다 종목 차트와 같은 mobileTradeView — 과표 계산기 행 = PC 계산기 · 계산기 없는 종목(해외 등)은 깃발 + markLedger).
 // 보여 주기·고르기만 — 저장·fetch 0(맨 위 PhotoTradeFixCard의 「바로잡기」만 onPatch로 지난 보유 기록을 고친다 — 사용자가 누를 때만) · 금액 숨김이면 금액·수량 가림(가격·% 는 그대로) · 뒤로 가기 = 창 먼저(backRef).
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Camera } from 'lucide-react';
 import { taxCalcStocks, buildTaxStockRows } from './KrEtfTaxMatrix';
 import { acctTradeView, tradeDayLabel, tradeMonthLabel } from '../mobileTrades';
 import { MASK } from '../mobileView';
@@ -21,7 +21,7 @@ const FMT_QTY = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
 const FMT_PCT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TABS = [['all', '전체'], ['b', '매수'], ['s', '매도'], ['stock', '종목']];
 
-export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, onClose, backRef, onPatch }) {
+export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, onClose, backRef, onPatch, onFixPhoto = null }) {
   const [tab, setTab] = useState('all');
   const [sel, setSel] = useState(null);   // { key, focus } — 종목 「매매 내역」 창
   const us = acct?.accountType === 'overseas';
@@ -106,6 +106,7 @@ export default function MobileAcctTrades({ C, hideAmounts, acct, name, trades, o
           <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.4px', ...ELLIPSIS }}>매매 내역</span>
           {name && <span style={{ fontSize: 12.5, color: C.sub, ...ELLIPSIS }}>{name}</span>}
         </div>
+        {onFixPhoto && <button type="button" aria-label="주문내역 사진으로 매매 내역 정정" title="주문내역 사진으로 매매 내역 정정" onClick={onFixPhoto} style={{ ...ICON_BTN, color: C.text }}><Camera size={22} /></button>}
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', padding: '12px 16px calc(28px + env(safe-area-inset-bottom, 0px))' }}>
