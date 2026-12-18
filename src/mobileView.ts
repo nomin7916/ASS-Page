@@ -137,6 +137,9 @@ export function maColorOf(line: any, scheme: unknown): string {
 // Drive·STATE 금지 · 비교 종목은 코드와 켜짐만) · 기본값이면 칸을 지운다. 숫자는 PC와 같은 함수(utils buildIntChartRows·buildIntPeriodRows).
 export const MOBILE_RET_KEY = 'assPage:mobileReturns:v1';
 export const MOBILE_RET_WINDOWS: [string, string][] = [['1m', '1개월'], ['3m', '3개월'], ['6m', '6개월'], ['1y', '1년'], ['all', '전체']];
+// 「직접」 기간(사용자 요청 2026-12-18 — 시작일·종료일을 골라 보기) — 위 5개와 따로 둔다(+ − 단추의 차례에는 들지 않는다).
+export const MOBILE_RET_CUSTOM = 'custom';
+const RET_YMD = /^\d{4}-\d{2}-\d{2}$/;
 export const MOBILE_RET_PERIODS: [string, string, string, string][] = [['day', '일', '일간', '오늘'], ['week', '주', '주간', '이번 주'], ['month', '월', '월간', '이번 달'], ['year', '년', '연간', '올해']];
 export const MOBILE_RET_INDEXES: [string, string][] = [['kospi', 'KOSPI'], ['sp500', 'S&P 500'], ['nasdaq', 'NASDAQ']];
 // 선 색 — [어두운 배경, 밝은 배경]. 나의 수익률은 마지막 값의 색(상승·하락)이라 여기 없다.
@@ -145,9 +148,9 @@ export const MOBILE_RET_COLORS: Record<string, [string, string]> = {
   ev: ['#F4F4F5', '#1F1B16'], pr: ['#93C5FD', '#1D4ED8'],
 };
 export const MOBILE_RET_CMP_MAX = 40;
-export type MobileRetPrefs = { my: boolean; ev: boolean; pr: boolean; idx: Record<string, boolean>; cmp: Record<string, boolean>; win: string; period: string; sheet: boolean };
+export type MobileRetPrefs = { my: boolean; ev: boolean; pr: boolean; idx: Record<string, boolean>; cmp: Record<string, boolean>; win: string; from: string; to: string; period: string; sheet: boolean };
 export const MOBILE_RET_DEFAULT: MobileRetPrefs = {
-  my: true, ev: true, pr: true, idx: { kospi: true, sp500: false, nasdaq: false }, cmp: {}, win: '6m', period: 'day', sheet: false,
+  my: true, ev: true, pr: true, idx: { kospi: true, sp500: false, nasdaq: false }, cmp: {}, win: '6m', from: '', to: '', period: 'day', sheet: false,
 };
 
 // 저장값·손으로 고친 값 → 모양을 맞춘 설정(틀린 칸은 기본값). 모든 선을 꺼도 된다(빈 차트 = 「차트 항목」 안내).
@@ -162,9 +165,16 @@ export function normalizeMobileRet(v: unknown): MobileRetPrefs {
   const cmpIn: any = x.cmp && typeof x.cmp === 'object' && !Array.isArray(x.cmp) ? x.cmp : {};
   Object.keys(cmpIn).filter((k) => typeof k === 'string' && k.length > 0 && k.length <= 24 && typeof cmpIn[k] === 'boolean')
     .slice(0, MOBILE_RET_CMP_MAX).forEach((k) => { cmp[k] = cmpIn[k]; });
+  // 직접 기간 — 날짜 모양(YYYY-MM-DD)이 둘 다 맞을 때만 · 거꾸로면 바꿔 둔다 · 아니면 기본 기간
+  let from = typeof x.from === 'string' && RET_YMD.test(x.from) ? x.from : '';
+  let to = typeof x.to === 'string' && RET_YMD.test(x.to) ? x.to : '';
+  if (from && to && from > to) { const t = from; from = to; to = t; }
+  const custom = x.win === MOBILE_RET_CUSTOM && !!from && !!to;
+  if (!custom) { from = ''; to = ''; }
   return {
     my: b(x.my, D.my), ev: b(x.ev, D.ev), pr: b(x.pr, D.pr), idx, cmp,
-    win: MOBILE_RET_WINDOWS.some(([k]) => k === x.win) ? x.win : D.win,
+    win: custom ? MOBILE_RET_CUSTOM : MOBILE_RET_WINDOWS.some(([k]) => k === x.win) ? x.win : D.win,
+    from, to,
     period: MOBILE_RET_PERIODS.some(([k]) => k === x.period) ? x.period : D.period,
     sheet: b(x.sheet, D.sheet),
   };

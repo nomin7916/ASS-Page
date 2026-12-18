@@ -11,7 +11,7 @@ import { calcPeriodStart, buildIntChartRows, buildAcctChartRows, buildIndexRates
 import { niceTicks } from '../watchlistChart';
 import {
   MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan, fmtUsd, fmtUsdShort,
-  MOBILE_RET_WINDOWS, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor,
+  MOBILE_RET_WINDOWS, MOBILE_RET_CUSTOM, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor,
 } from '../mobileView';
 import { useMobileReturnPrefs } from '../hooks/useMobileView';
 
@@ -72,6 +72,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const [cross, setCross] = useState(null);     // 차트 행 번호 | null
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [shown, setShown] = useState(ROW_STEP);
+  const [range, setRange] = useState(null);     // 「직접」 기간 창 { from, to, err } | null
   const boxRef = useRef(null);
   const tableRef = useRef(null);
   const scheme = C.scheme;
@@ -87,16 +88,20 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     return () => ro.disconnect();
   }, []);
   useEffect(() => {
-    const key = (e) => { if (e.key === 'Escape') { if (cross != null) setCross(null); else onClose(); } };
+    const key = (e) => { if (e.key === 'Escape') { if (range) setRange(null); else if (cross != null) setCross(null); else onClose(); } };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [cross, onClose]);
+  }, [cross, range, onClose]);
 
   // ── 행(PC와 같은 함수) ──
-  const hist = acct ? (Array.isArray(acct.rows) ? acct.rows : []) : (Array.isArray(sortedHistory) ? sortedHistory : []);
-  const latest = hist.length ? hist[hist.length - 1].date : '';
-  const earliest = hist.length ? hist[0].date : '';
-  const winStart = !hist.length ? '' : prefs.win === 'all' ? earliest : (calcPeriodStart(prefs.win, latest, earliest) || earliest);
+  const histAll = acct ? (Array.isArray(acct.rows) ? acct.rows : []) : (Array.isArray(sortedHistory) ? sortedHistory : []);
+  const latest = histAll.length ? histAll[histAll.length - 1].date : '';
+  const earliest = histAll.length ? histAll[0].date : '';
+  // 「직접」 기간 = 고른 시작일~종료일(PC 차트의 날짜 직접 입력과 같은 뜻 — 종료일 뒤는 자르고 시작일에서 다시 0%)
+  const custom = prefs.win === MOBILE_RET_CUSTOM;
+  const winEnd = custom ? prefs.to : '';
+  const hist = useMemo(() => (winEnd ? histAll.filter((h) => h.date <= winEnd) : histAll), [histAll, winEnd]);
+  const winStart = !hist.length ? '' : custom ? (prefs.from > earliest ? prefs.from : earliest) : prefs.win === 'all' ? earliest : (calcPeriodStart(prefs.win, latest, earliest) || earliest);
   const comps = useMemo(() => (compStocks || []).filter((c) => c && c.code).map((c) => ({ ...c, active: retCompOn(prefs, c) })), [compStocks, prefs]);
   const compsKey = comps.map((c) => `${c.code}:${c.active ? 1 : 0}`).join(',');
   const rows = useMemo(() => {
@@ -108,7 +113,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const idxRates = useMemo(() => buildIndexRates(rows, marketIndices), [rows, marketIndices]);
   const periodRows = useMemo(() => (acct ? [] : buildIntPeriodRows(monthly || [], twrCum, prefs.period, totalPrincipal)), [acct, monthly, twrCum, prefs.period, totalPrincipal]);
   const dayByDate = useMemo(() => new Map((acct ? [] : monthly || []).map((h) => [h.date, h])), [acct, monthly]);
-  useEffect(() => { setCross(null); }, [prefs.win]);
+  useEffect(() => { setCross(null); }, [prefs.win, prefs.from, prefs.to]);
   useEffect(() => { setShown(ROW_STEP); if (tableRef.current) tableRef.current.scrollTop = 0; }, [prefs.period]);
 
   const n = rows.length;
@@ -241,7 +246,18 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const grabUp = () => { const g = grab.current; grab.current = null; if (g && !g.done) patch({ sheet: !sheetOpen }); };
 
   const winIdx = Math.max(0, MOBILE_RET_WINDOWS.findIndex(([k]) => k === prefs.win));
-  const winLabel = MOBILE_RET_WINDOWS[winIdx][1];
+  const winLabel = custom ? `${ymd(prefs.from)}~${ymd(prefs.to)}` : MOBILE_RET_WINDOWS[winIdx][1];
+  // 「직접」 창 — 처음 값은 지금 보이는 기간 · 기록이 있는 날 안에서만
+  const openRange = () => setRange({ from: custom ? prefs.from : (winStart || earliest), to: custom ? prefs.to : latest, err: '' });
+  const applyRange = () => {
+    if (!range) return;
+    const { from, to } = range;
+    if (!from || !to) { setRange({ ...range, err: '시작일과 종료일을 모두 골라 주세요' }); return; }
+    if (from > to) { setRange({ ...range, err: '시작일이 종료일보다 늦습니다' }); return; }
+    if ((earliest && to < earliest) || (latest && from > latest)) { setRange({ ...range, err: '이 기간에는 기록이 없습니다' }); return; }
+    patch({ win: MOBILE_RET_CUSTOM, from, to });
+    setRange(null);
+  };
   const stepWin = (d) => patch({ win: MOBILE_RET_WINDOWS[Math.max(0, Math.min(MOBILE_RET_WINDOWS.length - 1, winIdx + d))][0] });
   const pd = MOBILE_RET_PERIODS.find(([k]) => k === prefs.period) || MOBILE_RET_PERIODS[0];
   const toneOfV = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
@@ -256,7 +272,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   const at = ci != null ? ci : n - 1;
   const row = n ? rows[at] : null;
   const day = row ? dayByDate.get(row.date) : null;
-  const longWin = prefs.win === '1y' || prefs.win === 'all';
+  const longWin = prefs.win === '1y' || prefs.win === 'all' || (custom && n > 1 && (Date.parse(rows[n - 1].date) - Date.parse(rows[0].date)) > 200 * 86400000);
   const xLabel = longWin ? ym : md;
   const xIdx = useMemo(() => {
     if (!(n > 1)) return [];
@@ -436,7 +452,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
             ))}
           </div>
         )}
-        {n > 0 && g && !sheetOpen && (
+        {n > 0 && g && !sheetOpen && !custom && (
           <div style={{ position: 'absolute', left: 6, top: (hasRate ? rateBottom : amtBottom) - 38, display: 'flex', gap: 4 }}>
             <button type="button" aria-label="기간 줄이기" title="기간 줄이기" disabled={winIdx === 0} onClick={() => stepWin(-1)} style={{ ...roundBtn, opacity: winIdx === 0 ? 0.35 : 1 }}><Plus size={20} /></button>
             <button type="button" aria-label="기간 늘리기" title="기간 늘리기" disabled={winIdx === MOBILE_RET_WINDOWS.length - 1} onClick={() => stepWin(1)} style={{ ...roundBtn, opacity: winIdx === MOBILE_RET_WINDOWS.length - 1 ? 0.35 : 1 }}><Minus size={20} /></button>
@@ -548,9 +564,36 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
               {MOBILE_RET_WINDOWS.map(([k, l]) => (
                 <button key={k} type="button" aria-pressed={prefs.win === k} onClick={() => patch({ win: k })} style={chip(prefs.win === k)}>{l}</button>
               ))}
+              <button type="button" aria-pressed={custom} aria-label="기간 직접 선택" onClick={openRange} style={chip(custom)}>직접</button>
             </div>
           </div>
         </>
+      )}
+
+      {range && (
+        <div role="dialog" aria-modal="true" aria-label="기간 직접 선택" onClick={(e) => { if (e.target === e.currentTarget) setRange(null); }}
+          style={{ position: 'absolute', inset: 0, zIndex: 40, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'rgba(0,0,0,0.45)' }}>
+          <div style={{ background: C.sheet, borderRadius: '16px 16px 0 0', borderTop: `1px solid ${C.line}`, padding: '16px 18px calc(16px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 17, fontWeight: 700 }}>기간 직접 선택</span>
+              <button type="button" aria-label="닫기" onClick={() => setRange(null)} style={{ ...RESET, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={20} /></button>
+            </div>
+            {[['from', '시작일'], ['to', '종료일']].map(([k, l]) => (
+              <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ flex: 'none', width: 52, fontSize: 15, color: C.sub }}>{l}</span>
+                <input type="date" value={range[k]} min={earliest || undefined} max={latest || undefined}
+                  onChange={(e) => setRange({ ...range, [k]: e.target.value, err: '' })}
+                  style={{ flex: 1, minWidth: 0, height: 44, padding: '0 12px', borderRadius: 10, border: `1px solid ${C.line2}`, background: C.card, color: C.text, fontSize: 16, colorScheme: scheme === 'light' ? 'light' : 'dark' }} />
+              </label>
+            ))}
+            {earliest && <div style={{ fontSize: 12.5, color: C.sub }}>기록 {earliest.replace(/-/g, '.')} ~ {latest.replace(/-/g, '.')}</div>}
+            {range.err && <div role="alert" style={{ fontSize: 13.5, color: C.up }}>{range.err}</div>}
+            <div style={{ display: 'flex', gap: 10, marginTop: 2 }}>
+              <button type="button" onClick={() => setRange(null)} style={{ ...RESET, flex: 1, height: 46, borderRadius: 12, border: `1px solid ${C.line2}`, color: C.text, fontSize: 15.5, fontWeight: 600 }}>취소</button>
+              <button type="button" onClick={applyRange} style={{ ...RESET, flex: 1, height: 46, borderRadius: 12, background: C.text, color: C.bg, fontSize: 15.5, fontWeight: 700 }}>적용</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

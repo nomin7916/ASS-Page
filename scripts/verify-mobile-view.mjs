@@ -463,6 +463,29 @@ if (M) {
     && M.fmtEokMan(12345678901) === '123억' && M.fmtEokMan(1234567890) === '12.3억' && M.fmtEokMan(9000) === '9,000'
     && M.retColor('kospi', 'dark') !== M.retColor('kospi', 'light') && M.retColor('없음', 'dark') === M.retColor('ev', 'dark'));
 }
+if (M) {
+  // 「직접」 기간(사용자 요청 2026-12-18 — 시작일·종료일을 골라 보기)
+  const cu = M.normalizeMobileRet({ win: 'custom', from: '2026-03-01', to: '2026-06-30' });
+  const sw = M.normalizeMobileRet({ win: 'custom', from: '2026-06-30', to: '2026-03-01' });
+  const half = M.normalizeMobileRet({ win: 'custom', from: '2026-03-01' });
+  const junk = M.normalizeMobileRet({ win: 'custom', from: '3월', to: '2026-06-30' });
+  const pre = M.normalizeMobileRet({ win: '1y', from: '2026-03-01', to: '2026-06-30' });
+  ok('#R4b 「직접」 기간 = 날짜 둘이 맞을 때만 · 거꾸로면 바꿈 · 하나라도 없거나 틀리면 기본 기간 · 다른 기간이면 날짜를 버림',
+    M.MOBILE_RET_CUSTOM === 'custom' && !M.MOBILE_RET_WINDOWS.some(([k]) => k === 'custom')
+    && cu.win === 'custom' && cu.from === '2026-03-01' && cu.to === '2026-06-30'
+    && sw.from === '2026-03-01' && sw.to === '2026-06-30'
+    && half.win === '6m' && half.from === '' && junk.win === '6m' && pre.win === '1y' && pre.from === '' && pre.to === '');
+  const rs2 = mem();
+  M.writeMobileRet(rs2, cu);
+  const cb = M.readMobileRet(rs2);
+  ok('#R4c 「직접」 기간도 이 기기에 저장 → 다시 열어도 그 기간', cb.win === 'custom' && cb.from === '2026-03-01' && cb.to === '2026-06-30');
+  const rcx = read('src/components/MobileReturnChart.tsx');
+  ok('#R4d 화면 — 기간 줄 끝 「직접」 → 시작일·종료일 창 → 적용 = 종료일 뒤는 자르고 시작일에서 0%(PC 날짜 직접 입력과 같은 뜻) · + − 단추는 숨김',
+    /aria-label="기간 직접 선택" onClick=\{openRange\}/.test(rcx) && /type="date"/.test(rcx)
+    && /const hist = useMemo\(\(\) => \(winEnd \? histAll\.filter\(\(h\) => h\.date <= winEnd\) : histAll\)/.test(rcx)
+    && /patch\(\{ win: MOBILE_RET_CUSTOM, from, to \}\)/.test(rcx) && /!sheetOpen && !custom &&/.test(rcx)
+    && /if \(from > to\) \{ setRange/.test(rcx));
+}
 let U = null;
 try { U = await import(pathToFileURL(join(ROOT, 'src/utils.ts')).href); } catch (e) { if (!(e && (e.code === 'ERR_UNKNOWN_FILE_EXTENSION' || /Unknown file extension/.test(String(e.message))))) { fail++; console.log(`  ✗ src/utils.ts 를 불러오지 못했습니다 — ${e && (e.code || e.message)}`); } }
 if (U) {
