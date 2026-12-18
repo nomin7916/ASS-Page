@@ -668,7 +668,8 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
                           <td className="py-1 px-2 text-gray-200 max-w-[96px] sm:max-w-[170px] truncate">{r.itemName || r.name || r.code}</td>
                           <td className={`py-1 px-2 text-right whitespace-nowrap font-semibold ${r.side === 'buy' ? 'text-red-300' : 'text-blue-300'}`}>{r.side === 'buy' ? '매수' : '매도'} {fmtQty(r.qty)}주
                             {Array.isArray(r.parts) && r.parts.length > 1 && <span className="block text-[11px] font-normal text-gray-500">{r.parts.map(x => fmtQty(x[0])).join('·')}</span>}
-                            {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 기록한 줄 {r.already}개 뺌</span>}</td>
+                            {r.already > 0 && <span className="block text-[11px] font-normal text-gray-500">이미 기록한 줄 {r.already}개 뺌</span>}
+                            {r.fixed && <span className="block text-[11px] font-normal text-gray-500">고침 ← {fmtQty(r.fixed.qty)}주{r.fixed.price > 0 ? ` ${money(r.fixed.price)}` : ''}</span>}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.price > 0 ? money(r.price) : '-'}</td>
                           <td className="py-1 px-2 text-right text-gray-300 whitespace-nowrap tabular-nums">{r.status === 'ok' ? fmtQty(r.before) : '-'}</td>
                           <td className={`py-1 pl-2 text-right whitespace-nowrap font-semibold ${r.status === 'ok' ? 'text-emerald-300' : r.status === 'dup' || r.status === 'dayedit' || r.status === 'intable' ? 'text-gray-500' : 'text-amber-300'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}

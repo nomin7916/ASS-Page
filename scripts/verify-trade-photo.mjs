@@ -62,8 +62,8 @@ const wouldAddSnapshot = (p) => {
   return U.snapshotCompositionKey(snaps[snaps.length - 1].items || []) !== U.snapshotCompositionKey(p.portfolio || []);
 };
 const run = (p, text = PHOTO, opts = {}) => {
-  const parsed = T.parseTradeText(text, TODAY);
-  return T.runTradePhoto(p, T.groupTrades(parsed.rows), { accountType: p.accountType, cashOn: !!opts.cashOn, today: TODAY });
+  const parsed = T.parseTradeText(text, opts.today || TODAY);
+  return T.runTradePhoto(p, T.groupTrades(parsed.rows), { accountType: p.accountType, cashOn: !!opts.cashOn, today: opts.today || TODAY });
 };
 
 if (T && U && S) {
@@ -170,6 +170,19 @@ if (T && U && S) {
       eq(`${label} → 보유 기록 11/08·11/09·11/10 모두 2,500 그대로 · 매매 내역(달러 단가)`, [itemAt(o.next, '2026-11-08', 'GPIQ').quantity, itemAt(o.next, '2026-11-09', 'GPIQ').quantity, itemAt(o.next, '2026-11-10', 'GPIQ').quantity,
         o.next.tradeLog.map(e => [e.d, e.side, e.qty, Math.round(e.price * 1e4) / 1e4])], [2500, 2500, 2500, [['2026-11-09', 'buy', 150, Math.round(((50.5 + 1530.3 + 1533.9 + 4663.6) / 150) * 1e4) / 1e4], ['2026-11-10', 'buy', 100, 51.05]]]);
     }
+  }
+  // ── #FX 최신 사진으로 고치기(사용자 요청 2026-12-18 — 키움 해외 거래내역 GPIQ: 그날 매수 한 줄) ──
+  {
+    const base = { id: 'o2', name: '해외 8559', accountType: 'overseas', baselineDate: '2026-10-28', holdingSnapshots: [{ date: '2026-10-28', kind: 'baseline', items: [{ type: 'stock', code: 'GPIQ', name: 'GPIQ', quantity: 2600 }] }],
+      portfolio: [{ id: 'g', type: 'stock', code: 'GPIQ', name: 'GPIQ', quantity: 2650, purchasePrice: 51 }] };
+    const first = run(base, ['매매 | 2026-12-09 | GPIQ | GPIQ | 매수 | 2 | 50.20', '매매 | 2026-12-14 | GPIQ | GPIQ | 매수 | 4 | 49.70', '매매 | 2026-12-16 | GPIQ | GPIQ | 매수 | 30 | 49.849'].join('\n'), { today: '2026-12-18' });
+    const KW2 = ['매매 | 2026-12-09 | GPIQ | GPIQ | 매수 | 2 | 50.2000', '매매 | 2026-12-10 | GPIQ | GPIQ | 매수 | 2 | 50.5700', '매매 | 2026-12-14 | GPIQ | GPIQ | 매수 | 4 | 49.6925', '매매 | 2026-12-16 | GPIQ | GPIQ | 매수 | 3 | 49.8490', '매매 | 2026-12-17 | GPIQ | GPIQ | 매수 | 1 | 49.2500'].join('\n');
+    const fx = run(first.next, KW2, { today: '2026-12-18' });
+    eq('#FX1 같은 날 한 줄 — 같으면 dup · 단가(12/14)·수량(12/16)이 다르면 최신 사진대로 고침 · 새 날은 기록',
+      fx.results.map(r => [r.date.slice(5), r.status, r.fixed ? r.fixed.qty : null]), [['12-09', 'dup', null], ['12-10', 'ok', null], ['12-14', 'ok', 4], ['12-16', 'ok', 30], ['12-17', 'ok', null]]);
+    eq('#FX2 매매 내역 = 날마다 한 줄(더하지 않고 바꿈)', fx.next.tradeLog.map(e => [e.d.slice(5), e.qty, e.price]).sort(),
+      [['12-09', 2, 50.2], ['12-10', 2, 50.57], ['12-14', 4, 49.6925], ['12-16', 3, 49.849], ['12-17', 1, 49.25]]);
+    eq('#FX3 다시 올리면 모두 dup · 계좌 표 그대로 · 되돌리기 = 고치기 전', [run(fx.next, KW2, { today: '2026-12-18' }).applied, fx.next.portfolio[0].quantity, T.undoTradePhoto(fx.next, T.tradePhotoUndo(first.next)).tradeLog.length], [0, 2650, 3]);
   }
   // ── #D 그날 표에서 이미 고친 날 — 그래도 매매 내역에만 기록(보유 기록은 안 건드리므로 겹칠 걱정이 없다) ──
   {

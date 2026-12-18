@@ -167,6 +167,7 @@ export interface TradeResult extends TradeGroup {
   status: TradeStatus; k: string; itemName: string; before: number; after: number;
   costBefore: number; costAfter: number; mode: '' | 'add' | 'move'; reason: string; already?: number;
   gap?: { qty: number; price: number; cur: number } | null;
+  fixed?: { qty: number; price: number } | null;
 }
 
 // 이미 넣은 줄 빼기 — 수량이 같고 체결가가 같으면(어느 한쪽 체결가가 없으면 수량만) 같은 줄.
@@ -249,6 +250,7 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
   const snaps0 = sortedSnaps(p0);
   const log0 = tradeLogOf(p0);
   const codeOf = new Map<TradeResult, string>();
+  const fixOf = new Map<TradeResult, TradeLogEntry>();
   const results: TradeResult[] = order.map(g => {
     const r: TradeResult = { ...g, status: 'ok', k: '', itemName: g.name, before: 0, after: 0, costBefore: 0, costAfter: 0, mode: '', reason: '' };
     if (!g.date) { r.status = 'nodate'; return r; }
@@ -269,6 +271,21 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
       ...(day && Array.isArray(day.trades) ? day.trades : []),
       ...log0.filter(e => e.d === g.date).map(e => ({ k: e.k, side: e.side, qty: e.qty, price: e.price, src: e.src, ...(Array.isArray(e.parts) ? { parts: e.parts } : {}) })),
     ].filter((t: any) => t && t.k === r.k && t.side === g.side);
+    // 최신 사진으로 고치기(사용자 요청 2026-12-18 — 키움 해외 거래내역 「그날 매수 한 줄」): 그날 이 종목·구분의 기록이 사진 매매 한 줄뿐이고
+    // 이번 사진도 한 줄이면 → 같으면 dup · 수량이나 단가가 다르면 그 줄을 이번 사진 값으로 바꾼다(더하지 않음).
+    // 여러 줄인 날(나눠 올린 사진 — leftParts)·손으로 적은 매매·예전 보유 기록(snapshot.trades)이 있는 날은 아래 예전 규칙 그대로.
+    const mine = log0.filter(e => e.d === g.date && e.k === r.k && e.side === g.side);
+    const linesOf = (q: unknown, pr: unknown, parts: unknown): any[] => (Array.isArray(parts) && parts.length ? parts : [[q, pr]]);
+    if (mine.length === 1 && recs.length === 1 && mine[0].src === 'photo'
+      && linesOf(mine[0].qty, mine[0].price, mine[0].parts).length === 1 && linesOf(g.qty, g.price, g.parts).length === 1) {
+      const o = mine[0], oq = num(o.qty), op = num(o.price);
+      const sameP = !(g.price > 0) || (op > 0 && Math.abs(op - g.price) <= Math.max(op, g.price) * 1e-6);
+      if (r15(oq) === r15(g.qty) && sameP) { r.status = 'dup'; return r; }
+      if (g.side === 'buy' && !(g.price > 0)) { r.status = 'noprice'; return r; }
+      r.fixed = { qty: oq, price: op };
+      fixOf.set(r, o);
+      return r;
+    }
     if (recs.some((t: any) => r15(num(t.qty)) === r15(g.qty))) { r.status = 'dup'; return r; }
     // 줄마다 남긴 매매(parts)가 있으면 — 이미 적은 줄은 빼고 남은 줄만(겹쳐 찍은 사진을 나눠 올린 때).
     const done = recs.flatMap((t: any) => (Array.isArray(t.parts) ? t.parts : []));
@@ -334,8 +351,10 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
   }
   const at = new Date().toISOString();
   const add: TradeLogEntry[] = [];
+  const drop = new Set<TradeLogEntry>();
   for (const r of results) {
     if (r.status !== 'ok') continue;
+    if (fixOf.has(r)) drop.add(fixOf.get(r)!);
     add.push({
       id: generateId(), d: r.date, k: r.k, code: codeOf.get(r) || '', name: r.itemName || r.name || '', side: r.side,
       qty: r15(r.qty), price: r.price > 0 ? r15(r.price) : 0, src: 'photo',
@@ -343,7 +362,7 @@ export function runTradePhoto(p0: any, groups: TradeGroup[], opts: { accountType
     });
   }
   const applied = add.length;
-  const next = applied > 0 ? { ...p0, tradeLog: [...(Array.isArray(p0?.tradeLog) ? p0.tradeLog : []), ...add].slice(-MAX_TRADE_LOG) } : p0;
+  const next = applied > 0 ? { ...p0, tradeLog: [...(Array.isArray(p0?.tradeLog) ? p0.tradeLog : []).filter((e: any) => !drop.has(e)), ...add].slice(-MAX_TRADE_LOG) } : p0;
   return { next, results, live: [], cash: null, applied, moved: [] };
 }
 

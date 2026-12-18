@@ -202,6 +202,7 @@ export default function PhotoExtraResult({ ex, phase, usd = false, onPickDiv, on
                 {Array.isArray(r.parts) && r.parts.length > 1 && <span className="text-gray-500 whitespace-nowrap">{r.parts.map(x => qty(x[0])).join('·')}</span>}
                 {r.price > 0 && <span className="text-gray-400 whitespace-nowrap">{money(r.price)}</span>}
                 {r.already > 0 && <span className="text-gray-500 whitespace-nowrap">이미 기록한 줄 {r.already}개 뺌</span>}
+                {r.fixed && <span className="text-gray-500 whitespace-nowrap">고침 ← {qty(r.fixed.qty)}주{r.fixed.price > 0 ? ` ${money(r.fixed.price)}` : ''}</span>}
                 <span className={`ml-auto whitespace-nowrap ${r.status === 'ok' ? 'text-emerald-400' : 'text-amber-300/90'}`}>{TRADE_STATUS_TEXT[r.status] || r.status}</span>
                 {r.status === 'check' && r.why && <span className="basis-full text-[11.5px] text-amber-200/80 break-keep">{r.why}</span>}
                 {r.status === 'oldmix' && r.gap && !undone && (
