@@ -359,6 +359,21 @@ if (W) {
     && mk3[1].side === 's' && near(mk3[1].qty, 2) && near(mk3[1].px, 55) && PF3.portfolio[0].quantity === 10);
   const PF4 = { ...PF3, tradeLog: [...PF3.tradeLog, { id: 'c', d: '2026-11-21', k: 'stock|c:GPIQ', side: 'buy', qty: 1, price: 50, del: 1 }] };
   ok('#MT61 지운 매매 기록(del)은 깃발에 없음', W.tradeMarksFor(W.buildTradeMarks([PF4]), 'GPIQ', 'us').length === 2);
+  // 사용자 신고 2026-12-18 — 매매 뒤 보유 5,471주 ≠ 실제 2,813주(보유 기록 매매 2,643주 + 수량 변화 짐작 15주가 사진 매매와 겹침)
+  const PF5 = { name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 2813, investAmountUsd: 140000 }],
+    holdingSnapshots: [
+      { date: '2026-11-06', items: [{ type: 'stock', code: 'GPIQ', quantity: 2648, investAmountUsd: 132400 }] },
+      { date: '2026-11-10', items: [{ type: 'stock', code: 'GPIQ', quantity: 2798, investAmountUsd: 140000 }], trades: [{ k: 'stock|c:GPIQ', side: 'buy', qty: 2643, price: 51.38 }] },
+      { date: '2026-11-18', kind: 'auto', items: [{ type: 'stock', code: 'GPIQ', quantity: 2813, investAmountUsd: 140771 }] }],
+    tradeLog: [{ id: 'a', d: '2026-11-09', k: 'stock|c:GPIQ', side: 'buy', qty: 150, price: 51.86, src: 'photo' }, { id: 'b', d: '2026-11-19', k: 'stock|c:GPIQ', side: 'buy', qty: 15, price: 51.42, src: 'photo' }] };
+  const mk5 = W.tradeMarksFor(W.buildTradeMarks([PF5]), 'GPIQ', 'us');
+  ok('#MT63 사진 매매 기간(11/09~11/19)은 사진 기록만 — 보유 기록 매매 2,643주·수량 변화 짐작 없음', mk5.length === 2 && mk5.every((m) => !m.est) && near(mk5[0].qty, 150) && near(mk5[1].qty, 15));
+  const st5 = M.markLedgerStart(PF5, 'GPIQ', mk5);
+  const v5 = M.mobileTradeView(null, mk5, 51.81, null, st5);
+  const last5 = [...v5.rows].sort((a, b) => b.d.localeCompare(a.d))[0];
+  ok('#MT64 매매 뒤 보유는 실제 계좌 수량에 맞춤 — 첫 보유 = 2,813 − 165 = 2,648 · 마지막 2,813주 · 계좌 수량 그대로', near(st5.qty, 2648) && near(last5.qtyAfter, 2813) && PF5.portfolio[0].quantity === 2813);
+  const over = M.markLedgerStart({ ...PF5, portfolio: [{ type: 'stock', code: 'GPIQ', quantity: 100, investAmountUsd: 5000 }] }, 'GPIQ', mk5);
+  ok('#MT65 순매수가 실제 수량보다 많으면 0에서 시작 · 남는 수량 gap', over.qty === 0 && near(over.gap, 65));
 }
 ok('#MT62 「매매내역」 맨 위 = 지난 보유 기록 바로잡기 카드(PhotoTradeFixCard — 누를 때만 onPatch) · App onPatchAcct = 그 계좌만',
   /^import PhotoTradeFixCard from '\.\/PhotoTradeFixCard';$/m.test(read('src/components/MobileAcctTrades.tsx'))
