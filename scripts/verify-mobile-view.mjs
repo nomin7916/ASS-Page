@@ -665,10 +665,21 @@ if (M) {
     /useState\(\(\) => !\(compact \|\| \(isPage &&/.test(wl) && /useEffect\(\(\) => \{ if \(compact\) setSidebarOpen\(false\); \}, \[compact\]\);/.test(wl)
     && /\) : !compact && \(\s*\/\* 접힌 사이드바/.test(wl));
   ok('#WL3 그룹 = 위쪽 칩 줄(고르기) + 연필 = 그룹 목록 화면 가득(고르면 닫힘) · 그 동안 종목 칸은 숨김',
-    /\{compact && !sidebarOpen && shownGroups\.length > 0 && \(\s*<div data-watch-chips[\s\S]{0,900}?onClick=\{\(\) => setActiveGroupId\(g\.id\)\}[\s\S]{0,900}?onClick=\{\(\) => setSidebarOpen\(true\)\}/.test(wl)
+    /\{compact && !sidebarOpen && shownGroups\.length > 0 && \(\(\) => \{[\s\S]{0,1200}?<div data-watch-chips[\s\S]{0,1200}?onClick=\{\(\) => setActiveGroupId\(g\.id\)\}/.test(wl)
+    && /onClick=\{\(\) => \{ setGroupSheet\(false\); setSidebarOpen\(true\); \}\}/.test(wl)
     && /\$\{compact \? '!w-full' : ''\}`\} style=\{\{ width: SIDEBAR_W \}\}/.test(wl)
     && /onClick=\{\(\) => \{ setActiveGroupId\(g\.id\); if \(compact\) setSidebarOpen\(false\); \}\}/.test(wl)
     && /\$\{compact && sidebarOpen \? 'hidden' : ''\}/.test(wl));
+  ok('#WL12 시안 A(2026-12-19) — 칩 줄 = 그룹 순서 맨 앞 CHIP_PIN개(보는 그룹이 밖이면 맨 앞에 더함) + 자리 고정 「전체 N」 → 판(찾기 · 위 줄 · 모든 그룹 · 편집) · 고르면 닫힘',
+    /const CHIP_PIN = 4;/.test(wl)
+    && /const head = shownGroups\.slice\(0, CHIP_PIN\);/.test(wl)
+    && /activeGroup && !head\.some\(\(g\) => g\.id === activeGroup\.id\) \? \[activeGroup, \.\.\.head\] : head/.test(wl)
+    && /data-watch-all[\s\S]{0,120}?setGroupSheet\(true\)/.test(wl)
+    && /전체 \{shownGroups\.length\}/.test(wl)
+    && /\{compact && !sidebarOpen && groupSheet && \(\(\) => \{/.test(wl)
+    && /const pick = \(g\) => \{ setActiveGroupId\(g\.id\); setGroupSheet\(false\); \};/.test(wl)
+    && /aria-label="그룹 이름 찾기"[\s\S]{0,200}?text-base/.test(wl)
+    && /shownGroups\.slice\(CHIP_PIN\)\.map\(chip\)/.test(wl));
   ok('#WL4 휴대폰 줄 = 첫 줄 종목명 전체 폭 · 둘째 줄 미니차트(72) · 현재가·기준가 · 등락율 칸 — 값은 PC와 같은 v(viewByCode)·q·hold',
     !!row && /flex-1 min-w-0 truncate text-left text-\[15px\]/.test(row) && /<Sparkline points=\{v\.points \|\| \[\]\} rate=\{v\.rate\} avgs=\{holdAvgs\(hold\)\} marks=\{tm\} width=\{72\} height=\{26\} \/>/.test(row)
     && /formatChangeRate\(v\.rate\)/.test(row) && /fmtPrice\(s\.market, v\.base\.price\)/.test(row) && /onClick=\{\(\) => viewStock\(s, q\)\}/.test(row)

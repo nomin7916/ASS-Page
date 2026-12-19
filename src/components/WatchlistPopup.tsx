@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { X, Star, Plus, Pencil, Trash2, Check, RefreshCw, Clock, GripVertical, PanelLeft, PanelLeftClose, ExternalLink, Calendar, ChevronLeft, ChevronRight, Wallet } from 'lucide-react';
+import { X, Star, Plus, Pencil, Trash2, Check, RefreshCw, Clock, GripVertical, PanelLeft, PanelLeftClose, ExternalLink, Calendar, ChevronLeft, ChevronRight, ChevronDown, Search, Wallet } from 'lucide-react';
 import CustomDatePicker from './CustomDatePicker';
 import { generateId, formatNumber, formatChangeRate } from '../utils';
 import { detectMarket, fetchWatchQuote, fetchWatchDaily, fetchWatchIntraday, fetchWatchDividend, fmtWatchPrice } from '../watchlistQuote';
@@ -54,6 +54,7 @@ const RECENT_NAME = '최근조회';
 const RECENT_CAP = 20;            // 최근조회 보관 개수
 const HOLD_ID = WATCH_HOLD_ID;    // 자동 '보유종목' 가상 그룹의 예약 id(저장하지 않는다 — 정본은 portfolios)
 const HOLD_NAME = '보유종목';
+const CHIP_PIN = 4;              // 휴대폰 칩 줄에 늘 보이는 그룹 수(그룹 순서 맨 앞 — 시안 A 2026-12-19)
 const MAX_GROUPS = 30;           // 수동 그룹 소프트 상한(최근조회 제외)
 const MAX_STOCKS = 100;          // 그룹당 종목 소프트 상한
 
@@ -196,6 +197,8 @@ export default function WatchlistPopup({
 
   // 그룹 관리 로컬 상태
   const [activeGroupId, setActiveGroupId] = useState(null);
+  const [groupSheet, setGroupSheet] = useState(false);   // 휴대폰 「전체」 판(시안 A)
+  const [groupQuery, setGroupQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [hlListOpen, setHlListOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -1085,32 +1088,107 @@ export default function WatchlistPopup({
              되돌리지 말 것(사용자 요청 2026-09).
           휴대폰 화면(compact)만 예외 — 위쪽 칩 줄로 그룹을 고르고, 이름 바꾸기·지우기·순서·추가는 연필 단추로 연
           그룹 목록(같은 aside를 화면 가득)에서 한다(사용자 확정 2026-12-16 시안 B). */}
-      {compact && !sidebarOpen && shownGroups.length > 0 && (
-        <div data-watch-chips className="flex items-center gap-1.5 px-3 pt-2.5 pb-1 overflow-x-auto shrink-0">
-          {shownGroups.map((g) => {
-            const on = activeGroup?.id === g.id;
-            return (
+      {compact && !sidebarOpen && shownGroups.length > 0 && (() => {
+        // 휴대폰 그룹 고르기(사용자 확정 2026-12-19 시안 A): 칩 줄 = 그룹 순서 맨 앞 CHIP_PIN개(보고 있는 그룹이 그 밖이면 맨 앞에 더함)
+        // + 넘겨도 자리가 그대로인 「전체 N」 → 아래에서 올라오는 판(찾기 · 위 줄 · 모든 그룹 · 편집). 그룹이 늘어도 옆으로 여러 번 넘기지 않는다.
+        const head = shownGroups.slice(0, CHIP_PIN);
+        const chips = activeGroup && !head.some((g) => g.id === activeGroup.id) ? [activeGroup, ...head] : head;
+        return (
+          <div data-watch-chips className="flex items-center gap-1.5 pl-3 pt-2.5 pb-1 shrink-0">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {chips.map((g) => {
+                const on = activeGroup?.id === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => setActiveGroupId(g.id)}
+                    className={`shrink-0 h-8 px-3.5 rounded-full text-[13px] border whitespace-nowrap transition-colors ${
+                      on ? 'bg-gray-100 border-gray-100 text-gray-900 font-semibold' : 'border-gray-700 text-gray-300'
+                    }`}
+                  >
+                    {g.name}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              data-watch-all
+              onClick={() => { setGroupQuery(''); setGroupSheet(true); }}
+              aria-haspopup="dialog"
+              className="shrink-0 mr-3 h-8 pl-3.5 pr-2.5 rounded-full border border-amber-700 bg-amber-950/60 text-amber-300 text-[13px] font-semibold flex items-center gap-0.5"
+            >
+              전체 {shownGroups.length}
+              <ChevronDown size={14} />
+            </button>
+          </div>
+        );
+      })()}
+      {compact && !sidebarOpen && groupSheet && (() => {
+        const q = groupQuery.trim().toLowerCase();
+        const pick = (g) => { setActiveGroupId(g.id); setGroupSheet(false); };
+        const chip = (g) => {
+          const on = activeGroup?.id === g.id;
+          return (
+            <button
+              key={g.id}
+              onClick={() => pick(g)}
+              className={`h-9 px-3.5 rounded-full text-[13.5px] border whitespace-nowrap transition-colors ${
+                on ? 'bg-gray-100 border-gray-100 text-gray-900 font-semibold' : 'border-gray-700 text-gray-200'
+              }`}
+            >
+              {g.name}
+            </button>
+          );
+        };
+        const found = q ? shownGroups.filter((g) => String(g.name || '').toLowerCase().includes(q)) : null;
+        return (
+          <div data-watch-sheet className="absolute inset-0 z-20 flex flex-col justify-end" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setGroupSheet(false); } }}>
+            <button aria-label="닫기" className="absolute inset-0 bg-black/60" onClick={() => setGroupSheet(false)} />
+            <div role="dialog" aria-label="관심 그룹" className="relative max-h-[85%] flex flex-col bg-gray-900 rounded-t-2xl px-4 pt-2.5 pb-6 gap-3">
+              <div className="w-10 h-1.5 rounded-full bg-gray-600 self-center" />
+              <div className="flex items-center justify-between">
+                <span className="text-base font-semibold text-gray-100">관심 그룹 {shownGroups.length}</span>
+                <button onClick={() => setGroupSheet(false)} className="h-9 px-3 text-sm text-gray-400">닫기</button>
+              </div>
+              <label className="flex items-center gap-2 h-11 px-3 rounded-lg bg-gray-800 text-gray-400">
+                <Search size={16} />
+                <input
+                  value={groupQuery}
+                  onChange={(e) => setGroupQuery(e.target.value)}
+                  placeholder="그룹 이름 찾기"
+                  aria-label="그룹 이름 찾기"
+                  className="flex-1 min-w-0 bg-transparent text-base text-gray-100 outline-none placeholder:text-gray-500"
+                />
+              </label>
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3" style={{ touchAction: 'auto' }}>
+                {found ? (
+                  found.length
+                    ? <div className="flex flex-wrap gap-2">{found.map(chip)}</div>
+                    : <div className="py-6 text-center text-sm text-gray-500">찾는 그룹 없음</div>
+                ) : (
+                  <>
+                    <div className="text-xs font-semibold text-gray-400">위 줄</div>
+                    <div className="flex flex-wrap gap-2">{shownGroups.slice(0, CHIP_PIN).map(chip)}</div>
+                    {shownGroups.length > CHIP_PIN && (
+                      <>
+                        <div className="text-xs font-semibold text-gray-400">모든 그룹</div>
+                        <div className="flex flex-wrap gap-2">{shownGroups.slice(CHIP_PIN).map(chip)}</div>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
               <button
-                key={g.id}
-                onClick={() => setActiveGroupId(g.id)}
-                className={`shrink-0 h-8 px-3.5 rounded-full text-[13px] border whitespace-nowrap transition-colors ${
-                  on ? 'bg-gray-100 border-gray-100 text-gray-900 font-semibold' : 'border-gray-700 text-gray-300'
-                }`}
+                onClick={() => { setGroupSheet(false); setSidebarOpen(true); }}
+                className="h-11 rounded-lg border border-dashed border-gray-600 text-sm text-gray-300 flex items-center justify-center gap-1.5"
               >
-                {g.name}
+                <Pencil size={14} />
+                그룹 편집 · 순서
               </button>
-            );
-          })}
-          <button
-            onClick={() => setSidebarOpen(true)}
-            title="그룹 관리"
-            aria-label="그룹 관리"
-            className="shrink-0 h-8 w-8 rounded-full border border-gray-700 text-gray-400 flex items-center justify-center"
-          >
-            <Pencil size={13} />
-          </button>
-        </div>
-      )}
+            </div>
+          </div>
+        );
+      })()}
       <div className="flex-1 flex min-h-0">
         {sidebarOpen ? (
         <aside className={`shrink-0 flex flex-col border-r border-gray-800/70 bg-gray-900/30 ${compact ? '!w-full' : ''}`} style={{ width: SIDEBAR_W }}>
