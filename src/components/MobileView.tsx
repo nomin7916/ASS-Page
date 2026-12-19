@@ -495,7 +495,7 @@ export default function MobileView({
   return (
     <div
       className="mobile-view-root"
-      style={{ position: 'fixed', inset: 0, zIndex: MOBILE_Z, display: 'flex', justifyContent: 'center', background: C.bg, color: C.text, fontFamily: FONT, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.2px', WebkitFontSmoothing: 'antialiased', colorScheme: C.scheme, fontSize: 14 }}
+      style={{ position: 'fixed', inset: 0, zIndex: MOBILE_Z, paddingTop: 'env(safe-area-inset-top, 0px)', paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)', display: 'flex', justifyContent: 'center', background: C.bg, color: C.text, fontFamily: FONT, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.2px', WebkitFontSmoothing: 'antialiased', colorScheme: C.scheme, fontSize: 14 }}
     >
       <input ref={fileRef} type="file" accept={PASTE_PHOTO_ACCEPT} multiple onChange={onFilesPicked} tabIndex={-1} aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} />
       <div style={{ position: 'relative', width: '100%', maxWidth: MOBILE_COL_MAX, minWidth: 0, display: 'flex', flexDirection: 'column', boxShadow: `0 0 0 1px ${C.line}` }}>
@@ -883,7 +883,7 @@ export default function MobileView({
         )}
       </div>
       {wch && typeof document !== 'undefined' && createPortal(
-        <div data-watch-chart style={{ position: 'fixed', inset: 0, zIndex: WATCH_CHART_Z, display: 'flex', justifyContent: 'center', background: C.bg, color: C.text, fontFamily: FONT, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.2px', WebkitFontSmoothing: 'antialiased', colorScheme: C.scheme, fontSize: 14 }}>
+        <div data-watch-chart style={{ position: 'fixed', inset: 0, zIndex: WATCH_CHART_Z, paddingTop: 'env(safe-area-inset-top, 0px)', paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)', display: 'flex', justifyContent: 'center', background: C.bg, color: C.text, fontFamily: FONT, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.2px', WebkitFontSmoothing: 'antialiased', colorScheme: C.scheme, fontSize: 14 }}>
           <div style={{ position: 'relative', width: '100%', maxWidth: MOBILE_COL_MAX, minWidth: 0 }}>
             <ErrorBoundary label="종목 차트">
               <MobileStockChart key={`${wch.market}:${wch.code}`} code={wch.code} name={wch.name} market={wch.market} avg={holdingAvg(wchHold)?.avg || 0} price={wch.price} chg={wch.chg}

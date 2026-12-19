@@ -736,5 +736,14 @@ if (M && M.normalizeMobileCmp) {
   ok('#CM2 깨진 값 = 처음 값 · 칸 이름', JSON.stringify(normalizeMobileCmp('x')) === JSON.stringify(MOBILE_CMP_DEFAULT) && MOBILE_CMP_KEY === 'assPage:mobileChartCmp:v1');
 }
 
+{
+  // 아이폰 홈 화면 앱(black-translucent)은 화면이 시계 줄 밑까지 올라간다 — 위 칸(‹ 돌아가기)이 가려져 돌아갈 수 없던 것(사용자 신고 2026-12-19)
+  const html = read('index.html').replace(/\r\n/g, '\n'), mvS = read('src/components/MobileView.tsx').replace(/\r\n/g, '\n'), wlS = read('src/components/WatchlistPopup.tsx').replace(/\r\n/g, '\n');
+  const safe = /paddingTop: 'env\(safe-area-inset-top, 0px\)'/;
+  ok('#SA1 viewport-fit=cover(안전 여백 값이 0이 아니게)', /viewport-fit=cover/.test(html) && /black-translucent/.test(html));
+  ok('#SA2 휴대폰 덮개·관심종목 차트·관심종목 화면 = 위 안전 여백(시계 줄 밑으로 위 칸이 숨지 않게)',
+    safe.test((mvS.match(/zIndex: MOBILE_Z, [^\n]*/) || [''])[0]) && safe.test((mvS.match(/zIndex: WATCH_CHART_Z, [^\n]*/) || [''])[0]) && safe.test((wlS.match(/\? \{ position: 'fixed', inset: 0[^\n]*/) || [''])[0]));
+}
+
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

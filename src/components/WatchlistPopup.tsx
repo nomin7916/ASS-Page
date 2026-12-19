@@ -1024,7 +1024,7 @@ export default function WatchlistPopup({
     <div
       ref={rootRef}
       style={isPage
-        ? { position: 'fixed', inset: 0 }
+        ? { position: 'fixed', inset: 0, paddingTop: 'env(safe-area-inset-top, 0px)', paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)' }
         : (dispH != null
           ? { width: '100%', height: dispH, maxHeight: 'calc(100vh - 10px)' }
           : { width: '100%', maxHeight: '82vh' })}
