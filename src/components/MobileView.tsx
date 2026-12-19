@@ -10,7 +10,7 @@ import { platformOf } from '../brokerApps';
 import {
   MOBILE_THEMES, MOBILE_THEME_OPTIONS, MOBILE_HTML_CLASS, MOBILE_Z, MOBILE_COL_MAX, MASK,
   badgeOf, fmtWon, fmtSigned, fmtPct, fmtUsd, fmtQty, toneOf,
-  mobileAccountList, mobileHoldingRows, holdingAccountNames, mobileMergedHoldings, todayOf, shortDate,
+  mobileAccountList, mobileHoldingRows, holdingAccountNames, holdingQuotes, mobileMergedHoldings, todayOf, shortDate,
   mobileRebalRows, rebalModeLabel, swipeDeletable, swipeSettle, SWIPE_DEL_W,
 } from '../mobileView';
 import { rebalCashSummary } from '../rebalPreview';
@@ -352,6 +352,12 @@ export default function MobileView({
     if (r.usd) return 'us';
     return detectMarket(r.code) === 'kr' ? 'kr' : '';
   };
+  // 대시보드 보유종목 줄의 시장 — 주식 행(holdingQuotes)만 · 해외 계좌 = us · 국내 코드만 kr
+  const holdMarketOf = (h) => {
+    if (!h || !h.stock || !h.code) return '';
+    if (h.usd) return 'us';
+    return detectMarket(h.code) === 'kr' ? 'kr' : '';
+  };
   const W = (n) => (hideAmounts ? MASK : fmtWon(n));
   const S = (n) => (hideAmounts ? MASK : fmtSigned(n));
   const Q = (n) => (hideAmounts ? '••••' : fmtQty(n));
@@ -374,8 +380,8 @@ export default function MobileView({
   }, [sharedFiles]);
   const today = todayOf(intMonthlyHistory && intMonthlyHistory[0]);
   const merged = useMemo(() => (tab === 'holdings' && showDashboard
-    ? mobileMergedHoldings(intHoldingsDonutData, holdingAccountNames(portfolios, activePortfolioId, activeTitle))
-    : []), [tab, showDashboard, intHoldingsDonutData, portfolios, activePortfolioId, activeTitle]);
+    ? mobileMergedHoldings(intHoldingsDonutData, holdingAccountNames(portfolios, activePortfolioId, activeTitle), holdingQuotes(portfolios, activePortfolioId, activeTotals?.calcPortfolio))
+    : []), [tab, showDashboard, intHoldingsDonutData, portfolios, activePortfolioId, activeTitle, activeTotals]);
   const detail = useMemo(() => (showDashboard ? null : mobileHoldingRows(activeTotals?.calcPortfolio, activeAccountType)), [showDashboard, activeTotals, activeAccountType]);
   // 예수금 글 — 해외 계좌(달러 기준 투자)는 달러 예수금을 달러 그대로 · 원화 예수금은 있을 때만 따로(사용자 확정 2026-12-04:
   //   「둘 다 원화 환산으로 하지 않고 구분해서 — 계좌에서 표시되는 대로」 · 원화로 바꿔 더한 합계는 나중에 고를 일). 그 밖의 계좌는 원화 한 줄.
@@ -384,7 +390,21 @@ export default function MobileView({
     : [['예수금', '원화', W(detail.depositEval)]];
   // 차트 화면의 종목 = 지금 잔고 줄(시세가 바뀌면 현재가·등락률도 따라감) · 줄이 없어지면 닫힘.
   const chartRow = chartId && !showDashboard ? ((detail?.rows || []).find(r => r.id === chartId && chartMarketOf(r)) || null) : null;
-  useEffect(() => { if (chartId && !chartRow) closeChart(); }, [chartId, chartRow]);
+  // 대시보드 「보유종목」 줄의 「차트」(사용자 요청 2026-12-19) — chartId 'h:<이름>' · 내 보유·평균단가·매매 = 관심종목 차트와 같은 모든 계좌 값(watchHoldings·watchTrades)
+  const dashChart = chartId && showDashboard ? (merged.find(h => `h:${h.name}` === chartId && holdMarketOf(h)) || null) : null;
+  const dashMarket = dashChart ? holdMarketOf(dashChart) : '';
+  const dashHold = useMemo(() => (dashChart ? holdingsFor(watchHoldings, dashChart.code, dashMarket) : []), [dashChart, dashMarket, watchHoldings]);
+  const dashAccts = useMemo(() => {
+    if (!dashChart) return [];
+    const set = new Set(dashHold.map((h) => h.acct));
+    for (const m of tradeMarksFor(watchTrades, dashChart.code, dashMarket)) set.add(m.acct);
+    return [...set];
+  }, [dashChart, dashMarket, dashHold, watchTrades]);
+  const dashAcct = useMemo(() => {
+    if (dashAccts.length !== 1) return null;
+    return (portfolios || []).find((p) => p && !p.deletedAt && (typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : '계좌') === dashAccts[0]) || null;
+  }, [dashAccts, portfolios]);
+  useEffect(() => { if (chartId && !chartRow && !dashChart) closeChart(); }, [chartId, chartRow, dashChart]);
   const chartAcct = chartRow ? ((portfolios || []).find((p) => p && p.id === activePortfolioId) || null) : null;   // 매매 내역 = 이 계좌 과표 계산기
   const activeSummary = (portfolioSummaries || []).find(s => s.id === activePortfolioId) || null;
   const activeEval = activeSummary ? activeSummary.currentEval : (activeTotals?.totalEval || 0);
@@ -598,18 +618,41 @@ export default function MobileView({
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 4 }}>
                 {merged.length === 0 && <div style={{ padding: '28px 20px', textAlign: 'center', color: C.sub }}>보유 종목이 없습니다</div>}
-                {merged.map(h => (
-                  <div key={h.name} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 20px', minHeight: 66, boxSizing: 'border-box' }}>
-                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <span style={{ fontSize: 16, fontWeight: 600, ...ELLIPSIS }}>{h.name}</span>
-                      {h.accounts && <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{h.accounts}</span>}
-                    </span>
-                    <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
-                      <span style={{ fontSize: 16, fontWeight: 600 }}>{W(h.evalAmount)}원</span>
-                      <span style={{ fontSize: 13, color: toneColor(h.profit) }}>{S(h.profit)}원 ({fmtPct(h.rate)}%)</span>
-                    </span>
-                  </div>
-                ))}
+                {merged.map(h => {
+                  const hk = `h:${h.name}`;
+                  const open = openRow === hk;
+                  return (
+                    <div key={h.name} data-merged-row={h.name}>
+                      <button type="button" aria-expanded={open} onClick={() => setOpenRow(open ? '' : hk)}
+                        style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 20px', minHeight: 66, boxSizing: 'border-box', background: open ? C.head : 'transparent', color: C.text, textAlign: 'left' }}>
+                        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          <span style={{ fontSize: 16, fontWeight: 600, ...ELLIPSIS }}>{h.name}</span>
+                          {h.accounts && <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>{h.accounts}</span>}
+                        </span>
+                        <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+                          <span style={{ fontSize: 16, fontWeight: 600 }}>{W(h.evalAmount)}원</span>
+                          <span style={{ fontSize: 13, color: toneColor(h.profit) }}>{S(h.profit)}원 ({fmtPct(h.rate)}%)</span>
+                        </span>
+                      </button>
+                      {open && (
+                        <div data-merged-open={h.name} style={{ padding: '4px 20px 14px', background: C.head, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5 }}>
+                          <span style={{ fontSize: 15, fontWeight: 600 }}>{h.name}</span>
+                          {h.code && <span style={{ color: C.sub }}>종목코드 {h.code}</span>}
+                          <span style={{ color: C.sub }}>평가금액 {W(h.evalAmount)}원 · 매입금액 {W(h.cost)}원</span>
+                          <span style={{ color: C.sub }}>평가손익 <span style={{ color: toneColor(h.profit) }}>{S(h.profit)}원</span> · 수익률 <span style={{ color: toneColor(h.rate) }}>{fmtPct(h.rate)}%</span></span>
+                          {h.changeRate != null && (
+                            <span style={{ color: C.sub }}>전일대비 <span style={{ color: toneColor(h.changeRate) }}>{fmtPct(h.changeRate)}%</span> · 오늘 손익 <span style={{ color: toneColor(h.today) }}>{S(h.today)}원</span></span>
+                          )}
+                          {holdMarketOf(h) && (
+                            <button type="button" onClick={() => openChart(hk)} style={{ ...RESET, marginTop: 4, height: 42, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, border: `1px solid ${C.line2}`, background: C.bg, color: C.text, fontSize: 14.5, fontWeight: 600 }}>
+                              <CandlestickChart size={18} aria-hidden="true" />차트
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '13px 20px', borderTop: `1px solid ${C.line}` }}>
                   <span style={{ flex: 1, fontSize: 15, color: C.sub }}>예수금 합계</span>
                   <span style={{ fontSize: 16, fontWeight: 600 }}>{W(intTotals?.totalDeposit || 0)}원</span>
@@ -855,6 +898,13 @@ export default function MobileView({
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
           trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} />
+      )}
+      {dashChart && (
+        <ErrorBoundary label="종목 차트">
+          <MobileStockChart key={`${dashMarket}:${dashChart.code}`} code={dashChart.code} name={dashChart.name} market={dashMarket} avg={holdingAvg(dashHold)?.avg || 0}
+            price={dashChart.price} chg={dashChart.changeRate} trades={watchTrades} C={C} onClose={closeChart} acct={dashAcct} hideAmounts={hideAmounts} backRef={chartBackRef}
+            sub={`${dashChart.code} · ${dashMarket === 'us' ? '해외' : '국내'}`} hold={dashHold} multiAcct={dashAccts.length > 1} noTrade={dashAccts.length > 1} />
+        </ErrorBoundary>
       )}
       {div && acctView === 'div' && canAcctDiv && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.bg, color: C.text, overflowY: 'auto' }}>

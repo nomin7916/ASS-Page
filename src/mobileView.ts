@@ -472,15 +472,42 @@ export function holdingAccountNames(portfolios: any[], activeId: string, activeT
   return out;
 }
 
-export function mobileMergedHoldings(donut: any[], names: Record<string, string[]>) {
+// 대시보드 「보유종목」 줄을 펼친 칸(사용자 요청 2026-12-19 — 계좌 잔고 줄처럼 종목코드·전일대비·오늘 손익·차트):
+//   줄 열쇠(이름 — intHoldingsDonutData와 같은 열쇠)마다 주식 행의 코드·등락률·현재가·해외 여부. 지금 보는 계좌는 화면의 행(activeItems — 시세가 가장 새것).
+//   금현물·코인·간편·마통 계좌와 펀드·예적금·현금·예수금 행은 넣지 않는다(차트가 없는 줄).
+export function holdingQuotes(portfolios: any[], activeId: string, activeItems?: any[]): Record<string, { code: string; chg: number | null; price: number; usd: boolean }> {
+  const out: Record<string, { code: string; chg: number | null; price: number; usd: boolean }> = {};
+  (portfolios || []).forEach(p => {
+    if (!p || p.isTest || p.deletedAt) return;
+    const t = p.accountType;
+    if (t === 'simple' || t === 'matong' || t === 'gold' || t === 'crypto') return;
+    const items = p.id === activeId && Array.isArray(activeItems) ? activeItems : (p.portfolio || []);
+    items.forEach((it: any) => {
+      if (!it || it.type === 'deposit' || it.type === 'fund' || it.type === 'savings' || it.isManualCash || !it.code) return;
+      const key = String(it.name || it.code);
+      const c = it.changeRate;
+      const chg = c !== '' && c != null && Number.isFinite(Number(c)) ? Number(c) : null;
+      const prev = out[key];
+      if (prev && (prev.chg != null || chg == null)) return;
+      out[key] = { code: String(it.code), chg, price: num(it.currentPrice), usd: t === 'overseas' };
+    });
+  });
+  return out;
+}
+
+export function mobileMergedHoldings(donut: any[], names: Record<string, string[]>, quotes: Record<string, any> = {}) {
   return (donut || [])
     .filter(x => x && x.category !== '예수금' && num(x.value) > 0)
     .map(x => {
       const evalAmount = num(x.value);
       const cost = num(x.cost);
+      const q = quotes[x.name] || null;
+      const chg = q && q.chg != null && q.chg > -100 ? q.chg : null;
       return {
-        name: String(x.name), evalAmount, profit: evalAmount - cost, rate: cost > 0 ? (evalAmount - cost) / cost * 100 : 0,
+        name: String(x.name), evalAmount, cost, profit: evalAmount - cost, rate: cost > 0 ? (evalAmount - cost) / cost * 100 : 0,
         accounts: (names[x.name] || []).join(' · '),
+        code: q ? q.code : String(x.code || ''), changeRate: chg, today: chg != null ? evalAmount * chg / (100 + chg) : 0,
+        price: q ? q.price : 0, usd: !!(q && q.usd), stock: !!q,
       };
     });
 }

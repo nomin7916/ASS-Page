@@ -163,6 +163,19 @@ if (M) {
   ], names);
   ok('#M4 예수금 묶음은 종목 목록에서 빼고 맨 아래 합계 줄로', merged.length === 1 && merged[0].name === 'KODEX 200');
   ok('#M5 수익·수익률 = 평가 − 원가', merged[0].profit === 200 && Math.abs(merged[0].rate - 20) < 1e-9 && merged[0].accounts === '퇴직 · ISA 새 이름');
+  // 보유종목 줄 펼친 칸(사용자 요청 2026-12-19 — 계좌 잔고 줄처럼 종목코드·전일대비·오늘 손익·차트)
+  const qp = [
+    { id: 'o', name: '해외', accountType: 'overseas', portfolio: [{ type: 'stock', name: 'GPIQ 이름', code: 'GPIQ', changeRate: 1.33, currentPrice: 52.5 }] },
+    { id: 'k', name: 'ISA', accountType: 'isa', portfolio: [{ type: 'stock', name: 'KODEX 200', code: '069500', changeRate: '' }, { type: 'fund', name: '펀드A', code: 'F1', changeRate: 2 }] },
+    { id: 'g', name: '금', accountType: 'gold', portfolio: [{ type: 'stock', name: '금', code: 'M04020000', changeRate: 1 }] },
+    { id: 'c', name: '코인', accountType: 'crypto', portfolio: [{ type: 'stock', name: 'BTC', code: 'KRW-BTC', changeRate: 1 }] },
+  ];
+  const quotes = M.holdingQuotes(qp, 'k', [{ type: 'stock', name: 'KODEX 200', code: '069500', changeRate: -0.5, currentPrice: 40000 }]);
+  ok('#M7 줄마다 코드·등락률·현재가 · 지금 계좌는 화면 행(시세가 가장 새것) · 해외는 us 표시', quotes['GPIQ 이름'].usd && quotes['GPIQ 이름'].chg === 1.33 && quotes['KODEX 200'].chg === -0.5 && quotes['KODEX 200'].price === 40000 && !quotes['KODEX 200'].usd);
+  ok('#M8 펀드·금현물·코인은 차트 줄이 아니다', !quotes['펀드A'] && !quotes['금'] && !quotes['BTC']);
+  const mq = M.mobileMergedHoldings([{ name: 'GPIQ 이름', value: 198488234, cost: 194028462, category: '해외', code: 'GPIQ' }, { name: '펀드A', value: 100, cost: 90, category: 'FUND', code: 'F1' }], {}, quotes);
+  ok('#M9 오늘 손익 = 평가 × 등락률 ÷ (100 + 등락률) — 계좌 잔고 줄과 같은 식', mq[0].stock && mq[0].code === 'GPIQ' && mq[0].changeRate === 1.33 && Math.round(mq[0].today) === Math.round(198488234 * 1.33 / 101.33) && mq[0].cost === 194028462);
+  ok('#M10 주식이 아닌 줄은 등락률·차트 없음', !mq[1].stock && mq[1].changeRate == null && mq[1].today === 0);
   const t1 = M.todayOf({ date: '2026-11-27', dodAbsChange: 1500, dodChange: 0.5 });
   const t2 = M.todayOf({ date: '2026-11-27', dodAbsChange: null, dodChange: null });
   ok('#M6 오늘의 수익 = PC 헤더 카드와 같은 행(intMonthlyHistory[0]) · 보류는 0으로 삼키지 않는다', !t1.held && t1.amount === 1500 && t2.held && M.todayOf(undefined).held);
@@ -695,6 +708,13 @@ if (M) {
     && /hideAmounts \? '••••'/.test(sc));
   ok('#WL11 대시보드(내 자산)에 「관심종목」 단추 — 계좌 화면과 같은 openWatch',
     /data-dash-btn="watch" onClick=\{openWatch\}/.test(mv5) && /data-acct-btn="watch" onClick=\{openWatch\}/.test(mv5));
+  {
+    const mv = read('src/components/MobileView.tsx');
+    ok('#HD1 대시보드 보유종목 줄을 누르면 펼친 칸(종목코드·수익률·전일대비·오늘 손익) · 주식 줄만 「차트」',
+      /data-merged-open=/.test(mv) && /setOpenRow\(open \? '' : hk\)/.test(mv) && /holdMarketOf\(h\) && \(/.test(mv) && /openChart\(hk\)/.test(mv));
+    ok('#HD2 보유종목 차트 = 모든 계좌의 내 보유·매매(watchHoldings·watchTrades) · 뒤로 가기 = 같은 chartId 길',
+      /holdingsFor\(watchHoldings, dashChart\.code, dashMarket\)/.test(mv) && /trades=\{watchTrades\} C=\{C\} onClose=\{closeChart\} acct=\{dashAcct\}/.test(mv) && /holdingQuotes/.test(mv) && /import \{[^}]*holdingQuotes[^}]*\} from '\.\.\/mobileView'/.test(mv));
+  }
 }
 
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
