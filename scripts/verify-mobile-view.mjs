@@ -728,5 +728,13 @@ if (M) {
   }
 }
 
+if (M && M.normalizeMobileCmp) {
+  const { normalizeMobileCmp, MOBILE_CMP_DEFAULT, MOBILE_CMP_MAX, MOBILE_CMP_KEY } = M;
+  const n = normalizeMobileCmp({ idx: ['sp500', 'bad', 'sp500'], st: [{ code: ' qqq ', name: 'QQQ', mk: 'us', on: true }, { code: 'qqq' }, { code: '' }, { code: '005930', name: '삼성전자', on: false }, { code: 'A' }, { code: 'B' }, { code: 'C' }] });
+  ok('#CM1 비교 설정 다듬기 = 아는 지수만·겹침 없음 · 코드 대문자·겹침·빈 코드 뺌 · 4개까지 · 켜짐 그대로',
+    JSON.stringify(n.idx) === '["sp500"]' && n.st.length === MOBILE_CMP_MAX && n.st[0].code === 'QQQ' && n.st[0].mk === 'us' && n.st[1].on === false && n.st[1].mk === 'kr');
+  ok('#CM2 깨진 값 = 처음 값 · 칸 이름', JSON.stringify(normalizeMobileCmp('x')) === JSON.stringify(MOBILE_CMP_DEFAULT) && MOBILE_CMP_KEY === 'assPage:mobileChartCmp:v1');
+}
+
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-view — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

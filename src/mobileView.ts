@@ -201,6 +201,50 @@ export function writeMobileRet(storage: any, v: unknown): void {
   } catch { /* 저장소를 못 쓰는 창에서는 이번 화면에서만 */ }
 }
 
+// 종목 차트의 「비교」(사용자 요청 2026-12-19) — 비교할 지수·종목 목록. 이 기기 저장소 한 칸(코드·이름·시장·켜짐만 — 금액·수량 없음 ·
+// 모든 종목 차트가 같이 쓴다 · 기본값(아무것도 없음)이면 칸을 지운다). 시세는 차트가 그때 받는다(저장하지 않는다).
+export const MOBILE_CMP_KEY = 'assPage:mobileChartCmp:v1';
+export const MOBILE_CMP_MAX = 4;   // 비교 종목(지수 빼고) — 휴대폰 화면에 선이 너무 많아지지 않게
+// 지수 — [id, 이름, 야후 기호, 색(PC 수익률 차트의 지수 색과 같다)] · 선은 점선
+export const MOBILE_CMP_INDEX: [string, string, string, string][] = [
+  ['kospi', 'KOSPI', '^KS11', '#38bdf8'], ['sp500', 'S&P500', '^GSPC', '#bf5af2'], ['nasdaq', 'NASDAQ', '^IXIC', '#30d158'],
+];
+export const MOBILE_CMP_COLORS = ['#f59e0b', '#ec4899', '#14b8a6', '#a3e635'];
+export type MobileCmp = { idx: string[]; st: { code: string; name: string; mk: 'kr' | 'us'; on: boolean }[] };
+export const MOBILE_CMP_DEFAULT: MobileCmp = { idx: [], st: [] };
+
+export function normalizeMobileCmp(v: unknown): MobileCmp {
+  const x: any = v && typeof v === 'object' ? v : {};
+  const ids = MOBILE_CMP_INDEX.map((r) => r[0]);
+  const idx = Array.isArray(x.idx) ? ids.filter((id) => x.idx.includes(id)) : [];
+  const seen = new Set<string>();
+  const st: MobileCmp['st'] = [];
+  for (const s of Array.isArray(x.st) ? x.st : []) {
+    if (!s || typeof s !== 'object') continue;
+    const code = String(s.code || '').trim().toUpperCase().slice(0, 16);
+    if (!code || seen.has(code) || !/^[A-Z0-9.^-]+$/.test(code)) continue;
+    seen.add(code);
+    st.push({ code, name: String(s.name || code).slice(0, 60), mk: s.mk === 'us' ? 'us' : 'kr', on: s.on !== false });
+    if (st.length >= MOBILE_CMP_MAX) break;
+  }
+  return { idx, st };
+}
+
+export function readMobileCmp(storage: any): MobileCmp {
+  try {
+    const raw = storage ? storage.getItem(MOBILE_CMP_KEY) : null;
+    return normalizeMobileCmp(raw ? JSON.parse(raw) : null);
+  } catch { return normalizeMobileCmp(null); }
+}
+
+export function writeMobileCmp(storage: any, v: unknown): void {
+  try {
+    if (!storage) return;
+    const n = normalizeMobileCmp(v);
+    if (!n.idx.length && !n.st.length) storage.removeItem(MOBILE_CMP_KEY); else storage.setItem(MOBILE_CMP_KEY, JSON.stringify(n));
+  } catch { /* 저장소를 못 쓰는 창에서는 이번 화면에서만 */ }
+}
+
 // 비교 종목이 이 화면에서 켜져 있는가 — 고른 적이 없으면 PC 차트의 켜짐(comp.active)을 따른다.
 export function retCompOn(prefs: any, comp: any): boolean {
   const code = comp && comp.code ? String(comp.code) : '';

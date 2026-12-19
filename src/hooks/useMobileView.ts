@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useEffect, useState } from 'react';
-import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn, readMobileMa, writeMobileMa, normalizeMobileMa, readMobileRet, writeMobileRet, normalizeMobileRet } from '../mobileView';
+import { MOBILE_QUERY, readMobileTheme, writeMobileTheme, normalizeThemePref, readPcView, writePcView, isMobileViewOn, readMobileMa, writeMobileMa, normalizeMobileMa, readMobileRet, writeMobileRet, normalizeMobileRet, readMobileCmp, writeMobileCmp, normalizeMobileCmp } from '../mobileView';
 
 // 휴대폰 화면 켜짐 판단('PC 화면으로 보기'를 고르지 않았으면 늘) + 배경 고르기. narrow = 화면 폭(돌아가기 단추 모양만). 규칙은 src/mobileView.ts.
 const safeLocal = () => { try { return window.localStorage; } catch { return null; } };
@@ -55,4 +55,15 @@ export function useMobileReturnPrefs() {
     return n;
   });
   return [prefs, patch];
+}
+
+// 종목 차트의 「비교」 목록(지수·종목) — 이 기기 저장소 한 칸(규칙·모양은 src/mobileView.ts). [cmp, setCmp(값 또는 (앞 값) => 새 값)].
+export function useMobileChartCmp() {
+  const [cmp, setCmpState] = useState(() => readMobileCmp(safeLocal()));
+  const setCmp = (v) => setCmpState((prev) => {
+    const n = normalizeMobileCmp(typeof v === 'function' ? v(prev) : v);
+    writeMobileCmp(safeLocal(), n);
+    return n;
+  });
+  return [cmp, setCmp];
 }

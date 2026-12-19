@@ -1490,3 +1490,40 @@ export function sparkTradeMarks(marks: TradeMark[], dates: any): { i: number; si
   ds.forEach((d: any, i: number) => { if (typeof d === 'string' && !at.has(d)) at.set(d, i); });
   return placeTradeMarks(marks, ds).map((m) => ({ i: at.get(m.date) as number, side: m.side, qty: m.qty, d: m.d })).filter((x) => Number.isInteger(x.i));
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// 휴대폰 종목 차트의 「비교」(사용자 요청 2026-12-19 — 비교 종목·지수를 찾아 넣으면 봉 대신 날마다의 종가를 잇는 선 · 실제 가격 그대로)
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 비교 종가 [[날짜, 종가]] → 봉마다 그날(주·월 봉은 그 봉의 마지막 날 end) 또는 그 앞 마지막 종가 · 첫 종가보다 앞이면 null.
+ *  휴장일이 다른 시장(국내 ↔ 미국)은 앞 종가를 잇는다. */
+export function alignCloses(candles: any, pairs: any): (number | null)[] {
+  const list = Array.isArray(candles) ? candles : [];
+  const w = goodPairs(pairs).slice().sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out: (number | null)[] = [];
+  let j = -1;
+  for (const k of list) {
+    const d = k && typeof (k.end || k.d) === 'string' ? String(k.end || k.d) : '';
+    while (j + 1 < w.length && w[j + 1][0] <= d) j++;
+    out.push(d && j >= 0 ? w[j][1] : null);
+  }
+  return out;
+}
+
+/** 비교 선의 눈금 단위 — 국내·펀드 = 원 · 해외 = 달러 · 지수 = 그 지수만의 점수(지수끼리도 크기가 달라 한 눈금에 두지 않는다). */
+export function cmpUnitOf(item: any): string {
+  if (item && item.idx) return `idx:${item.idx}`;
+  return item && item.mk === 'us' ? 'usd' : 'krw';
+}
+
+/** 눈금 나누기(PC 종목 비교 창 「종가」 보기와 같은 규칙) — 기준 종목과 단위가 같으면 'main'(오른쪽 눈금 하나에 실제 가격 그대로) ·
+ *  처음 나온 다른 단위는 'alt'(왼쪽 눈금) · 그 밖의 단위는 'own'(그 선만의 높이 — 눈금 없이 선 끝 가격표로 읽는다). */
+export function cmpAxes(mainUnit: string, items: any): string[] {
+  let alt = '';
+  return (Array.isArray(items) ? items : []).map((it: any) => {
+    const u = cmpUnitOf(it);
+    if (u === mainUnit) return 'main';
+    if (!alt) alt = u;
+    return u === alt ? 'alt' : 'own';
+  });
+}

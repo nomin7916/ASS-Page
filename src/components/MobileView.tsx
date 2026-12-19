@@ -887,7 +887,7 @@ export default function MobileView({
           <div style={{ position: 'relative', width: '100%', maxWidth: MOBILE_COL_MAX, minWidth: 0 }}>
             <ErrorBoundary label="종목 차트">
               <MobileStockChart key={`${wch.market}:${wch.code}`} code={wch.code} name={wch.name} market={wch.market} avg={holdingAvg(wchHold)?.avg || 0} price={wch.price} chg={wch.chg}
-                trades={watchTrades} C={C} onClose={() => onCloseWatchChart?.()} acct={wchAcct} hideAmounts={hideAmounts} backRef={wchBackRef}
+                trades={watchTrades} C={C} onClose={() => onCloseWatchChart?.()} acct={wchAcct} hideAmounts={hideAmounts} backRef={wchBackRef} marketIndices={marketIndices}
                 sub={wch.sub} hold={wchHold} multiAcct={wchAccts.length > 1} noTrade={wchAccts.length > 1}
                 menu={[{ label: '비교 차트', onClick: () => wch.compare?.() }, { label: '종목 상세', onClick: () => wch.detail?.() }]} />
             </ErrorBoundary>
@@ -897,12 +897,12 @@ export default function MobileView({
       )}
       {chartRow && (
         <MobileStockChart code={chartRow.code} name={chartRow.name} market={chartMarketOf(chartRow)} avg={chartRow.avg} price={chartRow.price} chg={chartRow.changeRate}
-          trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} />
+          trades={trades} C={C} onClose={closeChart} acct={chartAcct} hideAmounts={hideAmounts} backRef={chartBackRef} marketIndices={marketIndices} />
       )}
       {dashChart && (
         <ErrorBoundary label="종목 차트">
           <MobileStockChart key={`${dashMarket}:${dashChart.code}`} code={dashChart.code} name={dashChart.name} market={dashMarket} avg={holdingAvg(dashHold)?.avg || 0}
-            price={dashChart.price} chg={dashChart.changeRate} trades={watchTrades} C={C} onClose={closeChart} acct={dashAcct} hideAmounts={hideAmounts} backRef={chartBackRef}
+            price={dashChart.price} chg={dashChart.changeRate} trades={watchTrades} C={C} onClose={closeChart} acct={dashAcct} hideAmounts={hideAmounts} backRef={chartBackRef} marketIndices={marketIndices}
             sub={`${dashChart.code} · ${dashMarket === 'us' ? '해외' : '국내'}`} hold={dashHold} multiAcct={dashAccts.length > 1} noTrade={dashAccts.length > 1} />
         </ErrorBoundary>
       )}

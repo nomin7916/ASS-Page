@@ -1692,7 +1692,7 @@ if (C) {
   ok('#T17 휴대폰 화면 — 잔고 줄을 펼친 칸의 「차트」 → 종목 차트 화면(주식 행만 · 금현물·코인 제외) · 매매 = 앱 탭 activeTrades · 평균단가·현재가 = 잔고 줄 값 · 뒤로 가기 = 차트 → 잔고',
     /<MobileView\b(?:(?!<[A-Z])[\s\S])*?\btrades=\{activeTrades\}/.test(APP) && /import MobileStockChart from '\.\/MobileStockChart';/.test(MV)
     && /chartMarketOf\(r\) && \(\s*<button type="button" onClick=\{\(\) => openChart\(r\.id\)\}/.test(MV)
-    && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} acct=\{chartAcct\} hideAmounts=\{hideAmounts\} backRef=\{chartBackRef\} \/>/.test(MV)
+    && /<MobileStockChart code=\{chartRow\.code\} name=\{chartRow\.name\} market=\{chartMarketOf\(chartRow\)\} avg=\{chartRow\.avg\} price=\{chartRow\.price\} chg=\{chartRow\.changeRate\}\s*trades=\{trades\} C=\{C\} onClose=\{closeChart\} acct=\{chartAcct\} hideAmounts=\{hideAmounts\} backRef=\{chartBackRef\}(?: marketIndices=\{marketIndices\})? \/>/.test(MV)
     && /const chartAcct = chartRow \? \(\(portfolios \|\| \[\]\)\.find\(\(p\) => p && p\.id === activePortfolioId\) \|\| null\) : null;/.test(MV)
     && /if \(chartPushedRef\.current\) \{\s*if \(chartBackRef\.current\?\.\(\)\) \{\s*try \{ window\.history\.pushState\(window\.history\.state, ''\); \} catch \{ chartPushedRef\.current = false; \}\s*return;\s*\}\s*chartPushedRef\.current = false; setChartId\(''\); return;\s*\}\s*(?:if \(acctPushedRef\.current\) \{[\s\S]{0,300}?acctPushedRef\.current = false; setAcctView\(''\); return;\s*\}\s*)?(?:if \(retPushedRef\.current\) \{ retPushedRef\.current = false; setRetOpen\(false\); return; \}\s*)?(?:if \(divPushedRef\.current\) \{[\s\S]{0,300}?divPushedRef\.current = false; setDivOpen\(false\); return;\s*\}\s*)?(?:if \(calPushedRef\.current\) \{[\s\S]{0,300}?calSetRef\.current\?\.\(false\); return;\s*\}\s*)?if \(!pushedRef\.current\) return;/.test(MV)
     && /r\.kind !== 'stock' \|\| !r\.code \|\| activeAccountType === 'gold' \|\| activeAccountType === 'crypto'/.test(MV));
@@ -1705,7 +1705,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{!!multiAcct\} onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)? \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1721,14 +1721,14 @@ if (C) {
     /const closeOnly = useMemo\(\(\) => !!daily && daily\.length > 0 && daily\.every\(candleCloseOnly\), \[daily\]\);/.test(MSC)
     && /const cPrev = ck && cross > 0 \? candles\[cross - 1\]\.c : 0;/.test(MSC) && /const cFlat = !!ck && candleCloseOnly\(ck\);/.test(MSC)
     && /color: v > 0 && cPrev > 0 \? tone\(v - cPrev\) : C\.text \}\}>\{v > 0 \? px\(v\) : '-'\}/.test(MSC)
-    && /\{!closeOnly && \[\['시가', ck\.o\], \['고가', ck\.h\], \['저가', ck\.l\]\]\.map\(\(\[l, v\]\) => ohlcRow\(l, cFlat \? 0 : v, false\)\)\}/.test(MSC)
+    && /\{(?:!lineMode && )?!closeOnly && \[\['시가', ck\.o\], \['고가', ck\.h\], \['저가', ck\.l\]\]\.map\(\(\[l, v\]\) => ohlcRow\(l, cFlat \? 0 : v, false\)\)\}/.test(MSC)
     && /\{hasVol && \(\s*<div[^>]*>\s*<span style=\{\{ color: C\.sub \}\}>거래량<\/span>\s*<span>\{ck\.v > 0 \? FMT_INT\.format\(ck\.v\) : '-'\}<\/span>/.test(MSC));
   ok('#T18c 이동평균선 설정 — 줄 =useMobileChartMa(켜기·기간·굵기·색 — 이 기기 저장소) · 켠 줄만 candleMA · 「이동평균」 단추·선 이름 줄 → MaSheet(초기화 = MOBILE_MA_DEFAULT)',
     /const \[ma, setMa\] = useMobileChartMa\(\);/.test(MSC) && /const mas = useMemo\(\(\) => ma\.map\(\(l\) => \(l\.on \? candleMA\(candles, l\.n\) : null\)\), \[candles, ma\]\);/.test(MSC)
     && /stroke=\{maColor\(ma\[mi\]\)\} strokeWidth=\{maStrokeWidth\(ma\[mi\]\.w\)\}/.test(MSC) && /\{maOpen && <MaSheet lines=\{ma\} setLines=\{setMa\} C=\{C\} onClose=\{\(\) => setMaOpen\(false\)\} \/>\}/.test(MSC)
     && /onClick=\{\(\) => \{ setLines\(MOBILE_MA_DEFAULT\); setColorAt\(-1\); \}\}/.test(MSC)
-    && /import \{ MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf \} from '\.\.\/mobileView';/.test(MSC)
-    && /import \{ useMobileChartMa \} from '\.\.\/hooks\/useMobileView';/.test(MSC)
+    && /import \{ MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf(?:, [^}]*)? \} from '\.\.\/mobileView';/.test(MSC)
+    && /import \{ useMobileChartMa(?:, useMobileChartCmp)? \} from '\.\.\/hooks\/useMobileView';/.test(MSC)
     && !/MA_PERIODS|MA_DARK|MA_LIGHT/.test(MSC));
   ok('#T18d 최고·최저 글 = 키움처럼 — 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 최저에 「고점 대비」 · 매매 창에 현재가(pop.now)',
     /const atEnd = end >= n;\s*\n\s*const ref = chartRefPrice\(candles, end, cur\);/.test(MSC) && /const tagV = atEnd \? cur : ref;/.test(MSC)
@@ -1741,6 +1741,30 @@ if (C) {
     /minimumFractionDigits: 2, maximumFractionDigits: 4/.test(TMK) && /\{acct && row\('계좌', m\.accts\.join\(', '\)\)\}/.test(TMK)
     && /t\.s\.market === 'kr' \? Math\.round\(t\.px\) : t\.px/.test(TMK) && /<span className="text-gray-200">\{label\} : <\/span>/.test(TMK)
     && /onClose=\{\(\) => setMarkPop\(null\)\} acct=\{false\} \/>/.test(PCT) && /<TradeMarkPop pop=\{markPop\} onClose=\{\(\) => setMarkPop\(null\)\} \/>/.test(stripComments(CH)));
+}
+
+// ── 종목 차트 「비교」(2026-12-19 사용자 요청 — 비교 종목·지수를 그날 종가 선으로) ──
+if (C && C.alignCloses) {
+  console.log('\n── 종목 차트 비교: alignCloses · cmpUnitOf · cmpAxes ──');
+  const { alignCloses, cmpUnitOf, cmpAxes } = C;
+  const eqJ = (name, got, want) => eq(name, JSON.stringify(got), JSON.stringify(want));
+  const cs = [{ d: '2026-12-01', c: 10 }, { d: '2026-12-02', c: 11 }, { d: '2026-12-03', c: 12 }, { d: '2026-12-04', c: 13 }];
+  eqJ('#CP1 날짜가 같으면 그날 종가 · 비교 쪽이 쉰 날은 앞 종가 · 첫 종가 앞은 null',
+    alignCloses(cs, [['2026-12-02', 100], ['2026-12-04', 104]]), [null, 100, 100, 104]);
+  eqJ('#CP2 주봉(end) = 그 주 마지막 날 이하의 마지막 종가', alignCloses([{ d: '2026-11-30', end: '2026-12-04', c: 1 }], [['2026-12-01', 5], ['2026-12-03', 7], ['2026-12-08', 9]]), [7]);
+  eqJ('#CP3 비교 자료가 비면 모두 null', alignCloses(cs, []), [null, null, null, null]);
+  eqJ('#CP3b 차례가 섞여 들어와도 날짜순으로', alignCloses(cs, [['2026-12-03', 3], ['2026-12-01', 1]]), [1, 1, 3, 3]);
+  eqJ('#CP4 단위 = 지수는 지수마다 · 해외 usd · 그 밖 krw', [cmpUnitOf({ idx: 'sp500' }), cmpUnitOf({ mk: 'us' }), cmpUnitOf({ mk: 'kr' })], ['idx:sp500', 'usd', 'krw']);
+  eqJ('#CP5 눈금 = 기준과 같은 단위 main · 처음 다른 단위 alt(왼쪽) · 그 밖 own',
+    cmpAxes('usd', [{ mk: 'us' }, { idx: 'kospi' }, { mk: 'kr' }, { idx: 'kospi' }]), ['main', 'alt', 'own', 'alt']);
+}
+{
+  const MSC2 = stripComments(src('src/components/MobileStockChart.tsx')), MV2 = stripComments(src('src/components/MobileView.tsx'));
+  ok('#CP6 종목 차트 「비교」 = 단추 → 비교 창(CmpSheet) · 비교가 있으면 봉 대신 종가 선(lineMode) · 비교 선은 alignCloses',
+    /data-cmp-open/.test(MSC2) && /function CmpSheet\(/.test(MSC2) && /<CmpSheet /.test(MSC2) && /const lineMode = /.test(MSC2)
+    && /alignCloses\(/.test(MSC2) && /cmpAxes\(/.test(MSC2) && /useMobileChartCmp\(\)/.test(MSC2)
+    && /import \{[^}]*alignCloses[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2) && /import \{ useStockHits, useHeldStocks \} from '\.\/StockSuggest';/.test(MSC2));
+  ok('#CP7 휴대폰 종목 차트 세 곳 모두 marketIndices(지수 시세 대신 길)를 넘김', (MV2.match(/<MobileStockChart[\s\S]*?marketIndices=\{marketIndices\}/g) || []).length >= 3);
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} verify:watchlist — ${pass} passed, ${fail} failed\n`);
