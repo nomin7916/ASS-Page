@@ -32,7 +32,8 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
   const tm = parseInt(todayStr.slice(5, 7), 10) - 1;
   const [ym, setYm] = useState({ y: ty, m: tm });
   const [sel, setSel] = useState(todayStr);
-  const [filter, setFilter] = useState('all');
+  const [shown, setShown] = useState(CAL_KINDS);   // 「▽ 전체」 창에서 고른 종류(시안 B — 사용자 확정 2026-12-19) · 처음 = 모두
+  const [kindOpen, setKindOpen] = useState(false);
   const [sheet, setSheet] = useState(null);   // { type: 'item', item } | { type: 'new' } | { type: 'detail' }
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState({});
@@ -50,9 +51,9 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
 
   useEffect(() => {
     if (!backRef) return undefined;
-    backRef.current = () => { if (sheet) { setSheet(null); return true; } return false; };
+    backRef.current = () => { if (kindOpen) { setKindOpen(false); return true; } if (sheet) { setSheet(null); return true; } return false; };
     return () => { backRef.current = null; };
-  }, [backRef, sheet]);
+  }, [backRef, sheet, kindOpen]);
 
   const portfolios = cal.portfolios || [];
   const memos = cal.memos || {};
@@ -79,7 +80,16 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
 
   const cells = useMemo(() => monthCells(ym.y, ym.m), [ym]);
   const summary = useMemo(() => monthSummary(cal.metricsHistory, ym.y, ym.m, cal.todayReturnRate, latestDate), [cal.metricsHistory, ym, cal.todayReturnRate, latestDate]);
-  const monthCount = cells.reduce((s, c) => s + (c.key ? dayItems(c.key, src, hideAmounts).length : 0), 0);
+  const kindCount = useMemo(() => {
+    const n = Object.fromEntries(CAL_KINDS.map((k) => [k, 0]));
+    cells.forEach((c) => { if (c.key) dayItems(c.key, src, hideAmounts).forEach((it) => { if (n[it.kind] != null) n[it.kind] += 1; }); });
+    return n;
+  }, [cells, src, hideAmounts]);
+  const monthCount = CAL_KINDS.reduce((a, k) => a + kindCount[k], 0);
+  const allShown = shown.length === CAL_KINDS.length;
+  const isShown = (k) => shown.includes(k);
+  const toggleKind = (k) => setShown((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : CAL_KINDS.filter((x) => x === k || cur.includes(x))));
+  const kindLabel = allShown ? '전체' : shown.length === 1 ? CAL_KIND_META[shown[0]].label : `${shown.length}개`;
 
   const snapOf = (key) => {
     const raw = metricsByDate[key];
@@ -93,13 +103,13 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
     };
   };
 
-  const items = dayItems(sel, src, hideAmounts).filter((it) => filter === 'all' || it.kind === filter);
+  const items = dayItems(sel, src, hideAmounts).filter((it) => isShown(it.kind));
   const snap = snapOf(sel);
   const selDow = new Date(Number(sel.slice(0, 4)), Number(sel.slice(5, 7)) - 1, Number(sel.slice(8, 10))).getDay();
   const selTitle = `${Number(sel.slice(5, 7))}월 ${Number(sel.slice(8, 10))}일 (${WD[selDow]})`;
 
   const moveMonth = (d) => setYm(({ y, m }) => { const t = m + d; return { y: y + Math.floor(t / 12), m: ((t % 12) + 12) % 12 }; });
-  const goToday = () => { setYm({ y: ty, m: tm }); setSel(todayStr); setFilter('all'); };
+  const goToday = () => { setYm({ y: ty, m: tm }); setSel(todayStr); };
 
   const openItem = (it) => {
     setDrafts({});
@@ -146,7 +156,6 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
     saveMemo(null);
   };
 
-  const chipStyle = (on) => ({ ...RESET, flex: 'none', height: 32, padding: '0 11px', borderRadius: 999, border: `1px solid ${on ? C.text : C.line2}`, background: on ? C.text : 'transparent', color: on ? C.bg : C.text, fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 });
   const cardStyle = { background: C.card, borderRadius: 14 };
   const btnLine = { ...RESET, height: 46, borderRadius: 12, border: `1px solid ${C.line2}`, color: C.text, fontSize: 15, fontWeight: 600, textAlign: 'center' };
   const btnFill = { ...RESET, height: 46, borderRadius: 12, background: C.text, color: C.bg, fontSize: 15, fontWeight: 700, textAlign: 'center' };
@@ -408,10 +417,15 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, height: 48 }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, height: 48 }}>
           <button type="button" aria-label="이전 달" onClick={() => moveMonth(-1)} style={{ ...ICON_BTN, width: 40, height: 40, color: C.sub }}><ChevronLeft size={22} /></button>
           <span style={{ fontSize: 18, fontWeight: 700 }}>{ym.y}년 {ym.m + 1}월</span>
           <button type="button" aria-label="다음 달" onClick={() => moveMonth(1)} style={{ ...ICON_BTN, width: 40, height: 40, color: C.sub }}><ChevronRight size={22} /></button>
+          <button type="button" data-cal-kind-btn aria-haspopup="dialog" aria-label={`달력에 보일 기록: ${kindLabel}`} onClick={() => setKindOpen(true)}
+            style={{ ...RESET, position: 'absolute', right: 12, top: 6, height: 36, maxWidth: 108, padding: '0 10px', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, fontWeight: 600, background: allShown ? C.card : CAL_KIND_META.memo.bg, color: allShown ? C.text : (dark ? CAL_KIND_META.memo.fgDark : CAL_KIND_META.memo.fg) }}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}><path d="M4 5h16l-6 8v5l-4 2v-7z" /></svg>
+            <span style={ELLIPSIS}>{kindLabel}</span>
+          </button>
         </div>
 
         <div style={{ margin: '0 16px', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1, background: C.line, borderRadius: 14, overflow: 'hidden' }}>
@@ -420,14 +434,7 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
           <div style={{ background: C.card, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 12, color: C.sub }}>기록</span><span style={{ fontSize: 14.5, fontWeight: 600 }}>{monthCount}건</span></div>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, padding: '12px 16px 8px', overflowX: 'auto' }}>
-          {['all', ...CAL_KINDS].map((k) => (
-            <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} style={chipStyle(filter === k)}>
-              {k !== 'all' && <span style={{ width: 7, height: 7, borderRadius: '50%', background: CAL_KIND_META[k].dot }} />}
-              {k === 'all' ? '전체' : CAL_KIND_META[k].label}
-            </button>
-          ))}
-        </div>
+        <div style={{ height: 10 }} />
 
         <div style={{ padding: '0 12px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', height: 26, alignItems: 'center', textAlign: 'center', fontSize: 12, fontWeight: 600 }}>
@@ -439,7 +446,7 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
               const isSel = c.key === sel, isToday = c.key === todayStr;
               const raw = metricsByDate[c.key];
               const p = raw && raw.dodAbsChange != null ? raw.dodChange : null;
-              const kinds = dayKindsOf(dayItems(c.key, src, hideAmounts)).filter((k) => filter === 'all' || k === filter);
+              const kinds = dayKindsOf(dayItems(c.key, src, hideAmounts)).filter(isShown);
               const numColor = isToday ? '#FFFFFF' : (c.dow === 0 || krHol.includes(c.key)) ? up : c.dow === 6 ? down : c.key > todayStr ? C.sub : C.text;
               return (
                 <button key={c.key} type="button" aria-label={`${ym.m + 1}월 ${c.day}일`} aria-pressed={isSel} onClick={() => setSel(c.key)}
@@ -490,6 +497,33 @@ export default function MobileCalendar({ C, hideAmounts, cal, onClose, backRef }
           </div>
         </div>
       </div>
+
+      {kindOpen && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 6 }}>
+          <button type="button" aria-label="닫기" onClick={() => setKindOpen(false)} style={{ ...RESET, position: 'absolute', inset: 0, width: '100%', height: '100%', background: C.overlay }} />
+          <div role="dialog" aria-modal="true" aria-label="달력에 보일 기록" data-cal-kind-sheet style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: C.sheet, color: C.text, borderRadius: '22px 22px 0 0', boxShadow: '0 -8px 30px rgba(0,0,0,0.25)', padding: '0 20px calc(22px + env(safe-area-inset-bottom, 0px))' }}>
+            <div aria-hidden="true" style={{ width: 40, height: 5, borderRadius: 3, background: C.line2, margin: '8px auto 6px' }} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
+              <span style={{ fontSize: 17, fontWeight: 700 }}>달력에 보일 기록</span>
+              <button type="button" onClick={() => setShown(CAL_KINDS)} disabled={allShown} style={{ ...RESET, height: 40, padding: '0 6px', fontSize: 13.5, fontWeight: 600, color: allShown ? C.sub : (dark ? CAL_KIND_META.memo.fgDark : CAL_KIND_META.memo.fg) }}>모두 켜기</button>
+            </div>
+            {CAL_KINDS.map((k) => {
+              const on = isShown(k);
+              return (
+                <button key={k} type="button" role="checkbox" aria-checked={on} onClick={() => toggleKind(k)} style={{ ...RESET, width: '100%', height: 52, display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${C.line}` }}>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', flex: 'none', background: CAL_KIND_META[k].dot }} />
+                  <span style={{ flex: 1, fontSize: 15, fontWeight: 600, color: on ? C.text : C.sub }}>{CAL_KIND_META[k].label}</span>
+                  <span style={{ fontSize: 12.5, color: C.sub }}>이달 {kindCount[k]}건</span>
+                  <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 7, flex: 'none', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1.5px solid ${on ? C.text : C.line2}`, background: on ? C.text : 'transparent', color: C.bg }}>
+                    {on && <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>}
+                  </span>
+                </button>
+              );
+            })}
+            <button type="button" onClick={() => setKindOpen(false)} style={{ ...btnFill, width: '100%', marginTop: 16 }}>닫기</button>
+          </div>
+        </div>
+      )}
 
       {sheet && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 5 }}>

@@ -97,5 +97,11 @@ ok('#W7 화면은 계산을 다시 하지 않는다 — 수량변경 = utils.bui
   && !/localStorage|sessionStorage|fetch\(/.test(mc));
 ok('#W8 저장은 cal 핸들러로만(메모·투자기록)', (mc.match(/cal\.onUpdateMemos\(/g) || []).length === 2 && (mc.match(/cal\.onUpdateInvestmentNotes\(/g) || []).length === 3);
 
+ok('#W9 종류 고르기 = 시안 B(사용자 확정 2026-12-19) — 칩 줄 없음 · 달 줄 오른쪽 단추 하나 · 아래 창 여러 개 고르기 · 모두 켜기 · 뒤로 가기는 창 먼저',
+  !/\['all', \.\.\.CAL_KINDS\]/.test(mc) && /data-cal-kind-btn/.test(mc) && /data-cal-kind-sheet/.test(mc)
+  && /useState\(CAL_KINDS\)/.test(mc) && /role="checkbox" aria-checked=\{on\}/.test(mc) && /setShown\(CAL_KINDS\)/.test(mc)
+  && /if \(kindOpen\) \{ setKindOpen\(false\); return true; \}/.test(mc) && /\[backRef, sheet, kindOpen\]/.test(mc)
+  && /\.filter\(\(it\) => isShown\(it\.kind\)\)/.test(mc) && /dayKindsOf\(dayItems\(c\.key, src, hideAmounts\)\)\.filter\(isShown\)/.test(mc));
+
 console.log(`\n${fail ? '❌' : '✅'} verify:mobile-calendar — ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);
