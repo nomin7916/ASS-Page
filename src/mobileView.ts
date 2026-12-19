@@ -209,6 +209,21 @@ export function retCompOn(prefs: any, comp: any): boolean {
   return typeof m[code] === 'boolean' ? m[code] : !!(comp && comp.active);
 }
 
+// 차트 선 끝 이름표의 짧은 이름(사용자 확정 2026-12-19 시안 C — 위 칩 줄 없이 선 끝에 색 + 짧은 이름):
+//   나의 수익률 = 「나」 · 지수 = KOSPI · S&P500 · NASDAQ · 비교 종목 = 영문 티커면 코드(GPIQ) · 국내는 상표(TIGER·KODEX…)를 뗀 이름 앞 6글자.
+const RET_SHORT_IDX: Record<string, string> = { kospi: 'KOSPI', sp500: 'S&P500', nasdaq: 'NASDAQ' };
+const RET_BRAND_RE = /^(?:KB\s*)?(?:TIGER|KODEX|RISE|KBSTAR|ACE|SOL|HANARO|PLUS|KOSEF|ARIRANG|TIMEFOLIO|KoAct|TREX|WOORI|1Q|BNK|FOCUS|HK|파워|마이다스|에셋플러스|UNICORN|VITA|DAISHIN343|ITF|TRUSTON|마이티|히어로즈|KIWOOM)\s+/i;
+export function retShortName(key: unknown, code?: unknown, name?: unknown): string {
+  const k = String(key ?? '');
+  if (k === 'my') return '나';
+  if (RET_SHORT_IDX[k]) return RET_SHORT_IDX[k];
+  const c = String(code ?? '').trim().toUpperCase();
+  if (/^[A-Z][A-Z0-9.\-]{0,7}$/.test(c)) return c;
+  const n = String(name ?? '').trim().replace(RET_BRAND_RE, '').replace(/\s+/g, '');
+  const chars = Array.from(n || c);
+  return chars.slice(0, 6).join('');
+}
+
 // 차트 구간 비교(사용자 요청 2026-12-19 — PC 차트처럼 시작~끝을 정하면 그 구간의 수익률) — PC useChartInteraction의 구간 선택과 같은 셈:
 //   선(0% 맞춤 누적 수익률 %) 구간 수익률 = (100 + 끝) ÷ (100 + 시작) − 1 · 수익금 = 끝 cumProfit − 시작 cumProfit(둘 다 있을 때만) ·
 //   평가자산은 두 날의 값 그대로. rows = 차트 행(날짜 오름차순) · i·j = 행 번호(순서 무관) · series = [{ key, vals }].

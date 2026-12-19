@@ -5,12 +5,14 @@
 // ⚠️ 숫자 계산 금지 — 행은 PC와 같은 함수(utils.buildIntChartRows · buildIntPeriodRows · buildIndexRates)로만 만든다.
 //    여기서 하는 일은 고른 기간으로 자르기·그리기뿐이다(src/mobileView.ts 머리말 규약).
 // 보기 설정(보일 선 · 기간 · 표 단위 · 표 펼침) = 이 기기 저장소 한 칸(hooks/useMobileView useMobileReturnPrefs) — 앱을 다시 열어도 마지막 상태.
-// 사용자 요청 2026-12-19(모든 계좌 · 통합): ① 항목 칩은 줄바꿈(PC 마우스로도 다 보이게 — 옆으로 밀기 없음) ② 비교 종목 = 「＋ 비교 종목」 찾기 창에서
+// 사용자 요청 2026-12-19(모든 계좌 · 통합): ① (시안 C로 바뀜 — 아래) ② 비교 종목 = 「＋ 비교 종목」 찾기 창에서
 //   넣고 빼기(PC 차트와 같은 compStocks — App handleAddCompStockCode·handleRemoveCompStockCode) ③ 보유 종목 매수·매도 깃발(PC 계좌 차트와 같은
 //   compTradeDots · TradeMarkShape/TradeMarkPop — 계좌 = 그 계좌 매매 · 통합 = 모든 계좌) ④ 「직접」 종료일은 비워도 됨(= 최근까지)
 //   ⑤ 구간 비교 = 마우스 끌기 · 두 손가락 · 「구간」 단추 뒤 한 손가락 끌기 → 그 구간의 수익률(mobileView.retRangeStats — PC 구간 선택과 같은 셈) · 「이 구간으로 보기」.
+// 사용자 확정 2026-12-19 시안 C(위 칩 줄이 차트 자리를 먹는다): 위 칩 줄·왼쪽 위 이름 줄 없음 → 선 끝 색 이름표(mobileView.retShortName — 「나」·KOSPI·티커·국내는 6글자) ·
+//   고르기 = 머리 오른쪽 「⚙ N」 단추 하나(내 자산 · 시장 지수 · 비교 종목 찾기·빼기 · 매매 표시) · 매매·구간·기간 −/+ = 차트 아래 줄.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronUp, Plus, Minus, X, Check, Search } from 'lucide-react';
+import { ChevronLeft, ChevronUp, Plus, Minus, X, Check, Search, SlidersHorizontal } from 'lucide-react';
 import { calcPeriodStart, buildIntChartRows, buildAcctChartRows, buildIndexRates, buildIntPeriodRows, periodRangeLabel } from '../utils';
 import { niceTicks, compTradeDots, tradeMarksFor } from '../watchlistChart';
 import { detectMarket } from '../watchlistQuote';
@@ -18,14 +20,14 @@ import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
 import { useStockHits, useHeldStocks } from './StockSuggest';
 import {
   MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan, fmtUsd, fmtUsdShort,
-  MOBILE_RET_WINDOWS, MOBILE_RET_CUSTOM, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor, retRangeStats,
+  MOBILE_RET_WINDOWS, MOBILE_RET_CUSTOM, MOBILE_RET_PERIODS, MOBILE_RET_INDEXES, retCompOn, retColor, retRangeStats, retShortName,
 } from '../mobileView';
 import { useMobileReturnPrefs } from '../hooks/useMobileView';
 
 const RESET = { border: 0, margin: 0, padding: 0, background: 'none', font: 'inherit', color: 'inherit', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' };
 const ELLIPSIS = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 const AX = 60;            // 오른쪽 눈금 칸
-const LEGEND_H = 30;      // 위 선 이름 줄
+const LEGEND_H = 12;      // 위 여백(선 이름은 선 끝 이름표 — 시안 C)
 const X_ROW = 18;         // 아래 날짜 줄
 const AMT_HEAD = 24;      // 「평가자산 · 투자원금」 줄
 const CROSS_LINE = '#fb923c';
@@ -39,6 +41,15 @@ const md = (d) => (d ? `${d.slice(5, 7)}.${d.slice(8, 10)}` : '');
 const ym = (d) => (d ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : '');
 const dowOf = (d) => { const t = new Date(`${d}T12:00:00`); return Number.isNaN(t.getTime()) ? '' : DOW[t.getDay()]; };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+// 색 위의 글자색 — 밝은 색이면 어두운 글자
+const inkOn = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return '#ffffff';
+  const v = parseInt(m[1], 16), r = (v >> 16) & 255, gg = (v >> 8) & 255, b = v & 255;
+  return (0.299 * r + 0.587 * gg + 0.114 * b) / 255 > 0.6 ? '#0B1120' : '#ffffff';
+};
+// 선 끝 이름표 너비(글자 수로 어림 — 한글·한자 11px · 그 밖 6.6px)
+const nameW = (t) => Array.from(String(t || '')).reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e80 ? 11 : 6.6), 10);
 
 function AxisTag({ x, y, text, bg, fg = '#ffffff' }) {
   const h = 18, top = y - h / 2;
@@ -143,9 +154,9 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
 
   // 켜 둔 수익률 선(나의 수익률 · 비교 지수 · 비교 종목)
   const rateSeries = [];
-  if (prefs.my) rateSeries.push({ key: 'my', name: '기간 수익률', color: myColor, vals: myVals, w: 2.2 });
-  MOBILE_RET_INDEXES.forEach(([k, name]) => { if (prefs.idx[k]) rateSeries.push({ key: k, name, color: retColor(k, scheme), vals: idxRates[k] || [], w: 1.5 }); });
-  comps.forEach((c, ci) => { if (c.active) rateSeries.push({ key: `c:${c.code}`, name: c.name || c.code, color: c.color || '#10b981', vals: rows.map((r) => r[`comp${ci + 1}Rate`]), w: 1.5 }); });
+  if (prefs.my) rateSeries.push({ key: 'my', name: '기간 수익률', short: retShortName('my'), color: myColor, vals: myVals, w: 2.2 });
+  MOBILE_RET_INDEXES.forEach(([k, name]) => { if (prefs.idx[k]) rateSeries.push({ key: k, name, short: retShortName(k), color: retColor(k, scheme), vals: idxRates[k] || [], w: 1.5 }); });
+  comps.forEach((c, ci) => { if (c.active) rateSeries.push({ key: `c:${c.code}`, name: c.name || c.code, short: retShortName('c', c.code, c.name), color: c.color || '#10b981', vals: rows.map((r) => r[`comp${ci + 1}Rate`]), w: 1.5 }); });
   const amtOn = { ev: prefs.ev, pr: prefs.pr };
   // 비교 종목 매수·매도 깃발 — PC 계좌 차트와 같은 compTradeDots(통화가 시장과 맞는 매매만). 통합 화면은 종목마다 시장(국내·펀드 = 원화 · 미국 = 달러).
   const mkOf = (code) => (acct ? (acct.usd ? 'us' : detectMarket(code || '') === 'fund' ? 'fund' : 'kr') : detectMarket(code || ''));
@@ -181,7 +192,10 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     amtTop = LEGEND_H + AMT_HEAD - 4;
     amtBottom = bodyBottom - 4;
   }
-  const xOf = (i) => (n <= 1 ? plotW / 2 : 6 + (i * (plotW - 12)) / (n - 1));
+  // 선 끝 이름표 칸 — 선이 이름표 앞에서 끝나게 오른쪽을 비운다
+  const tagW = hasRate ? Math.min(80, Math.max(...rateSeries.map((s) => nameW(s.short)))) : 0;
+  const padR = hasRate ? tagW + 6 : 6;
+  const xOf = (i) => (n <= 1 ? (plotW - padR + 6) / 2 : 6 + (i * (plotW - 6 - padR)) / (n - 1));
 
   const geom = useMemo(() => {
     if (!(n > 0) || !(W > 0) || !(H > 0)) return null;
@@ -218,7 +232,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
 
   // ── 누름 · 끌기(십자선) · 위아래로 밀기(표 펼치기/접기) · 구간 비교(마우스 끌기 · 두 손가락 · 「구간」 뒤 한 손가락) ──
   const geo = useRef({});
-  geo.current = { n, plotW };
+  geo.current = { n, plotW, padR };
   const noSheet = useRef(!!acct);
   noSheet.current = !!acct;
   const selModeRef = useRef(false);
@@ -232,7 +246,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
       const g = geo.current;
       if (!box || !(g.n > 0)) return null;
       const x = Math.min(clientX - box.left, g.plotW);
-      const i = g.n <= 1 ? 0 : Math.round(((x - 6) / Math.max(1, g.plotW - 12)) * (g.n - 1));
+      const i = g.n <= 1 ? 0 : Math.round(((x - 6) / Math.max(1, g.plotW - 6 - g.padR)) * (g.n - 1));
       return Math.max(0, Math.min(g.n - 1, i));
     };
     const crossTo = (clientX) => {
@@ -379,7 +393,8 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     { key: 'pr', label: '투자원금', on: prefs.pr, color: retColor('pr', scheme), dash: true, flip: () => patch((p) => ({ ...p, pr: !p.pr })) },
     ...MOBILE_RET_INDEXES.map(([k, label]) => ({ key: k, label, on: !!prefs.idx[k], color: retColor(k, scheme), dash: false, flip: () => patch((p) => ({ ...p, idx: { ...p.idx, [k]: !p.idx[k] } })) })),
   ];
-  const compItems = comps.map((c) => ({ key: `c:${c.code}`, code: c.code, label: c.name || c.code, on: c.active, color: c.color || '#10b981', dash: false, flip: () => patch((p) => ({ ...p, cmp: { ...p.cmp, [c.code]: !retCompOn(p, c) } })) }));
+  const shownCount = rateSeries.length + (prefs.ev ? 1 : 0) + (prefs.pr ? 1 : 0);
+  const compItems = comps.map((c) => ({ key: `c:${c.code}`, code: c.code, short: retShortName('c', c.code, c.name), label: c.name || c.code, on: c.active, color: c.color || '#10b981', dash: false, flip: () => patch((p) => ({ ...p, cmp: { ...p.cmp, [c.code]: !retCompOn(p, c) } })) }));
 
   // 비교 종목 찾기 — 찾는 말이 비면 보유 종목(모든 계좌) · 펀드는 비교 선을 그릴 수 없어 뺀다
   const { hits, loading: findLoading } = useStockHits(q, { enabled: find, markets: FIND_MK, limit: 20 });
@@ -425,7 +440,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   // 오른쪽 가격표 — 수익률 선의 끝값(또는 십자선 자리 값) · 평가자산
   const rateTags = g && g.rate ? spreadTags(rateSeries.map((s) => {
     const v = s.vals[at];
-    return fin(v) ? { y: g.rate.yOf(v), text: `${fmtPct(v)}%`, bg: s.color, fg: '#ffffff' } : null;
+    return fin(v) ? { y: g.rate.yOf(v), text: `${fmtPct(v)}%`, name: s.short, bg: s.color, fg: inkOn(s.color) } : null;
   }).filter(Boolean), rateTop + 10, rateBottom - 10) : [];
   const amtTags = g && g.amt && row ? spreadTags([
     amtOn.ev && fin(row.evalAmount) ? { y: g.amt.yOf(row.evalAmount), text: Eok(row.evalAmount), bg: scheme === 'light' ? '#1F1B16' : '#52525B', fg: '#ffffff' } : null,
@@ -441,7 +456,6 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
   }
 
   const crossDate = row ? `${row.date.replace(/-/g, '.')} (${dowOf(row.date)})` : '';
-  const legendVals = rateSeries.map((s) => ({ ...s, v: s.vals[at] }));
   const tableRows = periodRows.slice(0, shown);
   const r0 = periodRows[0];
   const ep0 = r0 ? (r0.effectivePrincipal > 0 ? r0.effectivePrincipal : totalPrincipal) : 0;
@@ -470,48 +484,15 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
             </span>
           )}
         </div>
-      </div>
-
-      {/* 항목 칩 — 줄바꿈(옆으로 밀지 않아도 PC 마우스로 모두 보인다 · 사용자 요청 2026-12-19) */}
-      <div role="group" aria-label="차트 항목" style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '8px 10px', maxHeight: 128, overflowY: 'auto', borderBottom: `1px solid ${C.line}` }}>
-        {pickItems.map((it) => (
-          <button key={it.key} type="button" role="switch" aria-checked={it.on} onClick={() => { it.flip(); setCross(null); }}
-            style={{ ...RESET, flex: 'none', height: 30, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px', borderRadius: 15, border: `1px solid ${it.on ? C.line2 : C.line}`, background: it.on ? C.pill : 'transparent', color: it.on ? C.text : C.sub, fontSize: 13, fontWeight: it.on ? 700 : 500, maxWidth: 160 }}>
-            <span aria-hidden="true" style={{ flex: 'none', width: 12, height: 0, borderTop: `${it.dash ? 2 : 3}px ${it.dash ? 'dashed' : 'solid'} ${it.color}`, opacity: it.on ? 1 : 0.4 }} />
-            <span style={ELLIPSIS}>{it.label}</span>
-          </button>
-        ))}
-        {compItems.map((it) => (
-          <span key={it.key} data-comp-chip={it.code} style={{ flex: 'none', height: 30, display: 'flex', alignItems: 'center', borderRadius: 15, border: `1px solid ${it.on ? it.color : C.line}`, background: it.on ? C.pill : 'transparent', maxWidth: 190 }}>
-            <button type="button" role="switch" aria-checked={it.on} onClick={() => { it.flip(); setCross(null); setMarkPop(null); }}
-              style={{ ...RESET, height: 28, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, padding: onRemoveComp ? '0 2px 0 10px' : '0 10px', color: it.on ? C.text : C.sub, fontSize: 13, fontWeight: it.on ? 700 : 500 }}>
-              <span aria-hidden="true" style={{ flex: 'none', width: 12, height: 0, borderTop: `3px solid ${it.color}`, opacity: it.on ? 1 : 0.4 }} />
-              <span style={ELLIPSIS}>{it.label}</span>
-            </button>
-            {onRemoveComp && (
-              <button type="button" aria-label={`${it.label} 빼기`} title="빼기" onClick={() => removeComp(it.code)}
-                style={{ ...RESET, flex: 'none', width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={14} /></button>
-            )}
-          </span>
-        ))}
-        {onAddComp && (
-          <button type="button" aria-label="비교 종목 찾기" onClick={openFind}
-            style={{ ...RESET, flex: 'none', height: 30, display: 'flex', alignItems: 'center', gap: 4, padding: '0 11px', borderRadius: 15, border: `1px dashed ${C.line2}`, color: C.text, fontSize: 13, fontWeight: 600 }}>
-            <Plus size={15} />비교 종목
-          </button>
-        )}
-        {hasTrades && (
-          <button type="button" role="switch" aria-checked={prefs.tm} aria-label="매수·매도 표시" onClick={() => { patch((p) => ({ ...p, tm: !p.tm })); setMarkPop(null); }}
-            style={{ ...RESET, flex: 'none', height: 30, display: 'flex', alignItems: 'center', gap: 5, padding: '0 10px', borderRadius: 15, border: `1px solid ${prefs.tm ? C.line2 : C.line}`, background: prefs.tm ? C.pill : 'transparent', color: prefs.tm ? C.text : C.sub, fontSize: 13, fontWeight: prefs.tm ? 700 : 500 }}>
-            <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true" style={{ opacity: prefs.tm ? 1 : 0.45 }}><path d="M4 1 L7.5 6 H0.5 Z" fill="#ef4444" /><path d="M12 11 L15.5 6 H8.5 Z" fill="#3b82f6" /></svg>
-            매매
-          </button>
-        )}
+        <button type="button" aria-label="차트 항목" title="차트 항목" aria-haspopup="dialog" onClick={openFind}
+          style={{ ...RESET, flex: 'none', height: 34, display: 'flex', alignItems: 'center', gap: 5, padding: '0 11px', marginRight: 6, borderRadius: 17, border: `1px solid ${C.line2}`, color: C.text, fontSize: 13.5, fontWeight: 700 }}>
+          <SlidersHorizontal size={16} />{shownCount}
+        </button>
       </div>
 
       <div ref={boxRef} className="select-none" style={{ position: 'relative', flex: sheetOpen ? 'none' : 1, height: sheetOpen ? SHEET_CHART_H : undefined, minHeight: 0, overflow: 'hidden' }}>
         {n === 0 && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub, fontSize: 14 }}>기록이 없습니다</div>}
-        {n > 0 && !hasRate && !hasAmt && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px', textAlign: 'center', color: C.sub, fontSize: 14 }}>위에서 차트에 보일 항목을 골라 주세요</div>}
+        {n > 0 && !hasRate && !hasAmt && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><button type="button" onClick={openFind} style={{ ...RESET, height: 40, display: 'flex', alignItems: 'center', gap: 6, padding: '0 16px', borderRadius: 20, border: `1px solid ${C.line2}`, color: C.text, fontSize: 14, fontWeight: 600 }}><SlidersHorizontal size={16} />항목 고르기</button></div>}
         {n > 0 && g && (hasRate || hasAmt) && (
           <svg width={W} height={H} role="img" aria-label="기간 수익률 차트" onPointerDown={handlers.down}
             style={{ position: 'absolute', left: 0, top: 0, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}>
@@ -542,7 +523,13 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
                   const t = `${fmtPct(myVals[i])}% (${ymd(rows[i].date)})`;
                   return <text key={kd} x={right ? x + 2 : x - 2} y={Math.max(rateTop + 10, Math.min(rateBottom - 2, y))} textAnchor={right ? 'start' : 'end'} fill={col} fontSize={11} pointerEvents="none">{right ? `← ${t}` : `${t} →`}</text>;
                 })}
-                {rateTags.map((t, i) => <AxisTag key={`rt${i}`} x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />)}
+                {rateTags.map((t, i) => (
+                  <g key={`rt${i}`} pointerEvents="none" data-line-tag={t.name}>
+                    <rect x={plotW - 2 - nameW(t.name)} y={t.y - 9} width={nameW(t.name)} height={18} rx={4} fill={t.bg} />
+                    <text x={plotW - 2 - nameW(t.name) / 2} y={t.y + 4} textAnchor="middle" fill={t.fg} fontSize={11} fontWeight={700}>{t.name}</text>
+                    <AxisTag x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />
+                  </g>
+                ))}
               </g>
             )}
 
@@ -623,25 +610,6 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
             )}
           </svg>
         )}
-        {n > 0 && g && hasRate && (
-          <div style={{ position: 'absolute', left: 8, top: 6, right: AX + 4, display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 11.5, pointerEvents: 'none' }}>
-            {legendVals.map((s) => (
-              <span key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 4, color: s.color, whiteSpace: 'nowrap' }}>
-                <span style={{ width: 10, height: 3, borderRadius: 1, background: s.color }} />{s.name} <b>{fin(s.v) ? `${fmtPct(s.v)}%` : '-'}</b>
-              </span>
-            ))}
-          </div>
-        )}
-        {n > 0 && g && !sheetOpen && (
-          <div style={{ position: 'absolute', left: 6, top: (hasRate ? rateBottom : amtBottom) - 38, display: 'flex', gap: 4 }}>
-            <button type="button" aria-label="구간 비교" title="구간 비교" aria-pressed={selMode} onClick={() => { setSelMode((v) => !v); setCross(null); if (selMode) setSel(null); }}
-              style={{ ...roundBtn, width: 'auto', padding: '0 10px', fontSize: 13, fontWeight: 700, background: selMode ? C.text : 'transparent', color: selMode ? C.bg : C.text, border: `1px solid ${C.line2}` }}>구간</button>
-            {!custom && <>
-            <button type="button" aria-label="기간 줄이기" title="기간 줄이기" disabled={winIdx === 0} onClick={() => stepWin(-1)} style={{ ...roundBtn, opacity: winIdx === 0 ? 0.35 : 1 }}><Plus size={20} /></button>
-            <button type="button" aria-label="기간 늘리기" title="기간 늘리기" disabled={winIdx === MOBILE_RET_WINDOWS.length - 1} onClick={() => stepWin(1)} style={{ ...roundBtn, opacity: winIdx === MOBILE_RET_WINDOWS.length - 1 ? 0.35 : 1 }}><Minus size={20} /></button>
-            </>}
-          </div>
-        )}
         {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} acct={!acct} />}
         {ci != null && row && !sheetOpen && !stats && (
           <div role="status" aria-live="polite"
@@ -666,6 +634,24 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
           </div>
         )}
       </div>
+
+      {n > 0 && g && !sheetOpen && (
+        <div role="toolbar" aria-label="차트 도구" style={{ flex: 'none', height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderTop: `1px solid ${C.line}` }}>
+          {hasTrades && (
+            <button type="button" role="switch" aria-checked={prefs.tm} aria-label="매수·매도 표시" title="매수·매도 표시" onClick={() => { patch((p) => ({ ...p, tm: !p.tm })); setMarkPop(null); }}
+              style={{ ...roundBtn, width: 'auto', gap: 5, padding: '0 11px', fontSize: 13, fontWeight: 700, border: `1px solid ${prefs.tm ? C.line2 : C.line}`, background: prefs.tm ? C.pill : 'transparent', color: prefs.tm ? C.text : C.sub }}>
+              <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true" style={{ opacity: prefs.tm ? 1 : 0.45 }}><path d="M4 1 L7.5 6 H0.5 Z" fill="#ef4444" /><path d="M12 11 L15.5 6 H8.5 Z" fill="#3b82f6" /></svg>
+              매매
+            </button>
+          )}
+          <button type="button" aria-label="구간 비교" title="구간 비교" aria-pressed={selMode} onClick={() => { setSelMode((v) => !v); setCross(null); if (selMode) setSel(null); }}
+            style={{ ...roundBtn, width: 'auto', padding: '0 12px', fontSize: 13, fontWeight: 700, background: selMode ? C.text : 'transparent', color: selMode ? C.bg : C.text, border: `1px solid ${C.line2}` }}>구간</button>
+          {!custom && <>
+          <button type="button" aria-label="기간 늘리기" title="기간 늘리기" disabled={winIdx === MOBILE_RET_WINDOWS.length - 1} onClick={() => stepWin(1)} style={{ ...roundBtn, border: `1px solid ${C.line}`, opacity: winIdx === MOBILE_RET_WINDOWS.length - 1 ? 0.35 : 1 }}><Minus size={18} /></button>
+          <button type="button" aria-label="기간 줄이기" title="기간 줄이기" disabled={winIdx === 0} onClick={() => stepWin(-1)} style={{ ...roundBtn, border: `1px solid ${C.line}`, opacity: winIdx === 0 ? 0.35 : 1 }}><Plus size={18} /></button>
+          </>}
+        </div>
+      )}
 
       {stats && (
         <div role="status" aria-label="구간 수익률" data-sel-stats="1" style={{ flex: 'none', borderTop: `1px solid ${C.line}`, background: C.sheet, padding: '8px 12px 9px', display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -811,49 +797,93 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
       )}
 
       {find && (
-        <div role="dialog" aria-modal="true" aria-label="비교 종목" onClick={(e) => { if (e.target === e.currentTarget) setFind(false); }}
-          style={{ position: 'absolute', inset: 0, zIndex: 40, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'rgba(0,0,0,0.45)' }}>
-          <div style={{ background: C.sheet, borderRadius: '16px 16px 0 0', borderTop: `1px solid ${C.line}`, padding: '14px 16px calc(12px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 10, height: '78%' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 17, fontWeight: 700 }}>비교 종목</span>
+        <div role="dialog" aria-modal="true" aria-label="차트 항목 고르기" onClick={(e) => { if (e.target === e.currentTarget) setFind(false); }}
+          style={{ position: 'absolute', inset: 0, zIndex: 40, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', background: 'rgba(0,0,0,0.45)' }}>
+          <div style={{ width: '100%', maxWidth: 520, background: C.sheet, borderRadius: '16px 16px 0 0', borderTop: `1px solid ${C.line}`, display: 'flex', flexDirection: 'column', height: '82%' }}>
+            <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 12px 6px 16px' }}>
+              <span style={{ fontSize: 17, fontWeight: 700 }}>차트 항목</span>
               <button type="button" aria-label="닫기" onClick={() => setFind(false)} style={{ ...RESET, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={20} /></button>
             </div>
-            <label style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 8, height: 44, padding: '0 12px', borderRadius: 10, border: `1px solid ${C.line2}`, background: C.card }}>
-              <Search size={17} color={C.sub} />
-              <input type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="종목명 · 코드" aria-label="종목 찾기"
-                style={{ flex: 1, minWidth: 0, height: 40, border: 'none', outline: 'none', background: 'transparent', color: C.text, fontSize: 16 }} />
-              {q && <button type="button" aria-label="지우기" onClick={() => setQ('')} style={{ ...RESET, width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={15} /></button>}
-            </label>
-            {comps.length > 0 && (
-              <div style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {comps.map((c) => (
-                  <span key={c.code} style={{ height: 28, display: 'flex', alignItems: 'center', gap: 4, padding: '0 2px 0 10px', borderRadius: 14, border: `1px solid ${c.color || C.line2}`, fontSize: 12.5, maxWidth: 170 }}>
-                    <span style={ELLIPSIS}>{c.name || c.code}</span>
-                    {onRemoveComp && <button type="button" aria-label={`${c.name || c.code} 빼기`} onClick={() => removeComp(c.code)} style={{ ...RESET, flex: 'none', width: 26, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={13} /></button>}
-                  </span>
-                ))}
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '0 16px calc(14px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {[['내 자산', pickItems.slice(0, 3)], ['시장 지수', pickItems.slice(3)]].map(([title, items]) => (
+                <div key={title} role="group" aria-label={title} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: C.sub }}>{title}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {items.map((it) => (
+                      <button key={it.key} type="button" role="switch" aria-checked={it.on} onClick={() => { it.flip(); setCross(null); }}
+                        style={{ ...RESET, height: 34, display: 'flex', alignItems: 'center', gap: 7, padding: '0 12px', borderRadius: 17, border: `1px solid ${it.on ? it.color : C.line}`, background: it.on ? C.pill : 'transparent', color: it.on ? C.text : C.sub, fontSize: 13.5, fontWeight: it.on ? 700 : 500 }}>
+                        <span aria-hidden="true" style={{ flex: 'none', width: 14, height: 0, borderTop: `${it.dash ? 2 : 3}px ${it.dash ? 'dashed' : 'solid'} ${it.color}`, opacity: it.on ? 1 : 0.4 }} />
+                        {it.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div role="group" aria-label="비교 종목" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: C.sub }}>비교 종목</span>
+                {compItems.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', borderRadius: 10, border: `1px solid ${C.line}`, overflow: 'hidden' }}>
+                    {compItems.map((it, i) => (
+                      <div key={it.key} data-comp-row={it.code} style={{ minHeight: 46, display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px 0 12px', borderTop: i ? `1px solid ${C.line}` : 'none' }}>
+                        <span style={{ flex: 'none', height: 20, lineHeight: '20px', padding: '0 6px', borderRadius: 5, background: it.on ? it.color : 'transparent', border: it.on ? 'none' : `1px solid ${it.color}`, color: it.on ? inkOn(it.color) : C.sub, fontSize: 11, fontWeight: 700 }}>{it.short}</span>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, color: it.on ? C.text : C.sub, ...ELLIPSIS }}>{it.label}</span>
+                        <button type="button" role="switch" aria-checked={it.on} aria-label={`${it.label} 보이기`} onClick={() => { it.flip(); setCross(null); setMarkPop(null); }}
+                          style={{ ...RESET, flex: 'none', width: 44, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <span aria-hidden="true" style={{ width: 34, height: 20, borderRadius: 10, background: it.on ? it.color : C.line2, position: 'relative', transition: 'background .15s' }}>
+                            <span style={{ position: 'absolute', top: 2, left: it.on ? 16 : 2, width: 16, height: 16, borderRadius: 8, background: '#ffffff', transition: 'left .15s' }} />
+                          </span>
+                        </button>
+                        {onRemoveComp && (
+                          <button type="button" aria-label={`${it.label} 빼기`} title="빼기" onClick={() => removeComp(it.code)}
+                            style={{ ...RESET, flex: 'none', width: 36, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={16} /></button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {onAddComp && (
+                  <>
+                    <label style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 8, height: 42, padding: '0 12px', borderRadius: 10, border: `1px solid ${C.line2}`, background: C.card }}>
+                      <Search size={17} color={C.sub} />
+                      <input type="text" enterKeyHint="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="종목명 · 코드" aria-label="종목 찾기"
+                        style={{ flex: 1, minWidth: 0, height: 38, border: 'none', outline: 'none', background: 'transparent', color: C.text, fontSize: 16 }} />
+                      {q && <button type="button" aria-label="지우기" onClick={() => setQ('')} style={{ ...RESET, width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={15} /></button>}
+                    </label>
+                    <div style={{ display: 'flex', flexDirection: 'column', margin: '0 -16px' }}>
+                      {!q.trim() && findList.length > 0 && <div style={{ padding: '2px 16px 6px', fontSize: 12.5, color: C.sub }}>보유 종목</div>}
+                      {findList.map((h) => {
+                        const code = codeKey(h.code);
+                        const on = compCodes.has(code);
+                        return (
+                          <button key={`${h.mk || ''}:${code}`} type="button" aria-pressed={on} onClick={() => (on ? removeComp(code) : addComp(h))}
+                            style={{ ...RESET, width: '100%', minHeight: 48, display: 'flex', alignItems: 'center', gap: 10, padding: '6px 16px', borderTop: `1px solid ${C.line}`, textAlign: 'left', color: C.text }}>
+                            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ fontSize: 14, fontWeight: 600, ...ELLIPSIS }}>{h.name || code}</span>
+                              <span style={{ fontSize: 12, color: C.sub, ...ELLIPSIS }}>{code}</span>
+                            </span>
+                            <span aria-hidden="true" style={{ flex: 'none', width: 28, height: 28, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1px solid ${on ? C.text : C.line2}`, background: on ? C.text : 'transparent', color: on ? C.bg : C.sub }}>
+                              {on ? <Check size={16} /> : <Plus size={16} />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {q.trim() && findLoading && findList.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: C.sub, fontSize: 14 }}>찾는 중…</div>}
+                      {q.trim() && !findLoading && findList.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: C.sub, fontSize: 14 }}>찾는 종목이 없습니다</div>}
+                    </div>
+                  </>
+                )}
               </div>
-            )}
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', margin: '0 -16px' }}>
-              {!q.trim() && findList.length > 0 && <div style={{ padding: '2px 16px 6px', fontSize: 12.5, color: C.sub }}>보유 종목</div>}
-              {findList.map((h) => {
-                const code = codeKey(h.code);
-                const on = compCodes.has(code);
-                return (
-                  <button key={`${h.mk || ''}:${code}`} type="button" aria-pressed={on} onClick={() => (on ? removeComp(code) : addComp(h))}
-                    style={{ ...RESET, width: '100%', minHeight: 50, display: 'flex', alignItems: 'center', gap: 10, padding: '6px 16px', borderTop: `1px solid ${C.line}`, textAlign: 'left', color: C.text }}>
-                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span style={{ fontSize: 14.5, fontWeight: 600, ...ELLIPSIS }}>{h.name || code}</span>
-                      <span style={{ fontSize: 12, color: C.sub, ...ELLIPSIS }}>{code}</span>
-                    </span>
-                    <span aria-hidden="true" style={{ flex: 'none', width: 28, height: 28, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1px solid ${on ? C.text : C.line2}`, background: on ? C.text : 'transparent', color: on ? C.bg : C.sub }}>
-                      {on ? <Check size={16} /> : <Plus size={16} />}
-                    </span>
-                  </button>
-                );
-              })}
-              {q.trim() && findLoading && findList.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: C.sub, fontSize: 14 }}>찾는 중…</div>}
-              {q.trim() && !findLoading && findList.length === 0 && <div style={{ padding: '18px 16px', textAlign: 'center', color: C.sub, fontSize: 14 }}>찾는 종목이 없습니다</div>}
+              {hasTrades && (
+                <button type="button" role="switch" aria-checked={prefs.tm} onClick={() => { patch((p) => ({ ...p, tm: !p.tm })); setMarkPop(null); }}
+                  style={{ ...RESET, height: 44, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderRadius: 10, border: `1px solid ${C.line}`, fontSize: 14, fontWeight: 600 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><path d="M4 1 L7.5 6 H0.5 Z" fill="#ef4444" /><path d="M12 11 L15.5 6 H8.5 Z" fill="#3b82f6" /></svg>매매 표시
+                  </span>
+                  <span aria-hidden="true" style={{ width: 34, height: 20, borderRadius: 10, background: prefs.tm ? C.text : C.line2, position: 'relative' }}>
+                    <span style={{ position: 'absolute', top: 2, left: prefs.tm ? 16 : 2, width: 16, height: 16, borderRadius: 8, background: prefs.tm ? C.bg : '#ffffff' }} />
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
