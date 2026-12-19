@@ -9,7 +9,7 @@
 //   넣고 빼기(PC 차트와 같은 compStocks — App handleAddCompStockCode·handleRemoveCompStockCode) ③ 보유 종목 매수·매도 깃발(PC 계좌 차트와 같은
 //   compTradeDots · TradeMarkShape/TradeMarkPop — 계좌 = 그 계좌 매매 · 통합 = 모든 계좌) ④ 「직접」 종료일은 비워도 됨(= 최근까지)
 //   ⑤ 구간 비교 = 마우스 끌기 · 두 손가락 · 「구간」 단추 뒤 한 손가락 끌기 → 그 구간의 수익률(mobileView.retRangeStats — PC 구간 선택과 같은 셈) · 「이 구간으로 보기」.
-// 사용자 확정 2026-12-19 시안 C(위 칩 줄이 차트 자리를 먹는다): 위 칩 줄·왼쪽 위 이름 줄 없음 → 선 끝 색 이름표(mobileView.retShortName — 「나」·KOSPI·티커·국내는 6글자) ·
+// 사용자 확정 2026-12-19 시안 C(위 칩 줄이 차트 자리를 먹는다): 위 칩 줄·왼쪽 위 이름 줄 없음 → 선 끝 색 이름표(mobileView.retShortName — 나의 수익률은 이름표 없이 끝값만 · KOSPI·티커·국내는 6글자) ·
 //   고르기 = 머리 오른쪽 「⚙ N」 단추 하나(내 자산 · 시장 지수 · 비교 종목 찾기·빼기 · 매매 표시) · 매매·구간·기간 −/+ = 차트 아래 줄.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronUp, Plus, Minus, X, Check, Search, SlidersHorizontal } from 'lucide-react';
@@ -193,7 +193,7 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     amtBottom = bodyBottom - 4;
   }
   // 선 끝 이름표 칸 — 선이 이름표 앞에서 끝나게 오른쪽을 비운다
-  const tagW = hasRate ? Math.min(80, Math.max(...rateSeries.map((s) => nameW(s.short)))) : 0;
+  const tagW = hasRate ? Math.min(80, Math.max(0, ...rateSeries.filter((s) => s.short).map((s) => nameW(s.short)))) : 0;
   const padR = hasRate ? tagW + 6 : 6;
   const xOf = (i) => (n <= 1 ? (plotW - padR + 6) / 2 : 6 + (i * (plotW - 6 - padR)) / (n - 1));
 
@@ -525,8 +525,8 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
                 })}
                 {rateTags.map((t, i) => (
                   <g key={`rt${i}`} pointerEvents="none" data-line-tag={t.name}>
-                    <rect x={plotW - 2 - nameW(t.name)} y={t.y - 9} width={nameW(t.name)} height={18} rx={4} fill={t.bg} />
-                    <text x={plotW - 2 - nameW(t.name) / 2} y={t.y + 4} textAnchor="middle" fill={t.fg} fontSize={11} fontWeight={700}>{t.name}</text>
+                    {t.name && <rect x={plotW - 2 - nameW(t.name)} y={t.y - 9} width={nameW(t.name)} height={18} rx={4} fill={t.bg} />}
+                    {t.name && <text x={plotW - 2 - nameW(t.name) / 2} y={t.y + 4} textAnchor="middle" fill={t.fg} fontSize={11} fontWeight={700}>{t.name}</text>}
                     <AxisTag x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />
                   </g>
                 ))}

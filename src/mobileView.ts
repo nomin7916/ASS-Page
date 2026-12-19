@@ -210,12 +210,12 @@ export function retCompOn(prefs: any, comp: any): boolean {
 }
 
 // 차트 선 끝 이름표의 짧은 이름(사용자 확정 2026-12-19 시안 C — 위 칩 줄 없이 선 끝에 색 + 짧은 이름):
-//   나의 수익률 = 「나」 · 지수 = KOSPI · S&P500 · NASDAQ · 비교 종목 = 영문 티커면 코드(GPIQ) · 국내는 상표(TIGER·KODEX…)를 뗀 이름 앞 6글자.
+//   나의 수익률 = 이름표 없음(빈 글 — 사용자 요청 2026-12-19 「나」 표시 불필요, 끝값 알약만) · 지수 = KOSPI · S&P500 · NASDAQ · 비교 종목 = 영문 티커면 코드(GPIQ) · 국내는 상표(TIGER·KODEX…)를 뗀 이름 앞 6글자.
 const RET_SHORT_IDX: Record<string, string> = { kospi: 'KOSPI', sp500: 'S&P500', nasdaq: 'NASDAQ' };
 const RET_BRAND_RE = /^(?:KB\s*)?(?:TIGER|KODEX|RISE|KBSTAR|ACE|SOL|HANARO|PLUS|KOSEF|ARIRANG|TIMEFOLIO|KoAct|TREX|WOORI|1Q|BNK|FOCUS|HK|파워|마이다스|에셋플러스|UNICORN|VITA|DAISHIN343|ITF|TRUSTON|마이티|히어로즈|KIWOOM)\s+/i;
 export function retShortName(key: unknown, code?: unknown, name?: unknown): string {
   const k = String(key ?? '');
-  if (k === 'my') return '나';
+  if (k === 'my') return '';
   if (RET_SHORT_IDX[k]) return RET_SHORT_IDX[k];
   const c = String(code ?? '').trim().toUpperCase();
   if (/^[A-Z][A-Z0-9.\-]{0,7}$/.test(c)) return c;

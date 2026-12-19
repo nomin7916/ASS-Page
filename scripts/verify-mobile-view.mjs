@@ -576,9 +576,9 @@ if (M && U) {
   const ut = read('src/utils.ts');
   ok('#RS4 시안 C — 위 칩 줄·이름 줄 없음 · 머리 「⚙ N」 단추 하나로 고르기 창(내 자산·시장 지수·비교 종목 빼기·찾기·매매 표시) · 선 끝 이름표 · 매매·구간·기간 −/+ = 차트 아래 줄',
     !/data-comp-chip/.test(rcs) && !/legendVals/.test(rcs) && /aria-label="차트 항목" title="차트 항목" aria-haspopup="dialog" onClick=\{openFind\}/.test(rcs)
-    && /aria-label="차트 항목 고르기"/.test(rcs) && /aria-label=\{`\$\{it\.label\} 빼기`\}/.test(rcs) && /data-line-tag=\{t\.name\}/.test(rcs)
+    && /aria-label="차트 항목 고르기"/.test(rcs) && /aria-label=\{`\$\{it\.label\} 빼기`\}/.test(rcs) && /data-line-tag=\{t\.name\}/.test(rcs) && /\{t\.name && <rect/.test(rcs)
     && /role="toolbar" aria-label="차트 도구"/.test(rcs) && /aria-label="매수·매도 표시"/.test(rcs) && /aria-label="구간 비교"/.test(rcs)
-    && M.retShortName('my') === '나' && M.retShortName('sp500') === 'S&P500' && M.retShortName('c', 'gpiq', 'Goldman Sachs Nasdaq') === 'GPIQ'
+    && M.retShortName('my') === '' && M.retShortName('sp500') === 'S&P500' && M.retShortName('c', 'gpiq', 'Goldman Sachs Nasdaq') === 'GPIQ'
     && M.retShortName('c', '458730', 'TIGER 미국배당다우존스') === '미국배당다우' && M.retShortName('c', '069500', 'KODEX 200') === '200');
   ok('#RS5 찾기 창 = 이름·코드 찾기(useStockHits) · 비면 보유 종목 · 고르면 PC와 같은 비교 종목에 더함(handleAddCompStockCode) · 빼기(handleRemoveCompStockCode)',
     /useStockHits\(q, \{ enabled: find, markets: FIND_MK/.test(rcs) && /useHeldStocks\(\)/.test(rcs) && /onAddComp\(code, h\.name \|\| code\)/.test(rcs) && /onRemoveComp\(code\)/.test(rcs)
