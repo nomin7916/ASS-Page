@@ -470,11 +470,13 @@ if (M) {
   const half = M.normalizeMobileRet({ win: 'custom', from: '2026-03-01' });
   const junk = M.normalizeMobileRet({ win: 'custom', from: '3월', to: '2026-06-30' });
   const pre = M.normalizeMobileRet({ win: '1y', from: '2026-03-01', to: '2026-06-30' });
-  ok('#R4b 「직접」 기간 = 날짜 둘이 맞을 때만 · 거꾸로면 바꿈 · 하나라도 없거나 틀리면 기본 기간 · 다른 기간이면 날짜를 버림',
+  const nope = M.normalizeMobileRet({ win: 'custom', to: '2026-06-30' });
+  ok('#R4b 「직접」 기간 = 시작일이 있을 때 · 종료일은 비어도 됨(= 가장 최근까지 — 2026-12-19) · 거꾸로면 바꿈 · 시작일이 없거나 틀리면 기본 기간 · 다른 기간이면 날짜를 버림',
     M.MOBILE_RET_CUSTOM === 'custom' && !M.MOBILE_RET_WINDOWS.some(([k]) => k === 'custom')
     && cu.win === 'custom' && cu.from === '2026-03-01' && cu.to === '2026-06-30'
     && sw.from === '2026-03-01' && sw.to === '2026-06-30'
-    && half.win === '6m' && half.from === '' && junk.win === '6m' && pre.win === '1y' && pre.from === '' && pre.to === '');
+    && half.win === 'custom' && half.from === '2026-03-01' && half.to === ''
+    && nope.win === '6m' && nope.to === '' && junk.win === '6m' && pre.win === '1y' && pre.from === '' && pre.to === '');
   const rs2 = mem();
   M.writeMobileRet(rs2, cu);
   const cb = M.readMobileRet(rs2);
@@ -483,8 +485,8 @@ if (M) {
   ok('#R4d 화면 — 기간 줄 끝 「직접」 → 시작일·종료일 창 → 적용 = 종료일 뒤는 자르고 시작일에서 0%(PC 날짜 직접 입력과 같은 뜻) · + − 단추는 숨김',
     /aria-label="기간 직접 선택" onClick=\{openRange\}/.test(rcx) && /type="date"/.test(rcx)
     && /const hist = useMemo\(\(\) => \(winEnd \? histAll\.filter\(\(h\) => h\.date <= winEnd\) : histAll\)/.test(rcx)
-    && /patch\(\{ win: MOBILE_RET_CUSTOM, from, to \}\)/.test(rcx) && /!sheetOpen && !custom &&/.test(rcx)
-    && /if \(from > to\) \{ setRange/.test(rcx));
+    && /patch\(\{ win: MOBILE_RET_CUSTOM, from, to \}\)/.test(rcx) && /\{!custom && <>/.test(rcx)
+    && /if \(to && from > to\) \{ setRange/.test(rcx) && />최근까지<\/button>/.test(rcx) && /prefs\.to \? ymd\(prefs\.to\) : '최근'/.test(rcx));
 }
 let U = null;
 try { U = await import(pathToFileURL(join(ROOT, 'src/utils.ts')).href); } catch (e) { if (!(e && (e.code === 'ERR_UNKNOWN_FILE_EXTENSION' || /Unknown file extension/.test(String(e.message))))) { fail++; console.log(`  ✗ src/utils.ts 를 불러오지 못했습니다 — ${e && (e.code || e.message)}`); } }
@@ -543,6 +545,51 @@ if (U) {
     /intSortedHistory=\{intSortedHistory\}\s*intTwrCumByDate=\{intTwrCumByDate\}\s*compStocks=\{compStocks\}\s*stockHistoryMap=\{stockHistoryMap\}\s*marketIndices=\{marketIndices\}/.test(app2));
   ok('#R17 금액 숨김이면 차트·표·십자선 창의 금액도 가림', /const Wn = \(v\) => \(hideAmounts \? MASK/.test(rc) && /const Sn = \(v\) => \(hideAmounts \? MASK/.test(rc)
     && /!hideAmounts && <text/.test(rc));
+}
+
+// ── 투자수익·계좌 수익률 차트 보강(사용자 요청 2026-12-19) — 칩 줄바꿈 · 비교 종목 찾기·빼기 · 매수·매도 깃발 · 종료일 비움 · 구간 수익률 ──
+if (M && U) {
+  const rr = [
+    { date: '2026-01-02', returnRate: 0, evalAmount: 100, cumProfit: 0 },
+    { date: '2026-01-03', returnRate: 10, evalAmount: 110, cumProfit: 10 },
+    { date: '2026-01-04', returnRate: 21, evalAmount: 121, cumProfit: 21 },
+    { date: '2026-01-05', returnRate: 4.5, evalAmount: 104.5, cumProfit: 4.5 },
+  ];
+  const st = M.retRangeStats(rr, 3, 1, [{ key: 'my', vals: rr.map((r) => r.returnRate) }, { key: 'c', vals: [null, 5, null, 26] }, { key: 'z', vals: [null, null, null, null] }]);
+  const near = (a, b) => a != null && b != null && Math.abs(a - b) < 1e-9;
+  ok('#RS1 구간 수익률 = PC 구간 선택과 같은 식((100+끝)/(100+시작)−1) · 거꾸로 골라도 · 수익금 = 누적 수익 차 · 값이 없으면 null · 한 점이면 없음',
+    st && st.i === 1 && st.j === 3 && st.from === '2026-01-03' && st.to === '2026-01-05'
+    && near(st.rates.my, (104.5 / 110 - 1) * 100) && near(st.rates.c, (126 / 105 - 1) * 100) && st.rates.z === null
+    && st.ev0 === 110 && st.ev1 === 104.5 && near(st.profit, -5.5) && M.retRangeStats(rr, 2, 2, []) === null && M.retRangeStats([], 0, 1, []) === null);
+  const tmOff = M.normalizeMobileRet({ tm: false });
+  ok('#RS2 매수·매도 깃발 켜기 = 이 기기 보기 설정(처음 켬)', M.normalizeMobileRet({}).tm === true && tmOff.tm === false);
+  const all = [
+    { date: '2026-11-03', evalAmount: 100, effectivePrincipal: 100 },
+    { date: '2026-11-04', evalAmount: 110, effectivePrincipal: 100 },
+  ];
+  const tc = { twr: new Map([['2026-11-03', 0], ['2026-11-04', 10]]), cumProfit: new Map([['2026-11-03', 0], ['2026-11-04', 10]]), okCount: new Map([['2026-11-03', 1], ['2026-11-04', 2]]) };
+  const ir = U.buildIntChartRows(all, tc, [{ code: 'A', active: true }], { A: { '2026-11-03': 200, '2026-11-04': 220 } });
+  ok('#RS3 비교 종목 그날 종가(compNPoint)도 행에 — 매수·매도 깃발(compTradeDots)이 쓴다', ir.length === 2 && ir[1].comp1Point === 220 && near(ir[1].comp1Rate, 10));
+  const rcs = read('src/components/MobileReturnChart.tsx');
+  const sd = read('src/hooks/useStockData.ts');
+  const ap = read('src/App.tsx');
+  const ut = read('src/utils.ts');
+  ok('#RS4 칩 줄 = 줄바꿈(옆으로 밀지 않아도 PC 마우스로 모두) · 비교 종목마다 빼기 · 「＋ 비교 종목」 · 「매매」',
+    /aria-label="차트 항목" style=\{\{ flex: 'none', display: 'flex', flexWrap: 'wrap'/.test(rcs) && !/aria-label="차트 항목"[^\n]*overflowX/.test(rcs)
+    && /aria-label=\{`\$\{it\.label\} 빼기`\}/.test(rcs) && /aria-label="비교 종목 찾기" onClick=\{openFind\}/.test(rcs) && /aria-label="매수·매도 표시"/.test(rcs));
+  ok('#RS5 찾기 창 = 이름·코드 찾기(useStockHits) · 비면 보유 종목 · 고르면 PC와 같은 비교 종목에 더함(handleAddCompStockCode) · 빼기(handleRemoveCompStockCode)',
+    /useStockHits\(q, \{ enabled: find, markets: FIND_MK/.test(rcs) && /useHeldStocks\(\)/.test(rcs) && /onAddComp\(code, h\.name \|\| code\)/.test(rcs) && /onRemoveComp\(code\)/.test(rcs)
+    && /const handleAddCompStockCode = /.test(sd) && /const handleRemoveCompStockCode = /.test(sd) && /handleAddCompStockCode, handleRemoveCompStockCode,|handleAddCompStockCode,\s*handleRemoveCompStockCode/.test(sd)
+    && /onAddComp=\{handleAddCompStockCode\}/.test(ap) && /onRemoveComp=\{handleRemoveCompStockCode\}/.test(ap)
+    && /onAddComp=\{onAddComp\} onRemoveComp=\{onRemoveComp\}/.test(mv) && /export function useHeldStocks\(\)/.test(read('src/components/StockSuggest.tsx')));
+  ok('#RS6 매수·매도 깃발 = PC 계좌 차트와 같은 compTradeDots · 계좌 = 그 계좌 매매(activeTrades) · 대시보드 = 모든 계좌(watchTrades)',
+    /compTradeDots\(rows, comps, trades, acct\.usd \? 'us' : 'kr'\)/.test(rcs) && /<TradeMarkShape key=\{t\.key\}/.test(rcs) && /<TradeMarkPop pop=\{markPop\}/.test(rcs)
+    && /trades=\{trades\} onAddComp=\{onAddComp\}/.test(mv) && /trades=\{watchTrades\} onAddComp=\{onAddComp\}/.test(mv)
+    && /row\[`comp\$\{ci \+ 1\}Point`\]/.test(ut));
+  ok('#RS7 구간 = 마우스 끌기 · 두 손가락 · 「구간」 뒤 한 손가락 → 구간 수익률 줄 · 「이 구간으로 보기」 = 직접 기간(끝이 마지막 날이면 종료일 비움)',
+    /e\.pointerType === 'mouse' \|\| selModeRef\.current \? 'sel' : 'cross'/.test(rcs) && /s\.mode = 'two'/.test(rcs) && /aria-label="구간 비교"/.test(rcs)
+    && /retRangeStats\(rows, sel\.a, sel\.b/.test(rcs) && /aria-label="구간 수익률"/.test(rcs)
+    && /patch\(\{ win: MOBILE_RET_CUSTOM, from: stats\.from, to: stats\.j >= n - 1 \? '' : stats\.to \}\)/.test(rcs));
 }
 
 // ── 계좌 화면 「수익률」·「관심종목」 단추(사용자 요청 2026-12-15) ──

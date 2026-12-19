@@ -2257,6 +2257,8 @@ export default function App() {
     handleSingleStockRefreshFor,   // 카드 별도 창(비활성 계좌) 전용
     handleAddCompStock,
     handleRemoveCompStock,
+    handleAddCompStockCode,
+    handleRemoveCompStockCode,
     handleCompStockBlur,
     handleToggleComp,
     handleFetchCompHistory,
@@ -6271,6 +6273,8 @@ export default function App() {
             compStocks={compStocks}
             stockHistoryMap={stockHistoryMap}
             marketIndices={marketIndices}
+            onAddComp={handleAddCompStockCode}
+            onRemoveComp={handleRemoveCompStockCode}
             div={(authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase() || userFeatures.feature3) ? {
               portfolios: allPortfoliosForDividend, usdkrw: marketIndicators.usdkrw || 1300, holidays: marketHolidays, dividendTaxHistory,
               onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,

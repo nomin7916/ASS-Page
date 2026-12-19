@@ -19,6 +19,8 @@ export function setStockSearchHeld(catalog) {
 }
 const subscribeHeld = (cb) => { heldSubs.add(cb); return () => heldSubs.delete(cb); };
 const getHeld = () => heldCands;
+/** 보유 종목 후보(모든 계좌 — 찾는 말이 비었을 때 「보유 종목」 목록으로) */
+export function useHeldStocks() { return useSyncExternalStore(subscribeHeld, getHeld); }
 
 // 네이버 자동완성 답 — 같은 말을 다시 묻지 않게 탭 메모리에만(많아야 80개)
 const remoteCache = new Map();

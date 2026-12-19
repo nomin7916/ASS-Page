@@ -1798,6 +1798,7 @@ export const buildIntChartRows = (all, twrCum, compStocks, stockHistoryMap) => {
       }
       const v = getClosestValue(stockHistoryMap?.[comp.code], h.date);
       row[key] = (v != null && v > 0) ? ((v / base) - 1) * 100 : null;
+      row[`comp${ci + 1}Point`] = (v != null && v > 0) ? v : null;   // 그날 종가 — 매수·매도 표시(compTradeDots)가 쓴다
     });
     return row;
   });
@@ -1862,6 +1863,7 @@ export const buildAcctChartRows = (acctRows, winStart, twrByDate, compStocks, st
       if (!comp?.active || !comp?.code || base == null) { row[key] = null; return; }
       const v = getClosestValue(stockHistoryMap?.[comp.code], r.date);
       row[key] = (v != null && v > 0) ? ((v / base) - 1) * 100 : null;
+      row[`comp${ci + 1}Point`] = (v != null && v > 0) ? v : null;   // 그날 종가 — 매수·매도 표시(compTradeDots)가 쓴다
     });
     return row;
   });

@@ -72,7 +72,7 @@ export default function MobileView({
   hideAmounts, onToggleHide, onGoHome, onOpenAccount, onPhotoSync, onPhotoFiles, sharedFiles, onSharedTaken,
   onRefresh, isLoading, onPcView, onLogout,
   rebalanceData, rebalExtraQty, rebalSettings, trades, onPatchAcct, onDeleteItem = null,
-  intSortedHistory, intTwrCumByDate, compStocks, stockHistoryMap, marketIndices,
+  intSortedHistory, intTwrCumByDate, compStocks, onAddComp = null, onRemoveComp = null, stockHistoryMap, marketIndices,
   div, acctRet, watchOpen = false, onOpenWatchlist, onCloseWatchlist,
   watchChart = null, onCloseWatchChart, watchHoldings = null, watchTrades = null, cal = null,
 }) {
@@ -873,12 +873,14 @@ export default function MobileView({
       )}
       {acctView === 'ret' && canAcctRet && (
         <ErrorBoundary label="수익률">
-          <AcctReturnChart get={acctRet} title={activeTitle} C={C} hideAmounts={hideAmounts} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeAcctView} />
+          <AcctReturnChart get={acctRet} title={activeTitle} C={C} hideAmounts={hideAmounts} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeAcctView}
+            trades={trades} onAddComp={onAddComp} onRemoveComp={onRemoveComp} />
         </ErrorBoundary>
       )}
       {retOpen && showDashboard && (
         <MobileReturnChart C={C} hideAmounts={hideAmounts} sortedHistory={intSortedHistory} twrCum={intTwrCumByDate} monthly={intMonthlyHistory}
-          totalPrincipal={intTotals?.totalPrincipal || 0} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeReturns} />
+          totalPrincipal={intTotals?.totalPrincipal || 0} compStocks={compStocks} stockHistoryMap={stockHistoryMap} marketIndices={marketIndices} onClose={closeReturns}
+          trades={watchTrades} onAddComp={onAddComp} onRemoveComp={onRemoveComp} />
       )}
       {cal && cal.open && showDashboard && (
         <ErrorBoundary label="투자 달력">

@@ -148,9 +148,9 @@ export const MOBILE_RET_COLORS: Record<string, [string, string]> = {
   ev: ['#F4F4F5', '#1F1B16'], pr: ['#93C5FD', '#1D4ED8'],
 };
 export const MOBILE_RET_CMP_MAX = 40;
-export type MobileRetPrefs = { my: boolean; ev: boolean; pr: boolean; idx: Record<string, boolean>; cmp: Record<string, boolean>; win: string; from: string; to: string; period: string; sheet: boolean };
+export type MobileRetPrefs = { my: boolean; ev: boolean; pr: boolean; idx: Record<string, boolean>; cmp: Record<string, boolean>; win: string; from: string; to: string; period: string; sheet: boolean; tm: boolean };
 export const MOBILE_RET_DEFAULT: MobileRetPrefs = {
-  my: true, ev: true, pr: true, idx: { kospi: true, sp500: false, nasdaq: false }, cmp: {}, win: '6m', from: '', to: '', period: 'day', sheet: false,
+  my: true, ev: true, pr: true, idx: { kospi: true, sp500: false, nasdaq: false }, cmp: {}, win: '6m', from: '', to: '', period: 'day', sheet: false, tm: true,
 };
 
 // 저장값·손으로 고친 값 → 모양을 맞춘 설정(틀린 칸은 기본값). 모든 선을 꺼도 된다(빈 차트 = 「차트 항목」 안내).
@@ -165,11 +165,12 @@ export function normalizeMobileRet(v: unknown): MobileRetPrefs {
   const cmpIn: any = x.cmp && typeof x.cmp === 'object' && !Array.isArray(x.cmp) ? x.cmp : {};
   Object.keys(cmpIn).filter((k) => typeof k === 'string' && k.length > 0 && k.length <= 24 && typeof cmpIn[k] === 'boolean')
     .slice(0, MOBILE_RET_CMP_MAX).forEach((k) => { cmp[k] = cmpIn[k]; });
-  // 직접 기간 — 날짜 모양(YYYY-MM-DD)이 둘 다 맞을 때만 · 거꾸로면 바꿔 둔다 · 아니면 기본 기간
+  // 직접 기간 — 시작일 모양(YYYY-MM-DD)이 맞을 때만 · 종료일은 비워도 된다(= 가장 최근까지 — 사용자 요청 2026-12-19) ·
+  // 거꾸로면 바꿔 둔다 · 시작일이 없거나 틀리면 기본 기간
   let from = typeof x.from === 'string' && RET_YMD.test(x.from) ? x.from : '';
   let to = typeof x.to === 'string' && RET_YMD.test(x.to) ? x.to : '';
   if (from && to && from > to) { const t = from; from = to; to = t; }
-  const custom = x.win === MOBILE_RET_CUSTOM && !!from && !!to;
+  const custom = x.win === MOBILE_RET_CUSTOM && !!from;
   if (!custom) { from = ''; to = ''; }
   return {
     my: b(x.my, D.my), ev: b(x.ev, D.ev), pr: b(x.pr, D.pr), idx, cmp,
@@ -177,6 +178,7 @@ export function normalizeMobileRet(v: unknown): MobileRetPrefs {
     from, to,
     period: MOBILE_RET_PERIODS.some(([k]) => k === x.period) ? x.period : D.period,
     sheet: b(x.sheet, D.sheet),
+    tm: b(x.tm, D.tm),   // 비교 종목 매수·매도 표시(사용자 요청 2026-12-19)
   };
 }
 
@@ -205,6 +207,32 @@ export function retCompOn(prefs: any, comp: any): boolean {
   if (!code) return false;
   const m = prefs && prefs.cmp ? prefs.cmp : {};
   return typeof m[code] === 'boolean' ? m[code] : !!(comp && comp.active);
+}
+
+// 차트 구간 비교(사용자 요청 2026-12-19 — PC 차트처럼 시작~끝을 정하면 그 구간의 수익률) — PC useChartInteraction의 구간 선택과 같은 셈:
+//   선(0% 맞춤 누적 수익률 %) 구간 수익률 = (100 + 끝) ÷ (100 + 시작) − 1 · 수익금 = 끝 cumProfit − 시작 cumProfit(둘 다 있을 때만) ·
+//   평가자산은 두 날의 값 그대로. rows = 차트 행(날짜 오름차순) · i·j = 행 번호(순서 무관) · series = [{ key, vals }].
+// 끝·시작 값이 없는 선은 그 구간 안에서 가장 가까운 값(시작은 뒤로 · 끝은 앞으로)으로 — 없으면 null.
+export function retRangeStats(rows: any, i: number, j: number, series: any): any {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length || !Number.isFinite(i) || !Number.isFinite(j)) return null;
+  let a = Math.max(0, Math.min(list.length - 1, Math.round(Math.min(i, j))));
+  let z = Math.max(0, Math.min(list.length - 1, Math.round(Math.max(i, j))));
+  if (z <= a) return null;
+  const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  const rates: Record<string, number | null> = {};
+  (Array.isArray(series) ? series : []).forEach((s: any) => {
+    const vals = s && Array.isArray(s.vals) ? s.vals : [];
+    let p = a; while (p <= z && !fin(vals[p])) p++;
+    let q = z; while (q >= p && !fin(vals[q])) q--;
+    rates[s.key] = p < q && 100 + vals[p] > 0 ? ((100 + vals[q]) / (100 + vals[p]) - 1) * 100 : null;
+  });
+  const s0 = list[a], s1 = list[z];
+  const profit = fin(s0.cumProfit) && fin(s1.cumProfit) ? s1.cumProfit - s0.cumProfit : null;
+  return {
+    i: a, j: z, from: s0.date, to: s1.date, rates,
+    ev0: fin(s0.evalAmount) ? s0.evalAmount : null, ev1: fin(s1.evalAmount) ? s1.evalAmount : null, profit,
+  };
 }
 
 export function retColor(key: string, scheme: unknown): string {

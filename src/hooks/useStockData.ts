@@ -363,6 +363,42 @@ export function useStockData({
     setCompStocks(prev => prev.filter((_, i) => i !== index));
   };
 
+  // 휴대폰 「수익률」 화면의 비교 종목 찾기(사용자 요청 2026-12-19 — 검색해서 넣고 빼기) — PC 칩과 같은 compStocks 한 곳.
+  // 이미 있는 코드면 켜기만 · 코드가 빈 칩이 있으면 그 자리에 · 없으면 새 칩(handleAddCompStock과 같은 색 차례) → handleCompStockBlur로 이름·이력.
+  const compStocksRef = useRef(compStocks);   // 한 번에 두 개를 넣어도 자리(번호)가 겹치지 않게 — 넣을 때 바로 고쳐 둔다
+  compStocksRef.current = compStocks;
+  const handleAddCompStockCode = (rawCode, rawName) => {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return;
+    const cur = compStocksRef.current || [];
+    const at = cur.findIndex(s => s && s.code === code);
+    if (at >= 0) {
+      if (!cur[at].active) setCompStocks(prev => prev.map((s, i) => (i === at && s.code === code ? { ...s, active: true } : s)));
+      handleCompStockBlur(at, code);
+      return;
+    }
+    const empty = cur.findIndex(s => s && !String(s.code || '').trim());
+    const name = String(rawName || '').trim() || code;
+    let index = empty;
+    if (empty >= 0) {
+      setCompStocks(prev => prev.map((s, i) => (i === empty ? { ...s, code, name, active: true, loading: false } : s)));
+    } else {
+      index = cur.length;
+      const nextId = cur.length ? Math.max(...cur.map(s => Number(s.id) || 0)) + 1 : 1;
+      const colorIdx = cur.length % (COMP_STOCK_EXTRA_COLORS.length + 3);
+      const allColors = ['#10b981', '#0ea5e9', '#ec4899', ...COMP_STOCK_EXTRA_COLORS];
+      const color = allColors[colorIdx] || COMP_STOCK_EXTRA_COLORS[colorIdx % COMP_STOCK_EXTRA_COLORS.length];
+      setCompStocks(prev => [...prev, { id: nextId, code, name, active: true, loading: false, color }]);
+    }
+    compStocksRef.current = empty >= 0 ? cur.map((s, i) => (i === empty ? { ...s, code, name, active: true } : s)) : [...cur, { code, name, active: true }];
+    handleCompStockBlur(index, code);
+  };
+  const handleRemoveCompStockCode = (rawCode) => {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return;
+    setCompStocks(prev => prev.filter(s => !(s && String(s.code || '').toUpperCase() === code)));
+  };
+
   // 비교종목 칩 안전 갱신 — await 뒤에는 사용자가 칩을 추가·삭제하거나 코드를 다시 고쳤을 수
   // 있어, 인덱스만 믿고 쓰면 **엉뚱한 칩에 결과가 꽂힌다**. 코드가 그대로일 때만 반영한다.
   const patchComp = (index: number, expectedCode: string, patch: Record<string, any>) => {
@@ -1721,6 +1757,8 @@ export function useStockData({
     handleSingleStockRefreshFor,   // 카드 별도 창(비활성 계좌) 전용 — 활성 경로는 위 위임
     handleAddCompStock,
     handleRemoveCompStock,
+    handleAddCompStockCode,
+    handleRemoveCompStockCode,
     handleCompStockBlur,
     handleToggleComp,
     handleFetchCompHistory,
