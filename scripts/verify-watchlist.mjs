@@ -626,6 +626,19 @@ if (C) {
       S('#97p11 손상 입력에도 던지지 않고 빈 배열', () => [compAvgLines(null, null, null, 'kr', null), compAvgLines(rows, [null, 'x', { active: true }, { code: 5, active: true }], HA, 'kr', 'x'), compAvgLines('x', comps, HA, 'kr', keys)],
         (v) => v.every((a) => Array.isArray(a) && a.length === 0));
     }
+    // ── 휴대폰 비교 차트 분석 숫자(시안 C — 사용자 확정 2026-12-20) ──
+    {
+      const { chartAnalysis, CHART_FIB_EXT } = C;
+      const w = [['2026-01-01', 100], ['2026-01-02', 120], ['2026-01-03', 90], ['2026-01-04', 60], ['2026-01-05', 110], ['2026-01-06', 84]];
+      const a = chartAnalysis(w, 3);
+      ok('#AN1 최대 하락 = 그때까지 최고(120) → 그 뒤 최저(60) = −50% · 고점·저점 날짜', Math.abs(a.mdd + 50) < 1e-9 && a.peak[0] === '2026-01-02' && a.trough[0] === '2026-01-04');
+      ok('#AN2 최근 저점 = 마지막 3거래일의 최저(60) · 저점 대비 = 84 ÷ 60 − 1', a.low[1] === 60 && Math.abs(a.fromLow - 40) < 1e-9);
+      ok('#AN3 전고점까지 = 120 ÷ 84 − 1 · 신고가 아님', Math.abs(a.toHigh - (120 / 84 - 1) * 100) < 1e-9 && a.newHigh === false);
+      ok('#AN4 목표 = 저점 + (최고 − 저점) × 1.272', Math.abs(a.target - (60 + 60 * CHART_FIB_EXT)) < 1e-9 && Math.abs(a.toTarget - (a.target / 84 - 1) * 100) < 1e-9);
+      const up = chartAnalysis([['2026-01-01', 10], ['2026-01-02', 11], ['2026-01-03', 12]]);
+      ok('#AN5 오르기만 한 구간 = 최대 하락 0 · 고점·저점 없음 · 신고가', up.mdd === 0 && up.peak === null && up.trough === null && up.newHigh === true);
+      ok('#AN6 2점 미만·손상 입력은 null(던지지 않음)', chartAnalysis([['2026-01-01', 10]]) === null && chartAnalysis(null) === null && chartAnalysis('x') === null);
+    }
     // ── 앞자리 0이 빠진 국내 코드 복원 후보(사용자 신고 2026-10-30: 0241D0 → 241D0 조회 실패) ──
     const { krCodeWithZeros } = C;
     eq('#98a krCodeWithZeros — 숫자가 든 1~5자 영숫자만 6자로(대문자)',
@@ -1248,7 +1261,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
     const iDim = CW.indexOf('dim?.before && <ReferenceArea');
     ok('#G86 딤 3밴드는 선보다 뒤에 선언 · ifOverflow="hidden" · CHART_SELECTION 토큰',
       iLine > 0 && iDim > iLine
-      && (CW.match(/<ReferenceArea [^>]*ifOverflow="hidden"/g) || []).length === 3
+      && (CW.match(/<ReferenceArea [^>]*fill=\{CHART_SELECTION\.[a-zA-Z]+\}[^>]*ifOverflow="hidden"/g) || []).length === 3
       && /fill=\{CHART_SELECTION\.dimFill\}/.test(CW) && /stroke=\{CHART_SELECTION\.windowStroke\}/.test(CW));
   }
   ok('#G87 구간 선택은 ref 정본 + 공용 상태 전이(chartSelStep) + window mouseup/blur 마무리',
@@ -1452,8 +1465,13 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   ok('#G100c 관심종목·차트 창: 국내 코드는 대문자로 추가한다',
     /const code = detectMarket\(raw\) === 'kr' \? raw\.toUpperCase\(\) : raw;/.test(P)
     && /const c = detectMarket\(c0\) === 'kr' \? c0\.toUpperCase\(\) : c0;/.test(CW));
+  ok('#AN7 휴대폰 비교 차트(시안 C): 좁은 화면이면 phoneView · 카드 = chartAnalysis · 고른 종목만 분석 표시 · PC 화면은 같은 조각 그대로',
+    /const PHONE_MQ = '\(max-width: 640px\)';/.test(CW) && /if \(narrow\) return phoneView;/.test(CW)
+    && /const anMap = useMemo\(\(\) => Object\.fromEntries\(series\.map\(\(s\) => \[s\.key, chartAnalysis\(s\.win\)\]\)\), \[series\]\);/.test(CW)
+    && /const fs = narrow \? /.test(CW) && /\{chipsBar\}[\s\S]*\{periodBtns\}[\s\S]*\{viewCtrls\}[\s\S]*\{maBar\}[\s\S]*\{infoBar\}[\s\S]*\{chartBox\}/.test(CW)
+    && /\}, \[narrow\]\);/.test(CW));
   ok('#G101 종목 차트 창: 종가 이력 조회 실패 시 국내 6자리로 다시 받고 맞으면 종목 코드를 고친다(겹치면 비교 종목을 뺀다)',
-    /krCodeWithZeros,\r?\n\} from '\.\.\/watchlistChart';/.test(CHART)
+    /krCodeWithZeros,(?: chartAnalysis,)?\r?\n\} from '\.\.\/watchlistChart';/.test(CHART)
     && /const zero = krCodeWithZeros\(s\.code\);/.test(CW) && /const p2 = await fetchWatchDaily\('kr', zero, from \|\| undefined\);/.test(CW)
     && /if \(isMain\) setMain\(\(m\) => \(m\.code === s\.code \? \{ \.\.\.m, code: zero, market: 'kr' \} : m\)\);/.test(CW)
     && /setComps\(\(p\) => p\.filter\(\(c\) => c\.code !== s\.code\)\);/.test(CW));

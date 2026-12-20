@@ -82,6 +82,43 @@ export function windowRate(win: any): { rate: number | null; first: Pair | null;
   return { rate: ok ? ((last as Pair)[1] / (first as Pair)[1] - 1) * 100 : null, first, last };
 }
 
+/** 휴대폰 비교 차트(시안 C — 사용자 확정 2026-12-20) 「최근 저점」을 찾는 거래일 수. */
+export const CHART_LOW_DAYS = 90;
+/** 목표 = 최근 저점 + (구간 최고 − 최근 저점) × 이 값(피보나치 1.272 확장). */
+export const CHART_FIB_EXT = 1.272;
+
+/**
+ * 비교 차트 종목 카드·차트 표시의 분석 숫자(사용자 요청 2026-12-20 — 최대 하락폭 · 최근 저점 대비 상승 · 앞으로의 목표).
+ * - mdd = 구간 안 「그때까지 최고 → 그 뒤 최저」의 가장 큰 하락(%) · peak·trough = 그 고점·저점
+ * - low = 마지막 lowDays 거래일의 최저 · fromLow = 지금 ÷ low − 1(%)
+ * - high = 구간 최고 · toHigh = high ÷ 지금 − 1(%) · newHigh = 지금이 구간 최고(0.5% 안)
+ * - target = low + (high − low) × CHART_FIB_EXT · toTarget = target ÷ 지금 − 1(%)
+ * 2점 미만이면 null(0%로 단언하지 않는다).
+ */
+export function chartAnalysis(win: any, lowDays: any = CHART_LOW_DAYS): any {
+  const w = goodPairs(win);
+  if (w.length < 2) return null;
+  const n = Number.isInteger(lowDays) && lowDays > 1 ? lowDays : CHART_LOW_DAYS;
+  let run = w[0], peak = w[0], trough = w[0], mdd = 0, high = w[0];
+  for (const p of w) {
+    if (p[1] > run[1]) run = p;
+    if (p[1] > high[1]) high = p;
+    const dd = (p[1] / run[1] - 1) * 100;
+    if (dd < mdd) { mdd = dd; peak = run; trough = p; }
+  }
+  const tail = w.slice(-n);
+  let low = tail[0];
+  for (const p of tail) if (p[1] < low[1]) low = p;
+  const cur = w[w.length - 1];
+  const target = low[1] + (high[1] - low[1]) * CHART_FIB_EXT;
+  return {
+    cur, mdd, peak: mdd < 0 ? peak : null, trough: mdd < 0 ? trough : null,
+    low, fromLow: (cur[1] / low[1] - 1) * 100,
+    high, toHigh: (high[1] / cur[1] - 1) * 100, newHigh: cur[1] >= high[1] * 0.995,
+    target, toTarget: (target / cur[1] - 1) * 100,
+  };
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // 종목 비교 차트 창(`/?stockChartWindow=1`)
 

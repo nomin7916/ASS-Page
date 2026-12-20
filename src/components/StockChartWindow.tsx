@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip } from 'recharts';
-import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, Activity, ArrowUpDown, Info } from 'lucide-react';
+import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, ChevronDown, Activity, ArrowUpDown, Info } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import CustomDatePicker from './CustomDatePicker';
 import { formatChangeRate, selectionDimBands } from '../utils';
@@ -17,7 +17,7 @@ import {
   EMPTY_CHART_SEL, chartSelStep,
   holdingsFor, holdingAvg, holdingPct, holdingLayout, normalizeHoldings, normalizeTradeMarks, tradeMarksFor, placeTradeMarks,
   MA_PRESETS, MA_MIN, MA_MAX, MAX_MA_LINES, MA_DEFAULT, maSelFromPeriods, maSlots, toggleMaSel, maColor, maFetchFrom, movingAverage, withMaRows,
-  holdingKey, normalizeHoldingCatalog, searchHoldingCatalog, catalogAccounts, krCodeWithZeros,
+  holdingKey, normalizeHoldingCatalog, searchHoldingCatalog, catalogAccounts, krCodeWithZeros, chartAnalysis,
 } from '../watchlistChart';
 
 /**
@@ -58,6 +58,25 @@ const fmtPct = (r) => (r == null || !Number.isFinite(r) ? '-' : `${r > 0 ? '+' :
 const seriesKey = (i) => `s${i}`;
 // 종가 보기의 오른쪽 눈금 id — 왼쪽은 recharts 기본(0)이라 딤·시작점·0% 선은 yAxisId 없이 그대로 왼쪽을 쓴다.
 const RIGHT_AXIS = 'R';
+// 휴대폰 화면(시안 C — 사용자 확정 2026-12-20): 이 폭 이하면 차트 위를 카드 한 줄 · 접는 설정 한 줄로 줄인다.
+const PHONE_MQ = '(max-width: 640px)';
+function useNarrow() {
+  const get = () => { try { return window.matchMedia(PHONE_MQ).matches; } catch { return false; } };
+  const [v, setV] = useState(get);
+  useEffect(() => {
+    let mq;
+    try { mq = window.matchMedia(PHONE_MQ); } catch { return undefined; }
+    const on = () => setV(mq.matches);
+    mq.addEventListener ? mq.addEventListener('change', on) : mq.addListener(on);
+    return () => (mq.removeEventListener ? mq.removeEventListener('change', on) : mq.removeListener(on));
+  }, []);
+  return v;
+}
+// 차트 위 분석 표시의 글(뒤에 바탕색 테두리 — 선이 지나가도 읽히게)
+function MarkText({ x, y, text, color, anchor = 'start' }) {
+  return <text x={x} y={y} fill={color} fontSize={10.5} fontWeight={700} textAnchor={anchor} stroke="#0b1120" strokeWidth={3} paintOrder="stroke">{text}</text>;
+}
+const fmtPct1 = (r) => (r == null || !Number.isFinite(r) ? '-' : `${r > 0 ? '+' : ''}${r.toFixed(1)}%`);
 const isUsd = (market) => market === 'us';
 // 보유 매입가 물음 주기 — 앱에서 종목을 사고팔거나 계좌를 고치면 이 주기 안에 선이 따라온다.
 const HOLD_PING_MS = 4000;
@@ -312,7 +331,12 @@ function StockChartPage() {
   const [trades, setTrades] = useState({});
   const [showTrades, setShowTrades] = useState(true);
   const [markPop, setMarkPop] = useState(null);
-  const [showInfo, setShowInfo] = useState(false);   // ⓘ 도움말(계산 방법·구간 고르기) — 평소엔 접어 둔다(사용자 요청 2026-12-16)
+  const [showInfo, setShowInfo] = useState(false);
+  // 휴대폰 화면 — 분석을 보여 줄 종목(''= 기준 종목) · 설정 펼침 · 종목 추가 펼침(이 창 메모리만)
+  const narrow = useNarrow();
+  const [focusCode, setFocusCode] = useState('');
+  const [optOpen, setOptOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);   // ⓘ 도움말(계산 방법·구간 고르기) — 평소엔 접어 둔다(사용자 요청 2026-12-16)
   // 이동평균선 `[{ n, c }]`(n = 일수 · c = 색 칸) · 보이기 · 대상 종목('' = 기준 종목) — 주소에만 남긴다.
   const [maSel, setMaSel] = useState(init.ma);
   const [showMa, setShowMa] = useState(init.maOn);
@@ -526,6 +550,15 @@ function StockChartPage() {
     });
   });
   const holdMulti = series.some((s) => s.hold.length > 1);   // 여러 계좌에 보유한 종목이 있을 때만 계좌별/통합 전환
+  // ── 휴대폰 분석(시안 C — 사용자 요청 2026-12-20): 종목마다 최대 하락·최근 저점 대비·전고점까지(watchlistChart.chartAnalysis) ·
+  //    카드에서 고른 한 종목만 차트에 최대 하락 구간·최근 저점·전고점·목표를 그린다(나머지 선은 흐리게). PC 화면은 그대로.
+  const anMap = useMemo(() => Object.fromEntries(series.map((s) => [s.key, chartAnalysis(s.win)])), [series]);
+  const fs = narrow ? (shown.find((s) => s.code === focusCode) || shown[0] || null) : null;
+  const fa = fs ? anMap[fs.key] : null;
+  const fBase = fs && fs.stat.first ? fs.stat.first[1] : 0;
+  const fY = (px) => (mode === 'pct' ? (fBase > 0 ? (px / fBase - 1) * 100 : null) : px);
+  const fLowAt = fa && fs.win.length > 1 ? fs.win.findIndex((p) => p[0] === fa.low[0]) / (fs.win.length - 1) : 0.5;
+  const fLowAnchor = fLowAt > 0.8 ? 'end' : fLowAt < 0.2 ? 'start' : 'middle';   // 끝에 가까운 저점은 글이 차트 밖으로 잘리지 않게
   const chartBoxRef = useRef(null);
   useEffect(() => {
     const box = chartBoxRef.current;
@@ -534,7 +567,7 @@ function StockChartPage() {
     const mo = new MutationObserver(() => stackAvgTags(box));
     mo.observe(box, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-avg-y'] });
     return () => mo.disconnect();
-  }, []);
+  }, [narrow]);   // 휴대폰 ↔ PC 화면이 바뀌면 차트 칸이 새로 생긴다
   const firstDate = rows[0]?.date || '';
   const lastDate = rows[rows.length - 1]?.date || '';
 
@@ -675,6 +708,498 @@ function StockChartPage() {
     ? `${fmtShort(view.customStart)}~${view.customEnd ? fmtShort(view.customEnd) : '현재'}`
     : view.period;
 
+  const pickPeriod = (pd) => setView((v) => normalizeChartView(pd === CHART_CUSTOM_PERIOD
+    ? { ...v, period: pd, customStart: v.customStart || periodCutoff('1개월', todayKST()) }
+    : { ...v, period: pd }));
+  // ── 화면 조각 — PC(위에서 아래로 한 줄씩)와 휴대폰(시안 C · 사용자 확정 2026-12-20)이 같은 조각을 다르게 놓는다 ──
+  const chipsBar = (
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-gray-800/70">
+        {series.map((s) => {
+          const st = status[s.code];
+          return (
+            <div key={s.code} className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]" style={{ borderColor: `${s.color}80`, backgroundColor: `${s.color}14` }}>
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+              <span className="font-mono text-gray-400">{s.code}</span>
+              <span className="font-bold max-w-[180px] truncate" style={{ color: s.color }} title={s.name}>{s.name}</span>
+              <span className={`tabular-nums font-semibold ${rateCls(s.stat.rate)}`}>{fmtPct(s.stat.rate)}</span>
+              {s.hold.length > 0 && (
+                <span className="tabular-nums text-gray-400 cursor-help" title={holdTitle(s)}>
+                  {s.holdShown[0]?.sum ? '평균 매입' : '매입'} {s.holdShown.slice(0, 3).map((h) => fmtAvg(s.market, h.avg)).join(' / ')}{s.holdShown.length > 3 ? ` 외 ${s.holdShown.length - 3}계좌` : ''}
+                </span>
+              )}
+              {st === 'loading' && <RefreshCw size={10} className="animate-spin text-gray-500" />}
+              {st === 'fail' && (
+                <span className="flex items-center gap-0.5 text-red-400/90">
+                  조회 실패 · 시장
+                  {MARKETS.map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => fixMarket(s, m)}
+                      className={`rounded px-1 border ${s.market === m ? 'border-amber-500/50 text-amber-300' : 'border-gray-700 text-gray-400 hover:text-amber-300'}`}
+                    >{MARKET_LABEL[m]}</button>
+                  ))}
+                </span>
+              )}
+              {s.i > 0 && (
+                <button onClick={() => removeComp(s.code)} title="비교에서 빼기" className="text-gray-600 hover:text-red-400 transition-colors">
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {comps.length < MAX_CHART_COMPS && (
+          <CompPicker catalog={catalog} has={inChart} onPick={pickComp} onCode={addCode} onMsg={setInputMsg} />
+        )}
+        {inputMsg && <span className="text-[11px] text-amber-300">{inputMsg}</span>}
+      </div>
+  );
+  const customRange = (
+    <>
+        {view.period === CHART_CUSTOM_PERIOD && (
+          <span className="flex items-center gap-1 text-[11px] text-gray-300 ml-1">
+            <CustomDatePicker
+              value={view.customStart}
+              followScroll
+              onChange={(v) => setView((cur) => normalizeChartView({ ...cur, customStart: v, customEnd: cur.customEnd && v > cur.customEnd ? '' : cur.customEnd }))}
+            />
+            <span className="text-gray-500">~</span>
+            <CustomDatePicker
+              value={view.customEnd}
+              placeholder="현재"
+              followScroll
+              onChange={(v) => setView((cur) => normalizeChartView({ ...cur, customEnd: v >= todayKST() ? '' : v }))}
+            />
+            {view.customEnd && (
+              <button onClick={() => setView((cur) => ({ ...cur, customEnd: '' }))} title="종료일 비우기 — 현재까지" className="text-gray-500 hover:text-red-400 p-0.5"><X size={10} /></button>
+            )}
+          </span>
+        )}
+    </>
+  );
+  const periodBtns = (
+    <>
+        {CHART_PERIODS.map((pd) => (
+          <button
+            key={pd}
+            onClick={() => pickPeriod(pd)}
+            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium border transition-colors ${
+              view.period === pd ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'border-gray-700 text-gray-400 hover:text-amber-300'
+            }`}
+          >
+            {pd === CHART_CUSTOM_PERIOD && <Calendar size={11} />}{pd === CHART_CUSTOM_PERIOD ? '기간' : pd}
+          </button>
+        ))}
+        {customRange}
+    </>
+  );
+  const viewCtrls = (
+    <>
+        {tradeAny && (
+          <button
+            onClick={() => { setShowTrades((v) => !v); setMarkPop(null); }}
+            title={showTrades ? '매수·매도 표시 숨기기' : '매수·매도 표시 보이기'}
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] transition-colors ${
+              showTrades ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-gray-700 text-gray-500 hover:text-rose-300'
+            }`}
+          ><ArrowUpDown size={11} /> 매매</button>
+        )}
+        {holdAny && (
+          <span className={`flex items-center rounded border overflow-hidden text-[11px] ${showAvg ? 'border-amber-500/40' : 'border-gray-700'}`}>
+            <button
+              onClick={() => setShowAvg((v) => !v)}
+              title={showAvg ? '보유 종목 매입가 점선 숨기기' : '보유 종목 매입가 점선 보이기(포트폴리오 테이블의 구매단가)'}
+              className={`flex items-center gap-1 px-2 py-1 transition-colors ${
+                showAvg ? 'bg-amber-500/10 text-amber-300' : 'text-gray-500 hover:text-amber-300'
+              }`}
+            ><Wallet size={11} /> 매입가</button>
+            {/* 같은 종목을 여러 계좌에 보유했을 때만 — 계좌별(계좌마다 한 줄) ↔ 통합(전 계좌 평균 매입가 한 줄) */}
+            {holdMulti && [['acct', '계좌별', '계좌마다 매입가 한 줄씩(점선 무늬로 계좌 구분)'], ['sum', '통합', '전 계좌 평균 매입가 한 줄(총 투자금액 ÷ 총 수량)']].map(([m, label, tip]) => (
+              <button
+                key={m}
+                onClick={() => setAvgMode(m)}
+                title={tip}
+                className={`px-2 py-1 border-l transition-colors ${showAvg ? 'border-amber-500/30' : 'border-gray-700'} ${
+                  avgMode === m ? 'bg-amber-500/20 text-amber-200 font-semibold' : 'text-gray-500 hover:text-gray-300'
+                }`}
+              >{label}</button>
+            ))}
+          </span>
+        )}
+        <span className="flex items-center rounded border border-gray-700 overflow-hidden text-[11px]">
+          <button
+            onClick={() => setMode('pct')}
+            title="수익률(%) — 각 종목을 조회 시작일 종가 0%로 맞춰 비교"
+            className={`flex items-center gap-1 px-2 py-1 transition-colors ${mode === 'pct' ? 'bg-red-900/30 text-red-300' : 'text-gray-500 hover:text-gray-300'}`}
+          ><Percent size={11} /> 수익률</button>
+          <button
+            onClick={() => setMode('price')}
+            title="종가 — 각 종목의 실제 시세를 겹쳐 비교(같은 통화는 한 눈금 · 원화와 달러가 섞이면 기준 종목과 다른 통화는 오른쪽 눈금)"
+            className={`flex items-center gap-1 px-2 py-1 border-l border-gray-700 transition-colors ${mode === 'price' ? 'bg-sky-900/30 text-sky-300' : 'text-gray-500 hover:text-gray-300'}`}
+          ><TrendingUp size={11} /> 종가</button>
+        </span>
+    </>
+  );
+  const maBar = (
+      <div className="flex flex-wrap items-center gap-1.5 px-4 py-1.5 border-b border-gray-800/70 text-[11px]">
+        <button
+          onClick={toggleMa}
+          title={showMa ? '이동평균선 숨기기(고른 기간은 그대로 둡니다)' : '이동평균선 보이기'}
+          className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-medium transition-colors ${
+            showMa ? 'bg-lime-500/10 border-lime-500/40 text-lime-300' : 'border-gray-700 text-gray-500 hover:text-lime-300'
+          }`}
+        ><Activity size={11} /> 이평선</button>
+        {showMa && maChips.map((n) => {
+          const on = maSel.find((x) => x.n === n);
+          const color = on ? maColor(on.c) : '';
+          const line = on ? maLines.find((l) => l.n === n) : null;
+          const r = line ? maReadout(line) : null;
+          const tip = !on
+            ? `${n}일 이동평균선 그리기`
+            : line && !line.pts.length && status[maCode] === 'ok'
+              ? `${n}일 이동평균선 — 종가가 ${n}개보다 적어 아직 그릴 수 없습니다(클릭하면 끕니다)`
+              : `${n}일 이동평균선${r ? ` ${fmtWatchPrice(maS.market, r.v)}(${fmtShort(r.date)})${r.gap != null ? ` · 종가는 이평선보다 ${fmtPct(r.gap)}` : ''}` : ''} — 클릭하면 끕니다`;
+          return (
+            <button
+              key={n}
+              onClick={() => pickMa(n)}
+              title={tip}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 tabular-nums transition-colors ${
+                on ? 'bg-white/[0.04] font-semibold' : 'border-gray-700/80 text-gray-500 hover:text-gray-300 hover:border-gray-500'
+              }`}
+              style={on ? { borderColor: color, color } : undefined}
+            >
+              {on && <span className="inline-block w-3 h-[3px] rounded-full" style={{ backgroundColor: color }} />}
+              {n}일
+              {r && <span className="font-normal text-gray-300">{fmtWatchPrice(maS.market, r.v)}</span>}
+              {on && line && !line.pts.length && status[maCode] === 'ok' && <span className="font-normal text-gray-600">자료 부족</span>}
+            </button>
+          );
+        })}
+        {showMa && (
+          <span className="inline-flex items-center rounded border border-gray-700 overflow-hidden">
+            <input
+              value={maText}
+              onChange={(e) => { setMaText(e.target.value.replace(/[^0-9]/g, '').slice(0, 3)); setMaMsg(''); }}
+              onKeyDown={(e) => { if (e.nativeEvent && e.nativeEvent.isComposing) return; if (e.key === 'Enter') addMaText(); }}
+              inputMode="numeric"
+              placeholder="직접"
+              title={`원하는 일수(${MA_MIN}~${MA_MAX})를 넣고 Enter — 예: 33`}
+              className="w-10 bg-transparent pl-1.5 py-0.5 text-gray-200 placeholder-gray-600 tabular-nums focus:outline-none"
+            />
+            <span className="text-gray-600 pr-1">일</span>
+            <button onClick={addMaText} title="이 일수의 이동평균선 추가" className="px-1.5 py-1 border-l border-gray-700 text-gray-400 hover:text-lime-300 transition-colors">
+              <Plus size={10} />
+            </button>
+          </span>
+        )}
+        {showMa && maS && shown.length > 1 && (
+          <label className="inline-flex items-center gap-1 text-gray-500 ml-1" title="이동평균선을 그릴 종목">
+            대상
+            <select
+              value={maS.code}
+              onChange={(e) => setMaTarget(e.target.value === main.code ? '' : e.target.value)}
+              className="bg-gray-900 border border-gray-700 rounded px-1 py-0.5 text-[11px] max-w-[11rem] focus:outline-none focus:border-lime-500/60"
+              style={{ color: maS.color }}
+            >
+              {series.map((s) => <option key={s.key} value={s.code} style={{ color: s.color, backgroundColor: '#111827' }}>{s.name}</option>)}
+            </select>
+          </label>
+        )}
+        {maMsg && <span className="text-amber-300">{maMsg}</span>}
+      </div>
+  );
+  const infoBar = (
+      <div className="px-4 py-2 border-b border-gray-800/70 text-[12px] flex flex-wrap items-center gap-x-4 gap-y-1 min-h-[34px]">
+        <span className="font-semibold text-gray-300">{infoTitle}</span>
+        {shown.map((s) => {
+          let rate = null, a = null, b = null, note = '';
+          if (dim) {
+            const r = rangeRate(s.win, selFrom, selTo);
+            rate = r.rate; a = r.first; b = r.last;
+          } else if (hover) {
+            const c = closeOnOrBefore(s.win, hover);
+            const row = rows.find((x) => x.date === hover);
+            b = c;
+            rate = row && row[s.key] != null ? row[s.key] : (c && s.stat.first ? (c[1] / s.stat.first[1] - 1) * 100 : null);
+            if (c && c[0] !== hover) note = ` (${fmtShort(c[0])} 종가)`;
+          } else {
+            rate = s.stat.rate; a = s.stat.first; b = s.stat.last;
+          }
+          return (
+            <span key={s.key} className="flex items-center gap-1.5 tabular-nums">
+              <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: s.color }} />
+              <span className="text-gray-400 max-w-[140px] truncate">{s.name}</span>
+              <span className={`font-bold ${rateCls(rate)}`}>{fmtPct(rate)}</span>
+              {a && b && (
+                <span className="text-gray-500 text-[11px]">
+                  {fmtWatchPrice(s.market, a[1])} → {fmtWatchPrice(s.market, b[1])}{!dim && s.liveTail ? '(현재가)' : ''}
+                </span>
+              )}
+              {!a && b && <span className="text-gray-500 text-[11px]">종가 {fmtWatchPrice(s.market, b[1])}{note}</span>}
+            </span>
+          );
+        })}
+        {/* 구간을 고르는 중에만 다음 할 일을 짧게 — 평소 사용법은 머리의 ⓘ 도움말(2026-12-16) */}
+        {rows.length > 1 && (sel.anchor || dim) && (
+          <span className="ml-auto text-[10px] text-gray-500 whitespace-nowrap">
+            {sel.anchor ? '끝점 클릭 · Esc 취소' : '클릭 · Esc 해제'}
+          </span>
+        )}
+      </div>
+  );
+  const chartBox = (
+      <div ref={chartBoxRef} className="relative flex-1 min-h-[300px] px-2 py-3 select-none cursor-crosshair">
+        {rows.length < 2 ? (
+          <div className="h-full flex items-center justify-center text-sm text-gray-500">
+            {Object.values(status).includes('loading') || !(main.code in dailyMap)
+              ? '종가 이력을 불러오는 중…'
+              : status[main.code] === 'fail'
+                ? '종가 이력을 불러오지 못했습니다 — 위 칩에서 시장을 바꾸거나 새로고침하세요.'
+                : `${periodLabel} 구간에 종가가 1개 이하입니다 — 기간을 넓혀 보세요.`}
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%" minHeight={280}>
+            {/* onDoubleClick은 <RechartsTooltip>이 있어야 바인딩된다(recharts tooltipEvents) — 툴팁을 빼지 말 것. */}
+            <ComposedChart data={rows} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onDoubleClick={onDouble} onMouseLeave={() => setHover('')}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
+              <XAxis dataKey="date" tickFormatter={chartDateLabel} stroke="#9ca3af" tick={{ fontSize: 10 }} minTickGap={40} />
+              {mode === 'pct' ? (
+                <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => `${Number(v).toFixed(0)}%`} width={48} domain={['auto', 'auto']} />
+              ) : (
+                <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => fmtWatchPrice(main.market, v)} width={72} domain={['auto', 'auto']} />
+              )}
+              {rightS && (
+                <YAxis yAxisId={RIGHT_AXIS} orientation="right" stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => fmtWatchPrice(rightS.market, v)} width={72} domain={['auto', 'auto']} />
+              )}
+              {mode === 'pct' && <ReferenceLine y={0} stroke="#6b7280" strokeDasharray="4 3" />}
+              <RechartsTooltip content={() => null} cursor={{ stroke: '#e5e7eb', strokeWidth: 1 }} />
+              {/* 이동평균선 — 시세 선보다 **앞**에 선언해 시세 선이 위에 그려지게(paint 순서 = 선언 순서).
+                  시세 선보다 가늘게, 색은 MA_COLORS(종목 선 색과 겹치지 않는 색)만 쓴다. 대상 종목과 같은 눈금. */}
+              {maLines.map((m) => (
+                <Line
+                  key={m.key}
+                  type="monotone"
+                  dataKey={mode === 'pct' ? m.key : `px:${m.key}`}
+                  yAxisId={maAxis}
+                  stroke={m.color}
+                  strokeWidth={1.3}
+                  strokeOpacity={0.95}
+                  dot={false}
+                  activeDot={false}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              ))}
+              {shown.map((s) => (
+                <Line
+                  key={s.key}
+                  type="monotone"
+                  dataKey={mode === 'pct' ? s.key : `px:${s.key}`}
+                  yAxisId={s.axisId}
+                  stroke={s.color}
+                  strokeWidth={fs ? (s.key === fs.key ? 2.2 : 1.3) : s.i === 0 ? 2 : 1.5}
+                  strokeOpacity={fs && s.key !== fs.key ? 0.35 : 1}
+                  dot={false}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              ))}
+              {/* 휴대폰: 고른 종목의 분석 표시 — 최대 하락 구간(빨강) · 전고점(회색 점선) · 목표(하늘색, 피보나치 1.272) · 최근 저점(초록 점 → 지금) */}
+              {fa && fa.peak && fY(fa.peak[1]) != null && (
+                <ReferenceArea x1={fa.peak[0]} x2={fa.trough[0]} y1={fY(fa.trough[1])} y2={fY(fa.peak[1])} yAxisId={fs.axisId} fill="#f87171" fillOpacity={0.1} stroke="#f87171" strokeOpacity={0.55} strokeDasharray="3 3" ifOverflow="hidden"
+                  label={({ viewBox }) => <MarkText x={viewBox.x + 3} y={viewBox.y + viewBox.height - 4} text={`최대 하락 ${fmtPct1(fa.mdd)}`} color="#f87171" />} />
+              )}
+              {fa && fY(fa.high[1]) != null && (
+                <ReferenceLine y={fY(fa.high[1])} yAxisId={fs.axisId} stroke="#94a3b8" strokeOpacity={0.75} strokeDasharray="1 3" ifOverflow="hidden"
+                  label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width - 4} y={viewBox.y - 4} anchor="end" text={fa.newHigh ? '신고가' : `전고점 ${fmtPct1(fa.toHigh)}`} color="#cbd5e1" />} />
+              )}
+              {fa && fY(fa.target) != null && (
+                <ReferenceLine y={fY(fa.target)} yAxisId={fs.axisId} stroke="#7dd3fc" strokeOpacity={0.85} strokeDasharray="5 4" ifOverflow="extendDomain"
+                  label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width - 4} y={viewBox.y - 4} anchor="end" text={`목표 ${fmtPct1(fa.toTarget)}`} color="#7dd3fc" />} />
+              )}
+              {fa && fY(fa.low[1]) != null && fa.low[0] !== fa.cur[0] && (
+                <ReferenceLine segment={[{ x: fa.low[0], y: fY(fa.low[1]) }, { x: fa.cur[0], y: fY(fa.cur[1]) }]} yAxisId={fs.axisId} stroke="#4ade80" strokeOpacity={0.8} strokeDasharray="4 3" ifOverflow="hidden" />
+              )}
+              {fa && fY(fa.low[1]) != null && (
+                <ReferenceDot x={fa.low[0]} y={fY(fa.low[1])} yAxisId={fs.axisId} r={4} fill="#4ade80" stroke="#0b1120" strokeWidth={1.5} ifOverflow="hidden"
+                  label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width / 2} y={viewBox.y + viewBox.height + 13} anchor={fLowAnchor} text={`저점 대비 ${fmtPct1(fa.fromLow)}`} color="#4ade80" />} />
+              )}
+              {/* 보유 매입가 점선 — 선보다 **뒤**에 선언해 태그가 시세 선 위에 보이게(paint 순서 = 선언 순서).
+                  ifOverflow="extendDomain": 눈금을 넓혀 선을 넣는다 — 시세가 납작해질 만큼 먼 매입가는
+                  holdingLayout이 미리 가장자리 표시로 돌려 이 목록에서 빠진다(pins[i] !== ''). */}
+              {avgLines.map((l, i) => avgLayout.pins[i] === '' && (
+                <ReferenceLine key={l.key} y={l.v} yAxisId={l.s.axisId} stroke={l.s.color} strokeOpacity={0.9} strokeWidth={1.2} strokeDasharray={l.dash} ifOverflow="extendDomain"
+                  label={({ viewBox }) => <AvgTag viewBox={viewBox} text={avgText(l)} color={l.s.color} />} />
+              ))}
+              {tradeDots.map((t) => (
+                <ReferenceDot key={t.key} x={t.m.date} y={t.y} yAxisId={t.s.axisId} r={9} ifOverflow="visible"
+                  shape={(p) => <TradeMarkShape cx={p.cx} cy={p.cy} side={t.m.side}
+                    onPick={(el) => {
+                      const box = chartBoxRef.current?.getBoundingClientRect();
+                      const r = el.getBoundingClientRect();
+                      const q = quotes[t.s.code];   // 현재가(시세 → 없으면 구간 마지막 종가) — 매매 창의 수익률·손익
+                      const now = q && Number(q.price) > 0 ? Number(q.price) : (t.s.stat.last ? t.s.stat.last[1] : 0);
+                      setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now });
+                    }} />} />
+              ))}
+              {hoverLevels.map((h) => (
+                <ReferenceLine key={`hl-${h.key}`} y={h.v} yAxisId={h.axisId} stroke={h.color} strokeOpacity={0.55} strokeWidth={1} ifOverflow="hidden"
+                  label={{ value: h.text, position: h.axisId === RIGHT_AXIS ? 'right' : 'left', fill: h.color, fontSize: 10, fontWeight: 700 }} />
+              ))}
+              {hoverLevels.map((h) => (
+                <ReferenceDot key={`hd-${h.key}`} x={hover} y={h.v} yAxisId={h.axisId} r={4} fill="#f9fafb" stroke={h.color} strokeWidth={2} ifOverflow="hidden" />
+              ))}
+              {/* 비선택 구간 딤 — 선보다 **뒤에** 선언해야 선 위에 덮인다(paint 순서 = 선언 순서).
+                  경계 날짜에서 discard로 밴드가 사라지지 않게 ifOverflow="hidden"(수익률 차트와 같은 규약). */}
+              {dim?.before && <ReferenceArea x1={dim.before.from} x2={dim.before.to} fill={CHART_SELECTION.dimFill} fillOpacity={CHART_SELECTION.dimOpacity} stroke="none" ifOverflow="hidden" />}
+              {dim?.after && <ReferenceArea x1={dim.after.from} x2={dim.after.to} fill={CHART_SELECTION.dimFill} fillOpacity={CHART_SELECTION.dimOpacity} stroke="none" ifOverflow="hidden" />}
+              {dim && <ReferenceArea x1={dim.start} x2={dim.end} fill={CHART_SELECTION.windowFill} fillOpacity={CHART_SELECTION.windowOpacity} stroke={CHART_SELECTION.windowStroke} strokeWidth={CHART_SELECTION.windowStrokeWidth} ifOverflow="hidden" />}
+              {/* 더블클릭으로 고정한 시작점 — 딤·선택창보다 **뒤**에 그려야 위에 보인다.
+                  ifOverflow="hidden" 필수(첫 날짜에 찍으면 기본값 discard가 선을 통째로 버린다 — 수익률 차트와 같은 근거). */}
+              {sel.anchor && (
+                <ReferenceLine
+                  x={sel.anchor}
+                  stroke={CHART_SELECTION.anchorStroke}
+                  strokeWidth={CHART_SELECTION.anchorStrokeWidth}
+                  strokeDasharray={CHART_SELECTION.anchorDash}
+                  ifOverflow="hidden"
+                  label={{ value: '시작', position: 'insideTopLeft', fill: CHART_SELECTION.anchorStroke, fontSize: 10 }}
+                />
+              )}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} />}
+        {/* 매입가가 차트 범위 밖(눈금을 넓히면 시세 선이 납작해지는 거리) — 그 방향 가장자리에 값만 표시 */}
+        {rows.length > 1 && ['top', 'bottom'].map((pin) => avgLines.some((l, i) => avgLayout.pins[i] === pin) && (
+          <div key={pin} className={`absolute ${rightS ? 'right-24' : 'right-6'} ${pin === 'top' ? 'top-4' : 'bottom-12'} flex flex-col items-end gap-1 pointer-events-none`}>
+            {avgLines.map((l, i) => avgLayout.pins[i] === pin && (
+              <span key={l.key} className="rounded border px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums bg-[#0b1120]/90" style={{ borderColor: l.s.color, color: l.s.color }}>
+                {pin === 'top' ? '▲' : '▼'} {avgText(l)}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+  );
+
+  // ── 휴대폰 화면(시안 C — 사용자 확정 2026-12-20): 머리 · 접는 설정 한 줄 · 종목 카드(누르면 그 종목 분석) · 차트 · 아래 기간 ──
+  const loadingAny = Object.values(status).includes('loading');
+  const optSummary = [
+    periodLabel,
+    mode === 'pct' ? '수익률' : '종가',
+    holdAny ? (showAvg ? `매입가 ${holdMulti ? (avgMode === 'sum' ? '통합' : '계좌별') : '켬'}` : '매입가 끔') : '',
+    tradeAny ? `매매 ${showTrades ? '켬' : '끔'}` : '',
+    showMa && maSel.length ? `이평선 ${[...maSel].sort((a, b) => a.n - b.n).map((m) => m.n).join('·')}일` : '이평선 끔',
+  ].filter(Boolean).join(' · ');
+  const cardCell = (label, v, cls) => (
+    <span className="min-w-0">
+      <span className="block text-[9.5px] text-gray-500">{label}</span>
+      <span className={`block text-[11.5px] font-bold tabular-nums truncate ${cls}`}>{v}</span>
+    </span>
+  );
+  const phoneView = (
+    <div className="fixed inset-0 bg-[#0b1120] flex flex-col text-gray-200">
+      <div className="flex items-center gap-1.5 px-2 py-2 border-b border-gray-800">
+        <button onClick={() => { try { window.close(); } catch {} }} aria-label="창 닫기" className="p-1.5 text-gray-400"><X size={18} /></button>
+        <span className="flex-1 min-w-0 text-[15px] font-bold text-gray-100 truncate">비교 차트</span>
+        <button onClick={refreshAll} aria-label="새로고침" className="p-1.5 text-gray-400"><RefreshCw size={15} className={loadingAny ? 'animate-spin' : ''} /></button>
+        {comps.length < MAX_CHART_COMPS && (
+          <button
+            onClick={() => setAddOpen((v) => !v)}
+            aria-expanded={addOpen}
+            className={`flex items-center gap-1 rounded-full border px-3 py-1 text-[12px] font-semibold ${addOpen ? 'border-sky-400/60 text-sky-300 bg-sky-500/10' : 'border-gray-600 text-gray-200'}`}
+          ><Plus size={13} /> 종목</button>
+        )}
+      </div>
+      {addOpen && comps.length < MAX_CHART_COMPS && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-800">
+          <CompPicker catalog={catalog} has={inChart} onPick={pickComp} onCode={addCode} onMsg={setInputMsg} />
+          {inputMsg && <span className="text-[11px] text-amber-300">{inputMsg}</span>}
+        </div>
+      )}
+      {!addOpen && inputMsg && <div className="px-3 py-1 text-[11px] text-amber-300 border-b border-gray-800">{inputMsg}</div>}
+      <button
+        onClick={() => setOptOpen((v) => !v)}
+        aria-expanded={optOpen}
+        className="flex items-center gap-1.5 px-3 py-2 border-b border-gray-800 text-left text-[12px] text-gray-400"
+      >
+        <span className="flex-1 min-w-0 truncate">{optSummary}</span>
+        <ChevronDown size={14} className={`shrink-0 transition-transform ${optOpen ? 'rotate-180' : ''}`} />
+      </button>
+      {optOpen && (
+        <div className="border-b border-gray-800 max-h-[45vh] overflow-y-auto">
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">{viewCtrls}</div>
+          {maBar}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2 px-3 py-2">
+        {series.map((s) => {
+          const an = anMap[s.key];
+          const on = !!fs && fs.code === s.code;
+          const st = status[s.code];
+          return (
+            <div
+              key={s.code}
+              role="button"
+              tabIndex={0}
+              aria-pressed={on}
+              onClick={() => setFocusCode(s.i === 0 ? '' : s.code)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFocusCode(s.i === 0 ? '' : s.code); } }}
+              className="relative rounded-xl border bg-[#111827] px-2.5 py-2 cursor-pointer"
+              style={{ borderColor: on ? s.color : '#1e293b' }}
+            >
+              <div className="flex items-center gap-1.5 pr-5">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+                <span className="text-[12px] font-bold truncate" style={{ color: s.color }}>{s.name}</span>
+                {st === 'loading' && <RefreshCw size={10} className="shrink-0 animate-spin text-gray-500" />}
+              </div>
+              <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                <span className="text-[10px] text-gray-500 truncate">{periodLabel}</span>
+                <span className={`text-[15px] font-bold tabular-nums ${rateCls(s.stat.rate)}`}>{fmtPct(s.stat.rate)}</span>
+              </div>
+              {st === 'fail' ? (
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[10.5px] text-red-400/90" onClick={(e) => e.stopPropagation()}>
+                  조회 실패
+                  {MARKETS.map((m) => (
+                    <button key={m} onClick={() => fixMarket(s, m)} className={`rounded px-1 border ${s.market === m ? 'border-amber-500/50 text-amber-300' : 'border-gray-700 text-gray-400'}`}>{MARKET_LABEL[m]}</button>
+                  ))}
+                </div>
+              ) : an && (
+                <div className="mt-1 grid grid-cols-3 gap-1">
+                  {cardCell('최대 하락', fmtPct1(an.mdd), 'text-blue-400')}
+                  {cardCell('저점 대비', fmtPct1(an.fromLow), 'text-red-400')}
+                  {cardCell('전고점', an.newHigh ? '신고가' : fmtPct1(an.toHigh), an.newHigh ? 'text-amber-300' : 'text-gray-300')}
+                </div>
+              )}
+              {s.i > 0 && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); removeComp(s.code); }}
+                  aria-label="비교에서 빼기"
+                  className="absolute top-1 right-1 p-1 text-gray-600"
+                ><X size={12} /></button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {(hover || dim || sel.anchor) && infoBar}
+      {chartBox}
+      {view.period === CHART_CUSTOM_PERIOD && <div className="flex items-center justify-center px-3 pt-2 border-t border-gray-800">{customRange}</div>}
+      <div className="flex items-center gap-1 px-2 pt-2 border-t border-gray-800" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
+        {CHART_PERIODS.map((pd) => (
+          <button
+            key={pd}
+            onClick={() => pickPeriod(pd)}
+            aria-label={pd === CHART_CUSTOM_PERIOD ? '기간 직접 선택' : undefined}
+            className={`flex-1 inline-flex items-center justify-center rounded-md py-1.5 text-[11.5px] font-semibold ${view.period === pd ? 'bg-yellow-400 text-gray-900' : 'text-gray-400'}`}
+          >{pd === CHART_CUSTOM_PERIOD ? <Calendar size={13} /> : pd}</button>
+        ))}
+      </div>
+    </div>
+  );
+
   if (!main.code) {
     return (
       <div className="fixed inset-0 bg-[#0b1120] flex items-center justify-center text-gray-400 text-sm">
@@ -682,6 +1207,8 @@ function StockChartPage() {
       </div>
     );
   }
+
+  if (narrow) return phoneView;
 
   return (
     <div className="fixed inset-0 bg-[#0b1120] flex flex-col text-gray-200">
@@ -758,349 +1285,20 @@ function StockChartPage() {
         </ul>
       )}
 
-      {/* 비교 종목 칩 + 추가 */}
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-gray-800/70">
-        {series.map((s) => {
-          const st = status[s.code];
-          return (
-            <div key={s.code} className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]" style={{ borderColor: `${s.color}80`, backgroundColor: `${s.color}14` }}>
-              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
-              <span className="font-mono text-gray-400">{s.code}</span>
-              <span className="font-bold max-w-[180px] truncate" style={{ color: s.color }} title={s.name}>{s.name}</span>
-              <span className={`tabular-nums font-semibold ${rateCls(s.stat.rate)}`}>{fmtPct(s.stat.rate)}</span>
-              {s.hold.length > 0 && (
-                <span className="tabular-nums text-gray-400 cursor-help" title={holdTitle(s)}>
-                  {s.holdShown[0]?.sum ? '평균 매입' : '매입'} {s.holdShown.slice(0, 3).map((h) => fmtAvg(s.market, h.avg)).join(' / ')}{s.holdShown.length > 3 ? ` 외 ${s.holdShown.length - 3}계좌` : ''}
-                </span>
-              )}
-              {st === 'loading' && <RefreshCw size={10} className="animate-spin text-gray-500" />}
-              {st === 'fail' && (
-                <span className="flex items-center gap-0.5 text-red-400/90">
-                  조회 실패 · 시장
-                  {MARKETS.map((m) => (
-                    <button
-                      key={m}
-                      onClick={() => fixMarket(s, m)}
-                      className={`rounded px-1 border ${s.market === m ? 'border-amber-500/50 text-amber-300' : 'border-gray-700 text-gray-400 hover:text-amber-300'}`}
-                    >{MARKET_LABEL[m]}</button>
-                  ))}
-                </span>
-              )}
-              {s.i > 0 && (
-                <button onClick={() => removeComp(s.code)} title="비교에서 빼기" className="text-gray-600 hover:text-red-400 transition-colors">
-                  <X size={11} />
-                </button>
-              )}
-            </div>
-          );
-        })}
-        {comps.length < MAX_CHART_COMPS && (
-          <CompPicker catalog={catalog} has={inChart} onPick={pickComp} onCode={addCode} onMsg={setInputMsg} />
-        )}
-        {inputMsg && <span className="text-[11px] text-amber-300">{inputMsg}</span>}
-      </div>
+      {chipsBar}
 
       {/* 기간 · 표시 방식 */}
       <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-gray-800/70">
-        {CHART_PERIODS.map((pd) => (
-          <button
-            key={pd}
-            onClick={() => setView((v) => normalizeChartView(pd === CHART_CUSTOM_PERIOD
-              ? { ...v, period: pd, customStart: v.customStart || periodCutoff('1개월', todayKST()) }
-              : { ...v, period: pd }))}
-            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium border transition-colors ${
-              view.period === pd ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'border-gray-700 text-gray-400 hover:text-amber-300'
-            }`}
-          >
-            {pd === CHART_CUSTOM_PERIOD && <Calendar size={11} />}{pd === CHART_CUSTOM_PERIOD ? '기간' : pd}
-          </button>
-        ))}
-        {view.period === CHART_CUSTOM_PERIOD && (
-          <span className="flex items-center gap-1 text-[11px] text-gray-300 ml-1">
-            <CustomDatePicker
-              value={view.customStart}
-              followScroll
-              onChange={(v) => setView((cur) => normalizeChartView({ ...cur, customStart: v, customEnd: cur.customEnd && v > cur.customEnd ? '' : cur.customEnd }))}
-            />
-            <span className="text-gray-500">~</span>
-            <CustomDatePicker
-              value={view.customEnd}
-              placeholder="현재"
-              followScroll
-              onChange={(v) => setView((cur) => normalizeChartView({ ...cur, customEnd: v >= todayKST() ? '' : v }))}
-            />
-            {view.customEnd && (
-              <button onClick={() => setView((cur) => ({ ...cur, customEnd: '' }))} title="종료일 비우기 — 현재까지" className="text-gray-500 hover:text-red-400 p-0.5"><X size={10} /></button>
-            )}
-          </span>
-        )}
+        {periodBtns}
         <span className="flex-1" />
-        {tradeAny && (
-          <button
-            onClick={() => { setShowTrades((v) => !v); setMarkPop(null); }}
-            title={showTrades ? '매수·매도 표시 숨기기' : '매수·매도 표시 보이기'}
-            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] transition-colors ${
-              showTrades ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-gray-700 text-gray-500 hover:text-rose-300'
-            }`}
-          ><ArrowUpDown size={11} /> 매매</button>
-        )}
-        {holdAny && (
-          <span className={`flex items-center rounded border overflow-hidden text-[11px] ${showAvg ? 'border-amber-500/40' : 'border-gray-700'}`}>
-            <button
-              onClick={() => setShowAvg((v) => !v)}
-              title={showAvg ? '보유 종목 매입가 점선 숨기기' : '보유 종목 매입가 점선 보이기(포트폴리오 테이블의 구매단가)'}
-              className={`flex items-center gap-1 px-2 py-1 transition-colors ${
-                showAvg ? 'bg-amber-500/10 text-amber-300' : 'text-gray-500 hover:text-amber-300'
-              }`}
-            ><Wallet size={11} /> 매입가</button>
-            {/* 같은 종목을 여러 계좌에 보유했을 때만 — 계좌별(계좌마다 한 줄) ↔ 통합(전 계좌 평균 매입가 한 줄) */}
-            {holdMulti && [['acct', '계좌별', '계좌마다 매입가 한 줄씩(점선 무늬로 계좌 구분)'], ['sum', '통합', '전 계좌 평균 매입가 한 줄(총 투자금액 ÷ 총 수량)']].map(([m, label, tip]) => (
-              <button
-                key={m}
-                onClick={() => setAvgMode(m)}
-                title={tip}
-                className={`px-2 py-1 border-l transition-colors ${showAvg ? 'border-amber-500/30' : 'border-gray-700'} ${
-                  avgMode === m ? 'bg-amber-500/20 text-amber-200 font-semibold' : 'text-gray-500 hover:text-gray-300'
-                }`}
-              >{label}</button>
-            ))}
-          </span>
-        )}
-        <span className="flex items-center rounded border border-gray-700 overflow-hidden text-[11px]">
-          <button
-            onClick={() => setMode('pct')}
-            title="수익률(%) — 각 종목을 조회 시작일 종가 0%로 맞춰 비교"
-            className={`flex items-center gap-1 px-2 py-1 transition-colors ${mode === 'pct' ? 'bg-red-900/30 text-red-300' : 'text-gray-500 hover:text-gray-300'}`}
-          ><Percent size={11} /> 수익률</button>
-          <button
-            onClick={() => setMode('price')}
-            title="종가 — 각 종목의 실제 시세를 겹쳐 비교(같은 통화는 한 눈금 · 원화와 달러가 섞이면 기준 종목과 다른 통화는 오른쪽 눈금)"
-            className={`flex items-center gap-1 px-2 py-1 border-l border-gray-700 transition-colors ${mode === 'price' ? 'bg-sky-900/30 text-sky-300' : 'text-gray-500 hover:text-gray-300'}`}
-          ><TrendingUp size={11} /> 종가</button>
-        </span>
+        {viewCtrls}
       </div>
 
-      {/* 이동평균선 — 대상 종목 하나에 고른 기간마다 한 줄. 켠 칩 = 그 선의 색(범례 겸용) + 값(마우스가 가리키는 날 · 아니면 마지막 날) */}
-      <div className="flex flex-wrap items-center gap-1.5 px-4 py-1.5 border-b border-gray-800/70 text-[11px]">
-        <button
-          onClick={toggleMa}
-          title={showMa ? '이동평균선 숨기기(고른 기간은 그대로 둡니다)' : '이동평균선 보이기'}
-          className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-medium transition-colors ${
-            showMa ? 'bg-lime-500/10 border-lime-500/40 text-lime-300' : 'border-gray-700 text-gray-500 hover:text-lime-300'
-          }`}
-        ><Activity size={11} /> 이평선</button>
-        {showMa && maChips.map((n) => {
-          const on = maSel.find((x) => x.n === n);
-          const color = on ? maColor(on.c) : '';
-          const line = on ? maLines.find((l) => l.n === n) : null;
-          const r = line ? maReadout(line) : null;
-          const tip = !on
-            ? `${n}일 이동평균선 그리기`
-            : line && !line.pts.length && status[maCode] === 'ok'
-              ? `${n}일 이동평균선 — 종가가 ${n}개보다 적어 아직 그릴 수 없습니다(클릭하면 끕니다)`
-              : `${n}일 이동평균선${r ? ` ${fmtWatchPrice(maS.market, r.v)}(${fmtShort(r.date)})${r.gap != null ? ` · 종가는 이평선보다 ${fmtPct(r.gap)}` : ''}` : ''} — 클릭하면 끕니다`;
-          return (
-            <button
-              key={n}
-              onClick={() => pickMa(n)}
-              title={tip}
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 tabular-nums transition-colors ${
-                on ? 'bg-white/[0.04] font-semibold' : 'border-gray-700/80 text-gray-500 hover:text-gray-300 hover:border-gray-500'
-              }`}
-              style={on ? { borderColor: color, color } : undefined}
-            >
-              {on && <span className="inline-block w-3 h-[3px] rounded-full" style={{ backgroundColor: color }} />}
-              {n}일
-              {r && <span className="font-normal text-gray-300">{fmtWatchPrice(maS.market, r.v)}</span>}
-              {on && line && !line.pts.length && status[maCode] === 'ok' && <span className="font-normal text-gray-600">자료 부족</span>}
-            </button>
-          );
-        })}
-        {showMa && (
-          <span className="inline-flex items-center rounded border border-gray-700 overflow-hidden">
-            <input
-              value={maText}
-              onChange={(e) => { setMaText(e.target.value.replace(/[^0-9]/g, '').slice(0, 3)); setMaMsg(''); }}
-              onKeyDown={(e) => { if (e.nativeEvent && e.nativeEvent.isComposing) return; if (e.key === 'Enter') addMaText(); }}
-              inputMode="numeric"
-              placeholder="직접"
-              title={`원하는 일수(${MA_MIN}~${MA_MAX})를 넣고 Enter — 예: 33`}
-              className="w-10 bg-transparent pl-1.5 py-0.5 text-gray-200 placeholder-gray-600 tabular-nums focus:outline-none"
-            />
-            <span className="text-gray-600 pr-1">일</span>
-            <button onClick={addMaText} title="이 일수의 이동평균선 추가" className="px-1.5 py-1 border-l border-gray-700 text-gray-400 hover:text-lime-300 transition-colors">
-              <Plus size={10} />
-            </button>
-          </span>
-        )}
-        {showMa && maS && shown.length > 1 && (
-          <label className="inline-flex items-center gap-1 text-gray-500 ml-1" title="이동평균선을 그릴 종목">
-            대상
-            <select
-              value={maS.code}
-              onChange={(e) => setMaTarget(e.target.value === main.code ? '' : e.target.value)}
-              className="bg-gray-900 border border-gray-700 rounded px-1 py-0.5 text-[11px] max-w-[11rem] focus:outline-none focus:border-lime-500/60"
-              style={{ color: maS.color }}
-            >
-              {series.map((s) => <option key={s.key} value={s.code} style={{ color: s.color, backgroundColor: '#111827' }}>{s.name}</option>)}
-            </select>
-          </label>
-        )}
-        {maMsg && <span className="text-amber-300">{maMsg}</span>}
-      </div>
+      {maBar}
 
-      {/* 정보 줄 — 선택 구간 · 호버 날짜 · 조회기간 요약 */}
-      <div className="px-4 py-2 border-b border-gray-800/70 text-[12px] flex flex-wrap items-center gap-x-4 gap-y-1 min-h-[34px]">
-        <span className="font-semibold text-gray-300">{infoTitle}</span>
-        {shown.map((s) => {
-          let rate = null, a = null, b = null, note = '';
-          if (dim) {
-            const r = rangeRate(s.win, selFrom, selTo);
-            rate = r.rate; a = r.first; b = r.last;
-          } else if (hover) {
-            const c = closeOnOrBefore(s.win, hover);
-            const row = rows.find((x) => x.date === hover);
-            b = c;
-            rate = row && row[s.key] != null ? row[s.key] : (c && s.stat.first ? (c[1] / s.stat.first[1] - 1) * 100 : null);
-            if (c && c[0] !== hover) note = ` (${fmtShort(c[0])} 종가)`;
-          } else {
-            rate = s.stat.rate; a = s.stat.first; b = s.stat.last;
-          }
-          return (
-            <span key={s.key} className="flex items-center gap-1.5 tabular-nums">
-              <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: s.color }} />
-              <span className="text-gray-400 max-w-[140px] truncate">{s.name}</span>
-              <span className={`font-bold ${rateCls(rate)}`}>{fmtPct(rate)}</span>
-              {a && b && (
-                <span className="text-gray-500 text-[11px]">
-                  {fmtWatchPrice(s.market, a[1])} → {fmtWatchPrice(s.market, b[1])}{!dim && s.liveTail ? '(현재가)' : ''}
-                </span>
-              )}
-              {!a && b && <span className="text-gray-500 text-[11px]">종가 {fmtWatchPrice(s.market, b[1])}{note}</span>}
-            </span>
-          );
-        })}
-        {/* 구간을 고르는 중에만 다음 할 일을 짧게 — 평소 사용법은 머리의 ⓘ 도움말(2026-12-16) */}
-        {rows.length > 1 && (sel.anchor || dim) && (
-          <span className="ml-auto text-[10px] text-gray-500 whitespace-nowrap">
-            {sel.anchor ? '끝점 클릭 · Esc 취소' : '클릭 · Esc 해제'}
-          </span>
-        )}
-      </div>
+      {infoBar}
 
-      {/* 차트 */}
-      <div ref={chartBoxRef} className="relative flex-1 min-h-[300px] px-2 py-3 select-none cursor-crosshair">
-        {rows.length < 2 ? (
-          <div className="h-full flex items-center justify-center text-sm text-gray-500">
-            {Object.values(status).includes('loading') || !(main.code in dailyMap)
-              ? '종가 이력을 불러오는 중…'
-              : status[main.code] === 'fail'
-                ? '종가 이력을 불러오지 못했습니다 — 위 칩에서 시장을 바꾸거나 새로고침하세요.'
-                : `${periodLabel} 구간에 종가가 1개 이하입니다 — 기간을 넓혀 보세요.`}
-          </div>
-        ) : (
-          <ResponsiveContainer width="100%" height="100%" minHeight={280}>
-            {/* onDoubleClick은 <RechartsTooltip>이 있어야 바인딩된다(recharts tooltipEvents) — 툴팁을 빼지 말 것. */}
-            <ComposedChart data={rows} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onDoubleClick={onDouble} onMouseLeave={() => setHover('')}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#374151" vertical={false} />
-              <XAxis dataKey="date" tickFormatter={chartDateLabel} stroke="#9ca3af" tick={{ fontSize: 10 }} minTickGap={40} />
-              {mode === 'pct' ? (
-                <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => `${Number(v).toFixed(0)}%`} width={48} domain={['auto', 'auto']} />
-              ) : (
-                <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => fmtWatchPrice(main.market, v)} width={72} domain={['auto', 'auto']} />
-              )}
-              {rightS && (
-                <YAxis yAxisId={RIGHT_AXIS} orientation="right" stroke="#9ca3af" tick={{ fontSize: 10 }} tickFormatter={(v) => fmtWatchPrice(rightS.market, v)} width={72} domain={['auto', 'auto']} />
-              )}
-              {mode === 'pct' && <ReferenceLine y={0} stroke="#6b7280" strokeDasharray="4 3" />}
-              <RechartsTooltip content={() => null} cursor={{ stroke: '#e5e7eb', strokeWidth: 1 }} />
-              {/* 이동평균선 — 시세 선보다 **앞**에 선언해 시세 선이 위에 그려지게(paint 순서 = 선언 순서).
-                  시세 선보다 가늘게, 색은 MA_COLORS(종목 선 색과 겹치지 않는 색)만 쓴다. 대상 종목과 같은 눈금. */}
-              {maLines.map((m) => (
-                <Line
-                  key={m.key}
-                  type="monotone"
-                  dataKey={mode === 'pct' ? m.key : `px:${m.key}`}
-                  yAxisId={maAxis}
-                  stroke={m.color}
-                  strokeWidth={1.3}
-                  strokeOpacity={0.95}
-                  dot={false}
-                  activeDot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              ))}
-              {shown.map((s) => (
-                <Line
-                  key={s.key}
-                  type="monotone"
-                  dataKey={mode === 'pct' ? s.key : `px:${s.key}`}
-                  yAxisId={s.axisId}
-                  stroke={s.color}
-                  strokeWidth={s.i === 0 ? 2 : 1.5}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              ))}
-              {/* 보유 매입가 점선 — 선보다 **뒤**에 선언해 태그가 시세 선 위에 보이게(paint 순서 = 선언 순서).
-                  ifOverflow="extendDomain": 눈금을 넓혀 선을 넣는다 — 시세가 납작해질 만큼 먼 매입가는
-                  holdingLayout이 미리 가장자리 표시로 돌려 이 목록에서 빠진다(pins[i] !== ''). */}
-              {avgLines.map((l, i) => avgLayout.pins[i] === '' && (
-                <ReferenceLine key={l.key} y={l.v} yAxisId={l.s.axisId} stroke={l.s.color} strokeOpacity={0.9} strokeWidth={1.2} strokeDasharray={l.dash} ifOverflow="extendDomain"
-                  label={({ viewBox }) => <AvgTag viewBox={viewBox} text={avgText(l)} color={l.s.color} />} />
-              ))}
-              {tradeDots.map((t) => (
-                <ReferenceDot key={t.key} x={t.m.date} y={t.y} yAxisId={t.s.axisId} r={9} ifOverflow="visible"
-                  shape={(p) => <TradeMarkShape cx={p.cx} cy={p.cy} side={t.m.side}
-                    onPick={(el) => {
-                      const box = chartBoxRef.current?.getBoundingClientRect();
-                      const r = el.getBoundingClientRect();
-                      const q = quotes[t.s.code];   // 현재가(시세 → 없으면 구간 마지막 종가) — 매매 창의 수익률·손익
-                      const now = q && Number(q.price) > 0 ? Number(q.price) : (t.s.stat.last ? t.s.stat.last[1] : 0);
-                      setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now });
-                    }} />} />
-              ))}
-              {hoverLevels.map((h) => (
-                <ReferenceLine key={`hl-${h.key}`} y={h.v} yAxisId={h.axisId} stroke={h.color} strokeOpacity={0.55} strokeWidth={1} ifOverflow="hidden"
-                  label={{ value: h.text, position: h.axisId === RIGHT_AXIS ? 'right' : 'left', fill: h.color, fontSize: 10, fontWeight: 700 }} />
-              ))}
-              {hoverLevels.map((h) => (
-                <ReferenceDot key={`hd-${h.key}`} x={hover} y={h.v} yAxisId={h.axisId} r={4} fill="#f9fafb" stroke={h.color} strokeWidth={2} ifOverflow="hidden" />
-              ))}
-              {/* 비선택 구간 딤 — 선보다 **뒤에** 선언해야 선 위에 덮인다(paint 순서 = 선언 순서).
-                  경계 날짜에서 discard로 밴드가 사라지지 않게 ifOverflow="hidden"(수익률 차트와 같은 규약). */}
-              {dim?.before && <ReferenceArea x1={dim.before.from} x2={dim.before.to} fill={CHART_SELECTION.dimFill} fillOpacity={CHART_SELECTION.dimOpacity} stroke="none" ifOverflow="hidden" />}
-              {dim?.after && <ReferenceArea x1={dim.after.from} x2={dim.after.to} fill={CHART_SELECTION.dimFill} fillOpacity={CHART_SELECTION.dimOpacity} stroke="none" ifOverflow="hidden" />}
-              {dim && <ReferenceArea x1={dim.start} x2={dim.end} fill={CHART_SELECTION.windowFill} fillOpacity={CHART_SELECTION.windowOpacity} stroke={CHART_SELECTION.windowStroke} strokeWidth={CHART_SELECTION.windowStrokeWidth} ifOverflow="hidden" />}
-              {/* 더블클릭으로 고정한 시작점 — 딤·선택창보다 **뒤**에 그려야 위에 보인다.
-                  ifOverflow="hidden" 필수(첫 날짜에 찍으면 기본값 discard가 선을 통째로 버린다 — 수익률 차트와 같은 근거). */}
-              {sel.anchor && (
-                <ReferenceLine
-                  x={sel.anchor}
-                  stroke={CHART_SELECTION.anchorStroke}
-                  strokeWidth={CHART_SELECTION.anchorStrokeWidth}
-                  strokeDasharray={CHART_SELECTION.anchorDash}
-                  ifOverflow="hidden"
-                  label={{ value: '시작', position: 'insideTopLeft', fill: CHART_SELECTION.anchorStroke, fontSize: 10 }}
-                />
-              )}
-            </ComposedChart>
-          </ResponsiveContainer>
-        )}
-        {markPop && <TradeMarkPop pop={markPop} onClose={() => setMarkPop(null)} />}
-        {/* 매입가가 차트 범위 밖(눈금을 넓히면 시세 선이 납작해지는 거리) — 그 방향 가장자리에 값만 표시 */}
-        {rows.length > 1 && ['top', 'bottom'].map((pin) => avgLines.some((l, i) => avgLayout.pins[i] === pin) && (
-          <div key={pin} className={`absolute ${rightS ? 'right-24' : 'right-6'} ${pin === 'top' ? 'top-4' : 'bottom-12'} flex flex-col items-end gap-1 pointer-events-none`}>
-            {avgLines.map((l, i) => avgLayout.pins[i] === pin && (
-              <span key={l.key} className="rounded border px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums bg-[#0b1120]/90" style={{ borderColor: l.s.color, color: l.s.color }}>
-                {pin === 'top' ? '▲' : '▼'} {avgText(l)}
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
+      {chartBox}
     </div>
   );
 }
