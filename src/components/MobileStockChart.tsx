@@ -486,6 +486,17 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const cmpFmt = (it, v) => (v == null ? '-' : it.idx ? FMT_USD.format(v) : fmtWatchPrice(it.mk, it.mk === 'kr' ? Math.round(v) : v));
   const altAt = geom && geom.ax ? geom.ax.indexOf('alt') : -1;
   const altIt = altAt >= 0 ? cmpLive[altAt] : null;
+  // 시안 B(사용자 확정 2026-12-20): 고른 비교 선이 이 종목과 다른 눈금이면 오른쪽 눈금도 그 선의 값·색으로
+  const selAx = extAt >= 0 && g && g.ax ? g.ax[extAt] : 'main';
+  const selTicks = (() => {
+    if (!g || extAt < 0 || selAx === 'main' || !lineExt) return null;
+    const it = cmpLive[extAt], { hi, lo } = lineExt.e, f = g.ys[extAt];
+    // 그 선의 눈금 = 그림 칸 위·아래 끝의 값(선형이라 두 점으로 되돌림)
+    const vAt = hi.v > lo.v && f(hi.v) !== f(lo.v) ? (yy) => lo.v + (yy - f(lo.v)) * (hi.v - lo.v) / (f(hi.v) - f(lo.v)) : null;
+    if (!vAt) return null;
+    return niceTicks(vAt(priceBottom), vAt(priceTop), 4).map((v) => ({ v, y: g.ys[extAt](v) })).filter((t) => t.y > priceTop + 8 && t.y < priceBottom - 6)
+      .map((t) => ({ ...t, label: cmpFmt(it, t.v), color: it.color }));
+  })();
   const altText = (v) => (altIt && !altIt.idx && altIt.mk === 'us' ? FMT_USD.format(v) : FMT_INT.format(Math.round(v)));
   const valsPath = (vals, yf) => {
     let d = '', pen = false;
@@ -615,10 +626,11 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             })}
             <line x1={plotW} x2={plotW} y1={0} y2={H} stroke={C.line2} strokeWidth={1} />
             <line x1={0} x2={W} y1={priceBottom} y2={priceBottom} stroke={C.line2} strokeWidth={1} />
-            {g.ticks.filter((t) => (avgY == null || Math.abs(t.y - avgY) > 20) && (priceY == null || Math.abs(t.y - priceY) > 20)).map((t) => <text key={`t${t.v}`} x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={fitFs(tickText(t.v), 11)}>{tickText(t.v)}</text>)}
+            {selTicks ? selTicks.map((t) => <text key={`s${t.v}`} x={plotW + 8} y={t.y + 4} fill={t.color} fontSize={fitFs(t.label, 11)}>{t.label}</text>)
+              : g.ticks.filter((t) => (avgY == null || Math.abs(t.y - avgY) > 20) && (priceY == null || Math.abs(t.y - priceY) > 20)).map((t) => <text key={`t${t.v}`} x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={fitFs(tickText(t.v), 11)}>{tickText(t.v)}</text>)}
 
             {/* 다른 통화·지수의 왼쪽 눈금(처음 나온 다른 단위) — 그 선의 색 */}
-            {lineMode && altIt && g.altTicks.map((t) => <text key={`a${t.v}`} x={4} y={t.y - 3} fill={altIt.color} fontSize={10}>{altText(t.v)}</text>)}
+            {lineMode && altIt && selAx !== 'alt' && g.altTicks.map((t) => <text key={`a${t.v}`} x={4} y={t.y - 3} fill={altIt.color} fontSize={10}>{altText(t.v)}</text>)}
 
             <g clipPath="url(#msc-price)">
               {/* 이동평균 — 켜 둔 줄만(기간·굵기·색 = 이동평균선 설정) */}
@@ -644,13 +656,27 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
                     <rect x={x - bw / 2} y={Math.min(yo, yc)} width={bw} height={Math.max(1, Math.abs(yo - yc))} fill={col} />
                   </g>
                 );
-              }) : (
-                <path d={Array.from({ length: count }, (_, j) => start + j).map((i, j) => `${j ? 'L' : 'M'}${xOf(i).toFixed(1)} ${g.yOf(candles[i].c).toFixed(1)}`).join('')} fill="none" stroke={C.text} strokeWidth={lineMode ? 2 : 1.6} />
-              )}
+              }) : (() => {
+                // 비교(lineMode)에서 고른 선 = 굵게 + 빛 · 나머지 = 가늘고 흐리게(시안 B)
+                const d = Array.from({ length: count }, (_, j) => start + j).map((i, j) => `${j ? 'L' : 'M'}${xOf(i).toFixed(1)} ${g.yOf(candles[i].c).toFixed(1)}`).join('');
+                const on = lineMode && extAt < 0;
+                return (
+                  <>
+                    {on && <path d={d} fill="none" stroke={C.text} strokeWidth={7} strokeOpacity={0.3} strokeLinejoin="round" />}
+                    <path d={d} fill="none" stroke={C.text} strokeWidth={!lineMode ? 1.6 : on ? 2.8 : 1.2} strokeOpacity={lineMode && !on ? 0.28 : 1} strokeLinejoin="round" />
+                  </>
+                );
+              })()}
               {/* 비교 선 — 종가를 잇는 선(지수 = 점선) */}
               {lineMode && cmpLive.map((it, si) => {
                 const d = valsPath(cmpVals[si], g.ys[si]);
-                return d ? <path key={it.key} d={d} fill="none" stroke={it.color} strokeWidth={si === extAt ? 2.4 : 1.6} strokeDasharray={it.dash ? '5 4' : undefined} /> : null;
+                const on = si === extAt;
+                return d ? (
+                  <g key={it.key}>
+                    {on && <path d={d} fill="none" stroke={it.color} strokeWidth={7} strokeOpacity={0.35} strokeLinejoin="round" />}
+                    <path d={d} fill="none" stroke={it.color} strokeWidth={on ? 2.8 : 1.2} strokeOpacity={on ? 1 : 0.28} strokeLinejoin="round" strokeDasharray={it.dash ? '5 4' : undefined} />
+                  </g>
+                ) : null;
               })}
               {/* 평균단가 선 */}
               {avgY != null && <line x1={0} x2={plotW} y1={avgY} y2={avgY} stroke="#93c5fd" strokeOpacity={0.7} strokeWidth={1} />}
@@ -675,34 +701,61 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             {/* 보이는 구간 최고·최저(키움 차트처럼 — 사용자 요청 2026-12-14): 최고 값(날짜), 기준가 대비 % · 최저 값(날짜), 기준가 대비 % · 고점 대비 %(최고점에서 최저점까지)
                 기준가 = ref(오른쪽 끝이 마지막 봉이면 현재가 · 옮겼으면 보이는 마지막 봉 종가) · 글이 그림 밖·단추 밑으로 가지 않게 자리·크기를 고른다 */}
             {xm && (() => {
+              // 시안 B(사용자 확정 2026-12-20): 최고·최저 점에 동그라미 + 짧은 선으로 이은 두 줄 글(검은 테두리) — 단추·그림 끝에 걸리면 점 위·아래로 옮기고 점에서 떼지 않는다
               const rt = extremeRates(xm.e.hi.v, xm.e.lo.v, xm.r);
-              return [['hi', xm.e.hi, C.up], ['lo', xm.e.lo, C.down]].map(([kd, e, col]) => {
-                const x = xOf(e.i);
-                const y = kd === 'hi' ? xm.yf(e.v) - 8 : xm.yf(e.v) + 16;
-                const head = `${xm.tag}${kd === 'hi' ? '최고 ' : '최저 '}`;
-                const val = xm.fmt(e.v);
-                const tail = `(${ymd(candles[e.i].d)}), ${sPct(kd === 'hi' ? rt.hi : rt.lo)}`;
+              const refWord = end >= n ? '현재가' : '끝 종가';
+              const btnR = marksAll.length > 0 && !noTrade ? 158 : BTN_RIGHT;
+              const topMin = priceTop + (lineMode ? 46 : 20), LH = 14, LEAD = 16;
+              const tagBoxes = cmpTags.map(({ it, y }) => {
+                const w = textW(it.short, 10.5) + 10, yy = Math.max(priceTop + 10, Math.min(priceBottom - 10, y));
+                return { x0: plotW - w - 3, x1: plotW - 3, y0: yy - 8, y1: yy + 8 };
+              });
+              return [['hi', xm.e.hi, C.up], ['lo', xm.e.lo, C.down]].map(([kd, e, base]) => {
+                const col = xm.dot || base;
+                const x = xOf(e.i), y = xm.yf(e.v);
+                const date = ymd(candles[e.i].d);
+                const pct = sPct(kd === 'hi' ? rt.hi : rt.lo);
                 const drop = kd === 'lo' && rt.drop != null && e.i !== xm.e.hi.i ? `고점 대비 ${sPct(rt.drop)}` : '';
-                const minX = kd === 'lo' && y > priceBottom - 46 ? BTN_RIGHT : 4, maxX = plotW - 4, room = maxX - minX;
-                // 한 줄에 들어가면 한 줄 · 아니면 「고점 대비」를 아랫줄로 · 그래도 넓으면 글자를 줄인다(9까지)
-                let fs = 11, two = false;
-                const lineW = (f) => (two ? Math.max(textW(head + val + tail, f), textW(drop, f)) : textW(head + val + tail + (drop ? ` · ${drop}` : ''), f)) + textW('← ', f);
-                if (drop && lineW(fs) > room) two = true;
-                if (lineW(fs) > room) fs = Math.max(9, fs * room / lineW(fs));
-                const aw = textW('← ', fs), w = lineW(fs) - aw;
-                const rightOk = x + 2 >= minX && x + 2 + w + aw <= maxX, leftOk = x - 2 - w - aw >= minX;
-                const side = x < plotW * 0.55 ? (rightOk ? 'r' : leftOk ? 'l' : 'c') : (leftOk ? 'l' : rightOk ? 'r' : 'c');
-                const tx = side === 'r' ? x + 2 : side === 'l' ? x - 2 : Math.max(minX, Math.min(maxX - w, x - w / 2));
-                const anchor = side === 'l' ? 'end' : 'start';
+                const l1 = `${xm.tag}${kd === 'hi' ? '최고 ' : '최저 '}${xm.fmt(e.v)}`;
+                const l2 = `${date} · ${kd === 'hi' ? `${refWord} 대비` : '저점 대비'} ${pct}`;
+                let lines = drop ? [l1, `${l2} · ${drop}`] : [l1, l2];
+                const maxW = plotW - 24;
+                let fs = 11;
+                const wOf = (ls, f) => Math.max(...ls.map((t) => textW(t, f)));
+                if (drop && wOf(lines, fs) > maxW * 0.7) lines = [l1, l2, drop];
+                if (wOf(lines, fs) > maxW) fs = Math.max(9, fs * maxW / wOf(lines, fs));
+                const w = wOf(lines, fs), nl = lines.length, h = (nl - 1) * LH;
+                let side = x < plotW * 0.5 ? 1 : -1;
+                if (side === 1 && x + LEAD + w > plotW - 4) side = -1;
+                if (side === -1 && x - LEAD - w < 4) side = 1;
+                let lx = x + side * LEAD;
+                const sh = side === 1 ? Math.max(0, lx + w - (plotW - 4)) : -Math.max(0, 4 - (lx - w));
+                lx -= sh;
+                const x0 = side === 1 ? lx : lx - w, x1 = x0 + w;
+                // 첫 줄 바탕선 자리 — 점 옆 가운데 · 옆으로 밀렸으면 점 위(최저)·아래(최고)
+                const above = y - 18 - h, below = y + 26;
+                let ly = sh !== 0 ? (kd === 'lo' ? above : below) : y + 4 - h / 2;
+                const hitBtn = (yy) => x0 < btnR && yy + h + 4 > priceBottom - 42;
+                // 선 끝 이름표(cmpTags)와 겹치지 않게
+                const hitTag = (yy) => tagBoxes.some((b) => x1 > b.x0 && x0 < b.x1 && yy + h + 4 > b.y0 && yy - 12 < b.y1);
+                const fits = (yy) => yy - 11 >= topMin && yy + h + 4 <= priceBottom && !hitBtn(yy) && !hitTag(yy);
+                if (kd === 'lo' && y > priceBottom - 46 && sh === 0) ly = above;   // 단추 줄 높이의 최저 = 점 위로
+                const steps = [0, 1, 2, 3, 4].map((k) => k * 16);
+                const ups = steps.map((d) => above - d), downs = steps.map((d) => below + d);
+                if (!fits(ly)) ly = (kd === 'lo' ? [...ups, y + 4 - h / 2, ...downs] : [y + 4 - h / 2, ...downs, ...ups]).find(fits) ?? (kd === 'lo' ? Math.max(topMin + 11, Math.min(above, priceBottom - 46 - h)) : Math.max(topMin + 11, Math.min(below, priceBottom - h - 4)));
+                // 이음 선 = 점 → 글 상자의 가장 가까운 곳(조금 띄움)
+                const bx0 = x0 - 3, bx1 = x1 + 3, by0 = ly - 13, by1 = ly + h + 4;
+                const ex = Math.max(bx0, Math.min(bx1, x)), ey = Math.max(by0, Math.min(by1, y));
+                const tx = side === 1 ? x0 : x1;
                 return (
-                  <g key={kd} fill={col} fontSize={fs} pointerEvents="none">
-                    {xm.dot && <circle cx={x} cy={xm.yf(e.v)} r={3.5} fill={xm.dot} stroke={C.bg} strokeWidth={1.5} />}
-                    <text x={tx} y={y} textAnchor={anchor}>
-                      {side === 'r' && <tspan>← </tspan>}
-                      <tspan>{head}</tspan><tspan fontWeight={700}>{val}</tspan><tspan>{tail}{drop && !two ? ` · ${drop}` : ''}</tspan>
-                      {side === 'l' && <tspan> →</tspan>}
-                    </text>
-                    {two && <text x={side === 'r' ? tx + aw : side === 'l' ? tx - aw : tx} y={y + fs + 1} textAnchor={anchor}>{drop}</text>}
+                  <g key={kd} pointerEvents="none" data-ext={kd}>
+                    {Math.hypot(ex - x, ey - y) > 6 && <line x1={x} y1={y} x2={ex} y2={ey} stroke={col} strokeWidth={1.2} />}
+                    <circle cx={x} cy={y} r={9} fill={col} fillOpacity={0.22} />
+                    <circle cx={x} cy={y} r={4.5} fill={col} stroke={C.bg} strokeWidth={1.5} />
+                    {lines.map((t, li) => (
+                      <text key={li} x={tx} y={ly + li * LH} textAnchor={side === 1 ? 'start' : 'end'} fill={col} fontSize={fs} fontWeight={li ? 400 : 700}
+                        stroke={C.bg} strokeWidth={3.5} paintOrder="stroke" strokeLinejoin="round">{t}</text>
+                    ))}
                   </g>
                 );
               });
@@ -713,7 +766,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             {showAvg && avg > 0 && (g.pin === 'top' || g.pin === 'bottom') && (
               <AxisTag x={plotW} y={g.pin === 'top' ? priceTop + 17 : priceBottom - 17} lines={[`평균단가 ${g.pin === 'top' ? '▲' : '▼'}`, px(avg)]} bg={AVG_BG} />
             )}
-            {priceY != null && (
+            {priceY != null && !selTicks && (
               <AxisTag x={plotW} y={Math.max(priceTop + 15, Math.min(priceBottom - 15, priceY))} lines={tagChg != null && Number.isFinite(tagChg) ? [tickText(tagV), `${FMT_PCT.format(tagChg)}%`] : [tickText(tagV)]} bg={tagChg > 0 ? C.up : tagChg < 0 ? C.down : '#52525b'} />
             )}
 

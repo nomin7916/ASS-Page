@@ -1755,7 +1755,7 @@ if (C) {
   ok('#T18d 최고·최저 글 = 키움처럼 — 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 최저에 「고점 대비」 · 매매 창에 현재가(pop.now)',
     /const atEnd = end >= n;\s*\n\s*const ref = chartRefPrice\(candles, end, cur\);/.test(MSC) && /const tagV = atEnd \? cur : ref;/.test(MSC)
     && /const tagChg = atEnd \? chg : candleChange\(candles, end - 1\);/.test(MSC) && /const rt = extremeRates\(xm\.e\.hi\.v, xm\.e\.lo\.v, xm\.r\);/.test(MSC) && /const xm = g && g\.ext \? \{ e: g\.ext, yf: g\.yOf, r: ref, fmt: px, tag: '', dot: null \} : lineExt;/.test(MSC)
-    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /\{two && <text /.test(MSC) && /lines=\{tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
+    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /const above = y - 18 - h, below = y \+ 26;/.test(MSC) && /stroke=\{C\.bg\} strokeWidth=\{3\.5\} paintOrder="stroke"/.test(MSC) && !/side === 'c'/.test(MSC) && /lines=\{tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
     && /, now: cur \}\);/.test(MSC) && /const pnl = tradeMarkPnl\(m\.side, t\.px, m\.qty, pop\.now\);/.test(TMK)
     && /import \{ tradeMarkPnl \} from '\.\.\/watchlistChart';/.test(TMK) && /\{pnl && mk !== 'fund' && row\('손익', fmtMarkAmt\(mk, pnl\.amt\), '', pnlCls\)\}/.test(TMK)
     && /, now: tradeNow\(t\.idx\) \}\);/.test(PCT) && /setMarkPop\(\{ t, x: [^\n]*, now \}\);/.test(stripComments(CH)));
@@ -1806,10 +1806,10 @@ if (C && C.alignCloses) {
     /data-range-open/.test(MSC2) && /aria-label="기간 직접 선택"/.test(MSC2) && />최근까지<\/button>/.test(MSC2)
     && /const v = candleRangeView\(candles, from, to\);/.test(MSC2) && /setView\(\(rng && candleRangeView\(candles, rng\.from, rng\.to\)\) \|\| \{ count: VIEW0, end: null \}\);[^\n]*\}, \[unit\]\);/.test(MSC2)
     && (MSC2.match(/setRng\(null\);/g) || []).length >= 3 && /import \{[^}]*candleRangeView[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2));
-  ok('#CP8 비교(lineMode)에도 최고·최저 %(사용자 요청 2026-12-20) — 위 줄 이름을 누르면 그 선(extSel) · 고른 선 = valueExtremes · 기준가 = 이 종목 ref / 비교 선 보이는 마지막 값 · 고른 비교 선은 굵게',
+  ok('#CP8 비교(lineMode)에도 최고·최저 %(사용자 요청 2026-12-20) — 위 줄 이름을 누르면 그 선(extSel) · 고른 선 = valueExtremes · 기준가 = 이 종목 ref / 비교 선 보이는 마지막 값 · 고른 선 = 굵게 + 빛 · 나머지 흐리게 · 다른 눈금이면 오른쪽 눈금도 그 선(시안 B)',
     /const \[extSel, setExtSel\] = useState\(-1\);/.test(MSC2) && /const e = valueExtremes\(candles\.map\(\(k\) => k\.c\), start, end - 1\);/.test(MSC2)
     && /r: lastValueIn\(vals, start, end - 1\)/.test(MSC2) && /onClick=\{\(\) => \{ setExtSel\(o\.si\); setPop\(null\); \}\}/.test(MSC2)
-    && /strokeWidth=\{si === extAt \? 2\.4 : 1\.6\}/.test(MSC2) && /ext: lineMode \? null : candleExtremes\(candles, start, end - 1\)/.test(MSC2));
+    && /strokeWidth=\{on \? 2\.8 : 1\.2\} strokeOpacity=\{on \? 1 : 0\.28\}/.test(MSC2) && /const selAx = extAt >= 0 && g && g\.ax \? g\.ax\[extAt\] : 'main';/.test(MSC2) && /ext: lineMode \? null : candleExtremes\(candles, start, end - 1\)/.test(MSC2));
   ok('#CP7 휴대폰 종목 차트 세 곳 모두 marketIndices(지수 시세 대신 길)를 넘김', (MV2.match(/<MobileStockChart[\s\S]*?marketIndices=\{marketIndices\}/g) || []).length >= 3);
 }
 
