@@ -1727,7 +1727,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{!!multiAcct\} onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)?(?:, candleRangeView)?(?:, valueExtremes, lastValueIn)? \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)?(?:, candleRangeView)?(?:, valueExtremes, lastValueIn)?(?:, firstValueIn, pctFrom)? \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1755,7 +1755,7 @@ if (C) {
   ok('#T18d 최고·최저 글 = 키움처럼 — 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 최저에 「고점 대비」 · 매매 창에 현재가(pop.now)',
     /const atEnd = end >= n;\s*\n\s*const ref = chartRefPrice\(candles, end, cur\);/.test(MSC) && /const tagV = atEnd \? cur : ref;/.test(MSC)
     && /const tagChg = atEnd \? chg : candleChange\(candles, end - 1\);/.test(MSC) && /const rt = extremeRates\(xm\.e\.hi\.v, xm\.e\.lo\.v, xm\.r\);/.test(MSC) && /const xm = g && g\.ext \? \{ e: g\.ext, yf: g\.yOf, r: ref, fmt: px, tag: '', dot: null \} : lineExt;/.test(MSC)
-    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /const above = y - 18 - h, below = y \+ 26;/.test(MSC) && /stroke=\{C\.bg\} strokeWidth=\{3\.5\} paintOrder="stroke"/.test(MSC) && !/side === 'c'/.test(MSC) && /lines=\{tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
+    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /const above = y - 18 - h, below = y \+ 26;/.test(MSC) && /stroke=\{C\.bg\} strokeWidth=\{3\.5\} paintOrder="stroke"/.test(MSC) && !/side === 'c'/.test(MSC) && /lines=\{(?:isPct \? \[sPct\(mePct\(tagV\)\), tickText\(tagV\)\] : )?tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
     && /, now: cur \}\);/.test(MSC) && /const pnl = tradeMarkPnl\(m\.side, t\.px, m\.qty, pop\.now\);/.test(TMK)
     && /import \{ tradeMarkPnl \} from '\.\.\/watchlistChart';/.test(TMK) && /\{pnl && mk !== 'fund' && row\('손익', fmtMarkAmt\(mk, pnl\.amt\), '', pnlCls\)\}/.test(TMK)
     && /, now: tradeNow\(t\.idx\) \}\);/.test(PCT) && /setMarkPop\(\{ t, x: [^\n]*, now \}\);/.test(stripComments(CH)));
@@ -1808,8 +1808,20 @@ if (C && C.alignCloses) {
     && (MSC2.match(/setRng\(null\);/g) || []).length >= 3 && /import \{[^}]*candleRangeView[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2));
   ok('#CP8 비교(lineMode)에도 최고·최저 %(사용자 요청 2026-12-20) — 위 줄 이름을 누르면 그 선(extSel) · 고른 선 = valueExtremes · 기준가 = 이 종목 ref / 비교 선 보이는 마지막 값 · 고른 선 = 굵게 + 빛 · 나머지 흐리게 · 다른 눈금이면 오른쪽 눈금도 그 선(시안 B)',
     /const \[extSel, setExtSel\] = useState\(-1\);/.test(MSC2) && /const e = valueExtremes\(candles\.map\(\(k\) => k\.c\), start, end - 1\);/.test(MSC2)
-    && /r: lastValueIn\(vals, start, end - 1\)/.test(MSC2) && /onClick=\{\(\) => \{ setExtSel\(o\.si\); setPop\(null\); \}\}/.test(MSC2)
-    && /strokeWidth=\{on \? 2\.8 : 1\.2\} strokeOpacity=\{on \? 1 : 0\.28\}/.test(MSC2) && /const selAx = extAt >= 0 && g && g\.ax \? g\.ax\[extAt\] : 'main';/.test(MSC2) && /ext: lineMode \? null : candleExtremes\(candles, start, end - 1\)/.test(MSC2));
+    && /r: lastValueIn\(vals, start, end - 1\)/.test(MSC2) && /onClick=\{\(\) => \{ setExtSel\(on \? -2 : o\.si\); setPop\(null\); \}\}/.test(MSC2)
+    && /strokeWidth=\{plain \? 1\.6 : on \? 2\.8 : 1\.2\} strokeOpacity=\{on \|\| plain \? 1 : 0\.28\}/.test(MSC2) && /const selAx = extAt >= 0 && g && g\.ax \? g\.ax\[extAt\] : 'main';/.test(MSC2) && /ext: lineMode \? null : candleExtremes\(candles, start, end - 1\)/.test(MSC2));
+  ok('#CP9 비교 = 수익률 보기 기본(사용자 요청 2026-12-20 — 보이는 구간 첫날 = 0% · 한 눈금 · 「종가」를 고르면 실제 가격 선 cmp.price) · 고른 선을 다시 누르면 강조 없음(-2)',
+    /const pctMode = lineMode && !cmp\.price;/.test(MSC2) && /if \(pctMode\) \{/.test(MSC2) && /firstValueIn\(candles\.map\(\(k\) => k\.c\), start, end - 1\)/.test(MSC2)
+    && /ax: cmpLive\.map\(\(\) => 'main'\), pct: true/.test(MSC2) && /data-cmp-mode/.test(MSC2) && /setCmp\(\(c\) => \(\{ \.\.\.c, price: pr \}\)\)/.test(MSC2)
+    && /const plain = lineMode && extSel === -2;/.test(MSC2) && /if \(!lineMode \|\| !g \|\| plain\) return null;/.test(MSC2));
+  {
+    const W2 = C;
+    if (W2) {
+      ok('#CP10 firstValueIn = 보이는 구간 첫 양수 · pctFrom = (값÷기준−1)×100 · 기준·값 없으면 null',
+        W2.firstValueIn([null, 0, 50, 60], 0, 3) === 50 && W2.firstValueIn([10, 20], 1, 1) === 20 && W2.firstValueIn([], 0, 3) === 0
+        && Math.abs(W2.pctFrom(60, 50) - 20) < 1e-9 && W2.pctFrom(null, 50) === null && W2.pctFrom(60, 0) === null);
+    }
+  }
   ok('#CP7 휴대폰 종목 차트 세 곳 모두 marketIndices(지수 시세 대신 길)를 넘김', (MV2.match(/<MobileStockChart[\s\S]*?marketIndices=\{marketIndices\}/g) || []).length >= 3);
 }
 

@@ -210,7 +210,8 @@ export const MOBILE_CMP_INDEX: [string, string, string, string][] = [
   ['kospi', 'KOSPI', '^KS11', '#38bdf8'], ['sp500', 'S&P500', '^GSPC', '#bf5af2'], ['nasdaq', 'NASDAQ', '^IXIC', '#30d158'],
 ];
 export const MOBILE_CMP_COLORS = ['#f59e0b', '#ec4899', '#14b8a6', '#a3e635'];
-export type MobileCmp = { idx: string[]; st: { code: string; name: string; mk: 'kr' | 'us'; on: boolean }[] };
+// price = 「종가」 보기(실제 가격 선) · 없으면 「수익률」 보기(보이는 구간 첫날 = 0% — 사용자 요청 2026-12-20)
+export type MobileCmp = { idx: string[]; st: { code: string; name: string; mk: 'kr' | 'us'; on: boolean }[]; price?: boolean };
 export const MOBILE_CMP_DEFAULT: MobileCmp = { idx: [], st: [] };
 
 export function normalizeMobileCmp(v: unknown): MobileCmp {
@@ -227,7 +228,7 @@ export function normalizeMobileCmp(v: unknown): MobileCmp {
     st.push({ code, name: String(s.name || code).slice(0, 60), mk: s.mk === 'us' ? 'us' : 'kr', on: s.on !== false });
     if (st.length >= MOBILE_CMP_MAX) break;
   }
-  return { idx, st };
+  return x.price === true ? { idx, st, price: true } : { idx, st };
 }
 
 export function readMobileCmp(storage: any): MobileCmp {
@@ -241,7 +242,7 @@ export function writeMobileCmp(storage: any, v: unknown): void {
   try {
     if (!storage) return;
     const n = normalizeMobileCmp(v);
-    if (!n.idx.length && !n.st.length) storage.removeItem(MOBILE_CMP_KEY); else storage.setItem(MOBILE_CMP_KEY, JSON.stringify(n));
+    if (!n.idx.length && !n.st.length && !n.price) storage.removeItem(MOBILE_CMP_KEY); else storage.setItem(MOBILE_CMP_KEY, JSON.stringify(n));
   } catch { /* 저장소를 못 쓰는 창에서는 이번 화면에서만 */ }
 }
 

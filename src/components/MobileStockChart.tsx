@@ -23,7 +23,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronDown, ChevronUp, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check, MoreHorizontal, ArrowLeftRight, Search } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes, candleRangeView, valueExtremes, lastValueIn } from '../watchlistChart';
+import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes, candleRangeView, valueExtremes, lastValueIn, firstValueIn, pctFrom } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf, MOBILE_CMP_INDEX, MOBILE_CMP_COLORS, MOBILE_CMP_MAX, retShortName } from '../mobileView';
 import { useMobileChartMa, useMobileChartCmp } from '../hooks/useMobileView';
 import { useStockHits, useHeldStocks } from './StockSuggest';
@@ -265,6 +265,8 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const cmpLive = useMemo(() => cmpItems.filter((it) => Array.isArray(cmpFeed[it.key])), [cmpItems, cmpFeed]);
   const cmpVals = useMemo(() => cmpLive.map((it) => alignCloses(candles, cmpFeed[it.key])), [cmpLive, candles, cmpFeed]);
   const lineMode = cmpLive.length > 0;
+  // 수익률 보기(사용자 요청 2026-12-20 — 기본): 모든 선 = 보이는 구간 첫날 대비 % · 한 눈금 · 「종가」를 고르면 실제 가격 선(cmp.price)
+  const pctMode = lineMode && !cmp.price;
 
   const geom = useMemo(() => {
     if (!(n > 0) || !(W > 0) || !(H > 0)) return null;
@@ -284,6 +286,36 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         if (v < rng[si][0]) rng[si][0] = v; if (v > rng[si][1]) rng[si][1] = v;
       }
     });
+    if (pctMode) {
+      const b0 = firstValueIn(candles.map((k) => k.c), start, end - 1);
+      const bs = cmpVals.map((vals) => firstValueIn(vals, start, end - 1));
+      const ps = [];
+      for (let i = start; i < end; i++) ps.push(pctFrom(candles[i].c, b0));
+      cmpVals.forEach((vals, si) => { for (let i = start; i < end; i++) ps.push(pctFrom(vals[i], bs[si])); });
+      let pLo = Infinity, pHi = -Infinity;
+      ps.forEach((v) => { if (v == null) return; if (v < pLo) pLo = v; if (v > pHi) pHi = v; });
+      if (!Number.isFinite(pLo)) { pLo = 0; pHi = 0; }
+      let pin = 'none';
+      const avgP = showAvg && avg > 0 ? pctFrom(avg, b0) : null;
+      if (avgP != null) {
+        const lay = holdingLayout(pLo, pHi, [avgP], 0.4);
+        pin = lay.pins[0];
+        if (pin === '' && Number.isFinite(lay.lo) && Number.isFinite(lay.hi)) { pLo = lay.lo; pHi = lay.hi; }
+      }
+      if (!(pHi > pLo)) { pHi += 1; pLo -= 1; }
+      const pT = priceTop + 58, pB = priceBottom - 30;
+      const per = (pHi - pLo) / Math.max(1, pB - pT);
+      const yP = (p) => pT + (pHi - p) / per;
+      const yBy = (b) => (v) => yP(b > 0 && v > 0 ? (v / b - 1) * 100 : 0);
+      const pTop = pHi + (pT - priceTop) * per, pBot = pLo - (priceBottom - pB) * per;
+      const ticks = niceTicks(pBot, pTop, 4).map((v) => ({ v, y: yP(v) })).filter((t) => t.y > priceTop + 8 && t.y < priceBottom - 6);
+      const vy = (v) => volBottom - (vmax > 0 ? v / vmax : 0) * (volBottom - volTop - 8);
+      const lastV = end > 0 ? candles[end - 1].v : 0;
+      const vtagY = lastV > 0 ? vy(lastV) : null;
+      const vticks = hasVol && vmax > 0 ? niceTicks(0, vmax, 2).filter((v) => v > 0).map((v) => ({ v, y: vy(v) })).filter((t) => t.y > volTop + 6 && (vtagY == null || Math.abs(t.y - vtagY) > 18)) : [];
+      return { yOf: yBy(b0), vy, vTop: b0 * (1 + pTop / 100), vBot: b0 * (1 + pBot / 100), ticks, vticks, pin, ext: null, ys: bs.map((b) => (b > 0 ? yBy(b) : yBy(b0))),
+        altTicks: [], ax: cmpLive.map(() => 'main'), pct: true, b0, bs };
+    }
     const ax = cmpAxes(market === 'us' ? 'usd' : 'krw', cmpLive, rng, [lo, hi]);
     let aLo = Infinity, aHi = -Infinity;
     ax.forEach((a, si) => {
@@ -318,7 +350,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
     const ys = cmpVals.map((_, si) => (ax[si] === 'main' ? yOf : ax[si] === 'alt' ? (altB ? altB.f : yOf) : (Number.isFinite(rng[si][0]) ? band(rng[si][0], rng[si][1]).f : yOf)));
     const altTicks = altB ? niceTicks(altB.bot, altB.top, 4).map((v) => ({ v, y: altB.f(v) })).filter((t) => t.y > priceTop + 30 && t.y < priceBottom - 46) : [];
     return { yOf, vy, vTop, vBot, ticks, vticks, pin, ext: lineMode ? null : candleExtremes(candles, start, end - 1), ys, altTicks, ax };
-  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, cmpVals, cmpLive, market]);
+  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, pctMode, cmpVals, cmpLive, market]);
 
   // ── 끌기 · 두 손가락 · 십자선(창 전체에서 듣는다 — 손가락이 그림 밖으로 나가도) ──
   // 십자선이 없을 때: 끌기 = 차트 옮기기 · 누름(움직이지 않고 뗌) = 그날 십자선 · 꾹 누름 = 십자선 + 그대로 끌면 날을 따라.
@@ -437,8 +469,11 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const g = geom;
   // 비교(lineMode)의 최고·최저(사용자 요청 2026-12-20 — 봉 차트처럼 저점 대비·고점 대비 %): 고른 선의 보이는 구간 종가 · 기준가 = 이 종목은 ref, 비교 선은 보이는 마지막 값
   const extAt = lineMode && extSel >= 0 && extSel < cmpLive.length ? extSel : -1;
+  // 고른 선을 다시 누르면 강조 없음(-2 — 사용자 요청 2026-12-20): 모든 선이 같은 굵기·밝기 · 최고·최저 글 없음
+  const plain = lineMode && extSel === -2;
+  const selKey = plain ? -2 : extAt;
   const lineExt = (() => {
-    if (!lineMode || !g) return null;
+    if (!lineMode || !g || plain) return null;
     if (extAt < 0) {
       const e = valueExtremes(candles.map((k) => k.c), start, end - 1);
       return e && { e, yf: g.yOf, r: ref, fmt: px, tag: '', dot: C.text };
@@ -449,6 +484,10 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   })();
   const xm = g && g.ext ? { e: g.ext, yf: g.yOf, r: ref, fmt: px, tag: '', dot: null } : lineExt;
   const sPct = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${FMT_PCT.format(v)}%`);
+  // 수익률 보기 — 눈금 = %, 이 종목 값 = 보이는 구간 첫날 대비 %
+  const isPct = !!(g && g.pct);
+  const axText = (v) => (isPct ? `${v > 0 ? '+' : ''}${FMT_PCT.format(v)}%` : tickText(v));
+  const mePct = (v) => (isPct ? pctFrom(v, g.b0) : null);
   const won = market === 'kr' ? '원' : '';
   const unitWord = market === 'fund' ? '좌' : '주';
   const qtyText = (q) => (hideAmounts ? '••••' : FMT_QTY.format(q));
@@ -591,14 +630,27 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
           </button>
         ) : <span />}
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          {lineMode && (
+            <div role="group" aria-label="비교 보기" data-cmp-mode style={{ display: 'flex', padding: 2, borderRadius: 8, background: C.card, marginRight: 2 }}>
+              {[['수익률', false], ['종가', true]].map(([l, pr]) => {
+                const on = !!cmp.price === pr;
+                return (
+                  <button key={l} type="button" aria-pressed={on} onClick={() => { setCmp((c) => ({ ...c, price: pr })); setPop(null); }}
+                    style={{ ...RESET, height: 30, padding: '0 9px', borderRadius: 6, fontSize: 13, fontWeight: on ? 700 : 500, background: on ? C.segOn : 'transparent', color: on ? C.text : C.sub }}>{l}</button>
+                );
+              })}
+            </div>
+          )}
           <button type="button" aria-haspopup="dialog" aria-expanded={cmpOpen} data-cmp-open onClick={() => { setCmpOpen(true); setPop(null); }}
             style={{ ...RESET, display: 'flex', alignItems: 'center', gap: 6, height: 36, padding: '0 10px', borderRadius: 8, fontSize: 14.5, fontWeight: 600 }}>
             <ArrowLeftRight size={17} />비교{cmpItems.length ? ` ${cmpItems.length}` : ''}
           </button>
+          {!lineMode && (
           <button type="button" aria-haspopup="dialog" aria-expanded={maOpen} onClick={() => { setMaOpen(true); setPop(null); }}
             style={{ ...RESET, display: 'flex', alignItems: 'center', gap: 6, height: 36, padding: '0 10px', borderRadius: 8, fontSize: 14.5, fontWeight: 600 }}>
             <SlidersHorizontal size={17} />이동평균
           </button>
+          )}
         </div>
       </div>
 
@@ -627,7 +679,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             <line x1={plotW} x2={plotW} y1={0} y2={H} stroke={C.line2} strokeWidth={1} />
             <line x1={0} x2={W} y1={priceBottom} y2={priceBottom} stroke={C.line2} strokeWidth={1} />
             {selTicks ? selTicks.map((t) => <text key={`s${t.v}`} x={plotW + 8} y={t.y + 4} fill={t.color} fontSize={fitFs(t.label, 11)}>{t.label}</text>)
-              : g.ticks.filter((t) => (avgY == null || Math.abs(t.y - avgY) > 20) && (priceY == null || Math.abs(t.y - priceY) > 20)).map((t) => <text key={`t${t.v}`} x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={fitFs(tickText(t.v), 11)}>{tickText(t.v)}</text>)}
+              : g.ticks.filter((t) => (avgY == null || Math.abs(t.y - avgY) > 20) && (priceY == null || Math.abs(t.y - priceY) > 20)).map((t) => <text key={`t${t.v}`} x={plotW + 8} y={t.y + 4} fill={C.sub} fontSize={fitFs(axText(t.v), 11)}>{axText(t.v)}</text>)}
 
             {/* 다른 통화·지수의 왼쪽 눈금(처음 나온 다른 단위) — 그 선의 색 */}
             {lineMode && altIt && selAx !== 'alt' && g.altTicks.map((t) => <text key={`a${t.v}`} x={4} y={t.y - 3} fill={altIt.color} fontSize={10}>{altText(t.v)}</text>)}
@@ -659,11 +711,11 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               }) : (() => {
                 // 비교(lineMode)에서 고른 선 = 굵게 + 빛 · 나머지 = 가늘고 흐리게(시안 B)
                 const d = Array.from({ length: count }, (_, j) => start + j).map((i, j) => `${j ? 'L' : 'M'}${xOf(i).toFixed(1)} ${g.yOf(candles[i].c).toFixed(1)}`).join('');
-                const on = lineMode && extAt < 0;
+                const on = lineMode && selKey === -1;
                 return (
                   <>
                     {on && <path d={d} fill="none" stroke={C.text} strokeWidth={7} strokeOpacity={0.3} strokeLinejoin="round" />}
-                    <path d={d} fill="none" stroke={C.text} strokeWidth={!lineMode ? 1.6 : on ? 2.8 : 1.2} strokeOpacity={lineMode && !on ? 0.28 : 1} strokeLinejoin="round" />
+                    <path d={d} fill="none" stroke={C.text} strokeWidth={!lineMode || plain ? 1.6 : on ? 2.8 : 1.2} strokeOpacity={lineMode && !on && !plain ? 0.28 : 1} strokeLinejoin="round" />
                   </>
                 );
               })()}
@@ -674,7 +726,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
                 return d ? (
                   <g key={it.key}>
                     {on && <path d={d} fill="none" stroke={it.color} strokeWidth={7} strokeOpacity={0.35} strokeLinejoin="round" />}
-                    <path d={d} fill="none" stroke={it.color} strokeWidth={on ? 2.8 : 1.2} strokeOpacity={on ? 1 : 0.28} strokeLinejoin="round" strokeDasharray={it.dash ? '5 4' : undefined} />
+                    <path d={d} fill="none" stroke={it.color} strokeWidth={plain ? 1.6 : on ? 2.8 : 1.2} strokeOpacity={on || plain ? 1 : 0.28} strokeLinejoin="round" strokeDasharray={it.dash ? '5 4' : undefined} />
                   </g>
                 ) : null;
               })}
@@ -767,7 +819,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               <AxisTag x={plotW} y={g.pin === 'top' ? priceTop + 17 : priceBottom - 17} lines={[`평균단가 ${g.pin === 'top' ? '▲' : '▼'}`, px(avg)]} bg={AVG_BG} />
             )}
             {priceY != null && !selTicks && (
-              <AxisTag x={plotW} y={Math.max(priceTop + 15, Math.min(priceBottom - 15, priceY))} lines={tagChg != null && Number.isFinite(tagChg) ? [tickText(tagV), `${FMT_PCT.format(tagChg)}%`] : [tickText(tagV)]} bg={tagChg > 0 ? C.up : tagChg < 0 ? C.down : '#52525b'} />
+              <AxisTag x={plotW} y={Math.max(priceTop + 15, Math.min(priceBottom - 15, priceY))} lines={isPct ? [sPct(mePct(tagV)), tickText(tagV)] : tagChg != null && Number.isFinite(tagChg) ? [tickText(tagV), `${FMT_PCT.format(tagChg)}%`] : [tickText(tagV)]} bg={(isPct ? mePct(tagV) : tagChg) > 0 ? C.up : (isPct ? mePct(tagV) : tagChg) < 0 ? C.down : '#52525b'} />
             )}
 
             {/* 거래량 */}
@@ -801,7 +853,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
                 <line x1={cx} x2={cx} y1={priceTop} y2={priceBottom} stroke={CROSS_LINE} strokeWidth={1} />
                 {hasVol && <line x1={cx} x2={cx} y1={volTop - VOL_HEAD} y2={volBottom} stroke={CROSS_LINE} strokeWidth={1} />}
                 {cy >= priceTop && cy <= priceBottom && <line x1={0} x2={plotW} y1={cy} y2={cy} stroke={CROSS_LINE} strokeWidth={1} />}
-                <AxisTag x={plotW} y={Math.max(priceTop + 9, Math.min(priceBottom - 9, cy))} lines={[tickText(ck.c)]} bg={CROSS_TAG} fg="#111827" />
+                <AxisTag x={plotW} y={Math.max(priceTop + 9, Math.min(priceBottom - 9, cy))} lines={[isPct ? sPct(mePct(ck.c)) : tickText(ck.c)]} bg={CROSS_TAG} fg="#111827" />
                 <rect x={Math.max(0, Math.min(plotW - cDateW, cx - cDateW / 2))} y={priceBottom + 2} width={cDateW} height={16} rx={3} fill={CROSS_TAG} />
                 <text x={Math.max(cDateW / 2, Math.min(plotW - cDateW / 2, cx))} y={priceBottom + 14} textAnchor="middle" fill="#111827" fontSize={11} fontWeight={700}>{cDate}</text>
               </g>
@@ -813,11 +865,11 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             {lineMode ? (
               <div role="group" aria-label="최고·최저를 볼 선" data-cmp-legend
                 style={{ position: 'absolute', left: 6, top: priceTop - 2, display: 'flex', alignItems: 'center', columnGap: 4, rowGap: 1, fontSize: 11, maxWidth: plotW - 12, flexWrap: 'wrap', textAlign: 'left' }}>
-                {[{ key: '', si: -1, color: C.text, dash: false, label: retShortName('c', code, name), val: candles[cmpAt] ? px(candles[cmpAt].c) : '-' },
-                  ...cmpLive.map((it, si) => ({ key: it.key, si, color: it.color, dash: it.dash, label: it.short, val: cmpFmt(it, cmpVals[si][cmpAt]) }))].map((o) => {
-                  const on = o.si === extAt;
+                {[{ key: '', si: -1, color: C.text, dash: false, label: retShortName('c', code, name), val: candles[cmpAt] ? (isPct ? sPct(mePct(candles[cmpAt].c)) || '-' : px(candles[cmpAt].c)) : '-' },
+                  ...cmpLive.map((it, si) => ({ key: it.key, si, color: it.color, dash: it.dash, label: it.short, val: isPct ? sPct(pctFrom(cmpVals[si][cmpAt], g.bs[si])) || '-' : cmpFmt(it, cmpVals[si][cmpAt]) }))].map((o) => {
+                  const on = o.si === selKey;
                   return (
-                    <button key={o.key || 'me'} type="button" aria-pressed={on} onClick={() => { setExtSel(o.si); setPop(null); }}
+                    <button key={o.key || 'me'} type="button" aria-pressed={on} onClick={() => { setExtSel(on ? -2 : o.si); setPop(null); }}
                       style={{ ...RESET, display: 'flex', alignItems: 'center', gap: 4, padding: '2px 5px', borderRadius: 5, color: o.color, background: on ? C.card : 'transparent', boxShadow: on ? `inset 0 0 0 1px ${o.color}` : 'none' }}>
                       <span style={{ width: 10, height: 0, borderTop: `2px ${o.dash ? 'dashed' : 'solid'} ${o.color}` }} />{o.label} <b>{o.val}</b>
                     </button>
@@ -860,12 +912,20 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             {cChg != null && (
               <div style={{ textAlign: 'right', fontWeight: 600, color: tone(cChg) }}>{`${cChg > 0 ? '+' : ''}${FMT_PCT.format(cChg)}%`}</div>
             )}
+            {isPct && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, lineHeight: '19px', marginTop: 3 }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: C.sub, minWidth: 0, ...ELLIPSIS }}>
+                  <span style={{ flex: 'none', width: 8, height: 8, borderRadius: 4, background: C.text }} />{retShortName('c', code, name)}
+                </span>
+                <span style={{ flex: 'none', fontWeight: 600, color: tone(mePct(ck.c)) }}>{sPct(mePct(ck.c)) || '-'}</span>
+              </div>
+            )}
             {lineMode && cmpLive.map((it, si) => (
               <div key={it.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, lineHeight: '19px' }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: C.sub, minWidth: 0, ...ELLIPSIS }}>
                   <span style={{ flex: 'none', width: 8, height: 8, borderRadius: 4, background: it.color }} />{it.short}
                 </span>
-                <span style={{ flex: 'none', fontWeight: 600 }}>{cmpFmt(it, cmpVals[si][cross])}</span>
+                <span style={{ flex: 'none', fontWeight: 600, color: isPct ? tone(pctFrom(cmpVals[si][cross], g.bs[si])) : undefined }}>{isPct ? sPct(pctFrom(cmpVals[si][cross], g.bs[si])) || '-' : cmpFmt(it, cmpVals[si][cross])}</span>
               </div>
             ))}
             {hasVol && (

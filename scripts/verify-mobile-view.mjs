@@ -734,6 +734,7 @@ if (M && M.normalizeMobileCmp) {
   ok('#CM1 비교 설정 다듬기 = 아는 지수만·겹침 없음 · 코드 대문자·겹침·빈 코드 뺌 · 4개까지 · 켜짐 그대로',
     JSON.stringify(n.idx) === '["sp500"]' && n.st.length === MOBILE_CMP_MAX && n.st[0].code === 'QQQ' && n.st[0].mk === 'us' && n.st[1].on === false && n.st[1].mk === 'kr');
   ok('#CM2 깨진 값 = 처음 값 · 칸 이름', JSON.stringify(normalizeMobileCmp('x')) === JSON.stringify(MOBILE_CMP_DEFAULT) && MOBILE_CMP_KEY === 'assPage:mobileChartCmp:v1');
+  ok('#CM3 「종가」 보기만 price: true로 남김 · 그 밖은 칸 없음(= 수익률 보기 기본)', normalizeMobileCmp({ idx: [], st: [], price: true }).price === true && !('price' in normalizeMobileCmp({ price: 'yes' })));
 }
 
 {

@@ -1502,6 +1502,23 @@ export function lastValueIn(vals: any, from: any, to: any): number {
   return 0;
 }
 
+// 종목 차트 「비교」 수익률 보기(사용자 요청 2026-12-20 — 「두 종목을 기간 대비 수익률로」): 보이는 구간의 첫 값(0보다 큰 첫 값) = 0% 기준 ·
+// 값마다 (값 ÷ 기준 − 1) × 100 · 기준이 없으면 0
+export function firstValueIn(vals: any, from: any, to: any): number {
+  const list: any[] = Array.isArray(vals) ? vals : [];
+  const b = Math.min(list.length - 1, Math.floor(Number(to)));
+  for (let i = Math.max(0, Math.floor(Number(from) || 0)); i <= b; i++) {
+    if (list[i] == null) continue;
+    const v = Number(list[i]);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return 0;
+}
+export function pctFrom(v: any, base: any): number | null {
+  const x = Number(v), b = Number(base);
+  return v != null && Number.isFinite(x) && x > 0 && b > 0 ? (x / b - 1) * 100 : null;
+}
+
 /**
  * 보이는 구간 최고·최저의 기준가(사용자 요청 2026-12-14 — 키움 차트처럼): 오른쪽 끝이 마지막 봉이면 현재가(없으면 마지막 종가) ·
  * 옛날 쪽으로 옮겼으면 보이는 마지막 봉 종가. end = 보이는 마지막 봉 다음 자리(start + count).
