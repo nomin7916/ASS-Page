@@ -1767,12 +1767,18 @@ if (C && C.alignCloses) {
   eqJ('#CP4 단위 = 지수는 지수마다 · 해외 usd · 그 밖 krw', [cmpUnitOf({ idx: 'sp500' }), cmpUnitOf({ mk: 'us' }), cmpUnitOf({ mk: 'kr' })], ['idx:sp500', 'usd', 'krw']);
   eqJ('#CP5 눈금 = 기준과 같은 단위 main · 처음 다른 단위 alt(왼쪽) · 그 밖 own',
     cmpAxes('usd', [{ mk: 'us' }, { idx: 'kospi' }, { mk: 'kr' }, { idx: 'kospi' }]), ['main', 'alt', 'own', 'alt']);
+  eqJ('#CP5b 가격대가 다르면 단위가 같아도 따로(사용자 신고 2026-12-20 — BUG + LG씨엔에스·삼성에스디에스·글로벌AI사이버) · 2만 원대 선은 그 선만의 높이',
+    cmpAxes('usd', [{ mk: 'kr' }, { mk: 'kr' }, { mk: 'kr' }], [[60000, 140000], [150000, 300000], [22000, 25000]], [26, 60]), ['alt', 'own', 'own']);
+  eqJ('#CP5c 가격대가 맞으면 한 눈금(main·alt 모두)',
+    cmpAxes('krw', [{ mk: 'kr' }, { mk: 'us' }, { mk: 'us' }], [[21000, 26000], [40, 60], [45, 70]], [22000, 25000]), ['main', 'alt', 'alt']);
+  eqJ('#CP5d 기준과 같은 단위라도 가격대가 안 맞으면 왼쪽 눈금(alt) · 자료 없는 선은 단위만',
+    cmpAxes('krw', [{ mk: 'kr' }, { mk: 'kr' }, { mk: 'us' }], [[280000, 300000], [Infinity, -Infinity], [40, 60]], [22000, 25000]), ['alt', 'main', 'own']);
 }
 {
   const MSC2 = stripComments(src('src/components/MobileStockChart.tsx')), MV2 = stripComments(src('src/components/MobileView.tsx'));
   ok('#CP6 종목 차트 「비교」 = 단추 → 비교 창(CmpSheet) · 비교가 있으면 봉 대신 종가 선(lineMode) · 비교 선은 alignCloses',
     /data-cmp-open/.test(MSC2) && /function CmpSheet\(/.test(MSC2) && /<CmpSheet /.test(MSC2) && /const lineMode = /.test(MSC2)
-    && /alignCloses\(/.test(MSC2) && /cmpAxes\(/.test(MSC2) && /useMobileChartCmp\(\)/.test(MSC2)
+    && /alignCloses\(/.test(MSC2) && /const ax = cmpAxes\(market === 'us' \? 'usd' : 'krw', cmpLive, rng, \[lo, hi\]\);/.test(MSC2) && /useMobileChartCmp\(\)/.test(MSC2)
     && /import \{[^}]*alignCloses[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2) && /import \{ useStockHits, useHeldStocks \} from '\.\/StockSuggest';/.test(MSC2));
   ok('#DR7 종목 차트 「직접」 = 일·주·월 옆 단추 → 시작일·종료일(「최근까지」 = 종료일 빈 칸) → candleRangeView · 단위를 바꿔도 같은 기간 · 끌기·확대는 풀림',
     /data-range-open/.test(MSC2) && /aria-label="기간 직접 선택"/.test(MSC2) && />최근까지<\/button>/.test(MSC2)

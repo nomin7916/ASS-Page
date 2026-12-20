@@ -16,6 +16,7 @@
 // 「비교」(사용자 요청 2026-12-19 — 「수익률 %가 아니라 일종가를 봉이 아닌 선으로」): 「비교」 단추 → 창(시장 지수 KOSPI·S&P500·NASDAQ · 비교 종목 찾기 —
 //   비면 보유 종목) · 하나라도 켜면 봉 대신 날마다의 종가를 잇는 선(기준 종목 = 굵은 선 · 지수 = 점선) · 실제 가격 그대로 —
 //   기준 종목과 같은 통화는 오른쪽 눈금 하나 · 처음 나온 다른 단위는 왼쪽 눈금 · 그 밖은 그 선만의 높이(watchlistChart.cmpAxes — PC 종목 비교 창 「종가」와 같은 규칙) ·
+//   단위가 같아도 보이는 가격대가 너무 다르면 그 선만의 높이(2026-12-20 — 2만 원대 종목이 30만 원 눈금에 눌려 평평하게 보였다) ·
 //   위 줄 = 선마다 그날(십자선) 또는 보이는 마지막 날의 종가 · 비교 목록 = 이 기기 저장소 한 칸(mobileView MOBILE_CMP_KEY · 모든 종목 차트 공용) · 시세는 메모리만.
 // 「직접」 기간(사용자 요청 2026-12-20): 일·주·월 옆 단추 → 창(시작일 · 종료일 — 비우면 「최근까지」 = 가장 최근 날짜까지) → 그 기간이 화면 가득(watchlistChart.candleRangeView) ·
 //   일·주·월을 바꿔도 같은 기간 · 끌기·확대·+ −는 풀림 · 받은 자료 안에서만(국내 약 600일 · 해외 2년 · 이 화면 메모리만).
@@ -262,7 +263,6 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   // 비교를 켜면 봉 대신 종가 선(lineMode) — 비교 선은 봉마다 그날(주·월 = 그 봉의 마지막 날) 또는 그 앞 마지막 종가
   const cmpLive = useMemo(() => cmpItems.filter((it) => Array.isArray(cmpFeed[it.key])), [cmpItems, cmpFeed]);
   const cmpVals = useMemo(() => cmpLive.map((it) => alignCloses(candles, cmpFeed[it.key])), [cmpLive, candles, cmpFeed]);
-  const cmpAx = useMemo(() => cmpAxes(market === 'us' ? 'usd' : 'krw', cmpLive), [cmpLive, market]);
   const lineMode = cmpLive.length > 0;
 
   const geom = useMemo(() => {
@@ -274,16 +274,22 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       if (kl < lo) lo = kl; if (kh > hi) hi = kh; if (k.v > vmax) vmax = k.v;
     }
     // 비교 선의 눈금 범위 — 'main' = 기준 종목 눈금에 같이 · 'alt'(왼쪽 눈금) · 'own'(그 선만) — 보이는 구간 값만
+    //   묶음 = 단위와 보이는 가격대(cmpAxes — 가격대가 너무 다르면 그 선만의 높이로 · 흐름이 평평하게 눌리지 않게)
     const rng = cmpVals.map(() => [Infinity, -Infinity]);
-    let aLo = Infinity, aHi = -Infinity;
     cmpVals.forEach((vals, si) => {
       for (let i = start; i < end; i++) {
         const v = vals[i];
         if (v == null) continue;
-        if (cmpAx[si] === 'main') { if (v < lo) lo = v; if (v > hi) hi = v; }
-        else if (cmpAx[si] === 'alt') { if (v < aLo) aLo = v; if (v > aHi) aHi = v; }
-        else { if (v < rng[si][0]) rng[si][0] = v; if (v > rng[si][1]) rng[si][1] = v; }
+        if (v < rng[si][0]) rng[si][0] = v; if (v > rng[si][1]) rng[si][1] = v;
       }
+    });
+    const ax = cmpAxes(market === 'us' ? 'usd' : 'krw', cmpLive, rng, [lo, hi]);
+    let aLo = Infinity, aHi = -Infinity;
+    ax.forEach((a, si) => {
+      const [l, h] = rng[si];
+      if (!Number.isFinite(l)) return;
+      if (a === 'main') { if (l < lo) lo = l; if (h > hi) hi = h; }
+      else if (a === 'alt') { if (l < aLo) aLo = l; if (h > aHi) aHi = h; }
     });
     let pin = 'none';
     if (showAvg && avg > 0) {
@@ -308,10 +314,10 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       return { f: (v) => pT + (h - v) / pr, top: h + (pT - priceTop) * pr, bot: l - (priceBottom - pB) * pr };
     };
     const altB = Number.isFinite(aLo) ? band(aLo, aHi) : null;
-    const ys = cmpVals.map((_, si) => (cmpAx[si] === 'main' ? yOf : cmpAx[si] === 'alt' ? (altB ? altB.f : yOf) : (Number.isFinite(rng[si][0]) ? band(rng[si][0], rng[si][1]).f : yOf)));
+    const ys = cmpVals.map((_, si) => (ax[si] === 'main' ? yOf : ax[si] === 'alt' ? (altB ? altB.f : yOf) : (Number.isFinite(rng[si][0]) ? band(rng[si][0], rng[si][1]).f : yOf)));
     const altTicks = altB ? niceTicks(altB.bot, altB.top, 4).map((v) => ({ v, y: altB.f(v) })).filter((t) => t.y > priceTop + 30 && t.y < priceBottom - 46) : [];
-    return { yOf, vy, vTop, vBot, ticks, vticks, pin, ext: lineMode ? null : candleExtremes(candles, start, end - 1), ys, altTicks };
-  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, cmpVals, cmpAx]);
+    return { yOf, vy, vTop, vBot, ticks, vticks, pin, ext: lineMode ? null : candleExtremes(candles, start, end - 1), ys, altTicks, ax };
+  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, cmpVals, cmpLive, market]);
 
   // ── 끌기 · 두 손가락 · 십자선(창 전체에서 듣는다 — 손가락이 그림 밖으로 나가도) ──
   // 십자선이 없을 때: 끌기 = 차트 옮기기 · 누름(움직이지 않고 뗌) = 그날 십자선 · 꾹 누름 = 십자선 + 그대로 끌면 날을 따라.
@@ -464,7 +470,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   // 비교(lineMode) — 위 줄·십자선 창의 값 = 그날(십자선) 또는 보이는 마지막 날 · 지수는 소수 둘째 자리 · 종목은 그 시장의 가격 모양
   const cmpAt = ck ? cross : end - 1;
   const cmpFmt = (it, v) => (v == null ? '-' : it.idx ? FMT_USD.format(v) : fmtWatchPrice(it.mk, it.mk === 'kr' ? Math.round(v) : v));
-  const altAt = cmpAx.indexOf('alt');
+  const altAt = geom && geom.ax ? geom.ax.indexOf('alt') : -1;
   const altIt = altAt >= 0 ? cmpLive[altAt] : null;
   const altText = (v) => (altIt && !altIt.idx && altIt.mk === 'us' ? FMT_USD.format(v) : FMT_INT.format(Math.round(v)));
   const valsPath = (vals, yf) => {

@@ -1532,13 +1532,38 @@ export function cmpUnitOf(item: any): string {
 }
 
 /** 눈금 나누기(PC 종목 비교 창 「종가」 보기와 같은 규칙) — 기준 종목과 단위가 같으면 'main'(오른쪽 눈금 하나에 실제 가격 그대로) ·
- *  처음 나온 다른 단위는 'alt'(왼쪽 눈금) · 그 밖의 단위는 'own'(그 선만의 높이 — 눈금 없이 선 끝 가격표로 읽는다). */
-export function cmpAxes(mainUnit: string, items: any): string[] {
-  let alt = '';
-  return (Array.isArray(items) ? items : []).map((it: any) => {
-    const u = cmpUnitOf(it);
-    if (u === mainUnit) return 'main';
-    if (!alt) alt = u;
-    return u === alt ? 'alt' : 'own';
+ *  처음 나온 다른 단위는 'alt'(왼쪽 눈금) · 그 밖의 단위는 'own'(그 선만의 높이 — 눈금 없이 선 끝 가격표로 읽는다).
+ *  ranges(선마다 보이는 [최저, 최고])·mainRange(기준 종목)를 주면 단위가 같아도 **가격대가 맞을 때만** 한 눈금에 묶는다(사용자 신고 2026-12-20 —
+ *  2만 원대 종목이 6만~30만 원 종목과 왼쪽 눈금을 같이 써 흐름이 평평하게 보였다): 합친 범위에서 묶인 선마다 제 움직임이 CMP_FIT 이상 차지해야 한다 ·
+ *  'main'에 못 들어간 첫 선이 'alt' · 그 뒤 'alt'도 같은 단위·맞는 가격대만 · 나머지는 'own'. */
+export const CMP_FIT = 0.35;
+export function cmpAxes(mainUnit: string, items: any, ranges?: any, mainRange?: any): string[] {
+  const list = Array.isArray(items) ? items : [];
+  if (!Array.isArray(ranges)) {
+    let alt = '';
+    return list.map((it: any) => {
+      const u = cmpUnitOf(it);
+      if (u === mainUnit) return 'main';
+      if (!alt) alt = u;
+      return u === alt ? 'alt' : 'own';
+    });
+  }
+  const ok = (r: any) => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[1] >= r[0];
+  const span = (r: any) => Math.max(r[1] - r[0], Math.abs(r[1]) * 0.01, 1e-9);
+  const group = (r: any) => (ok(r) ? { lo: r[0], hi: r[1], min: span(r) } : null);
+  const fits = (g: any, r: any) => {
+    if (!g) return true;
+    const m = Math.max(g.hi, r[1]) - Math.min(g.lo, r[0]);
+    return span(r) >= CMP_FIT * m && g.min >= CMP_FIT * m;
+  };
+  const join = (g: any, r: any) => (g ? { lo: Math.min(g.lo, r[0]), hi: Math.max(g.hi, r[1]), min: Math.min(g.min, span(r)) } : group(r));
+  let main = group(mainRange), alt: any = null, altU = '';
+  return list.map((it: any, i: number) => {
+    const u = cmpUnitOf(it), r = ranges[i];
+    if (!ok(r)) return u === mainUnit ? 'main' : 'own';
+    if (u === mainUnit && fits(main, r)) { main = join(main, r); return 'main'; }
+    if (!altU) { altU = u; alt = group(r); return 'alt'; }
+    if (u === altU && fits(alt, r)) { alt = join(alt, r); return 'alt'; }
+    return 'own';
   });
 }
