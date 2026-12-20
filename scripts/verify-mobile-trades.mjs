@@ -301,7 +301,7 @@ ok('#MT21 종목 차트 = 이 계좌 과표 계산기(taxCalcStocks · buildTaxS
   && /const mk = tradeMarksFor\(trades, code, market\);/.test(MSC) && /return mobileTradeView\(row, mk, price, daily, markLedgerStart\(acct, code, mk\)\);/.test(MSC) && /\}, \[trade, acct, code, market, trades, price, daily\]\);/.test(MSC));
 ok('#MT22 깃발 창의 수량 → 매매 내역 창(onQty) · 뒤로 가기 = 창 먼저(backRef)',
   /onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\}/.test(MSC) && /<MobileTradeSheet C=\{C\} name=\{name\}/.test(MSC)
-  && /backRef\.current = \(\) => \{ if \(trade\) \{ setTrade\(null\); return true; \}(?: if \(cmpOpen\) \{ setCmpOpen\(false\); return true; \})? if \(menuOpen\) \{ setMenuOpen\(false\); return true; \} return false; \};/.test(MSC)
+  && /backRef\.current = \(\) => \{ (?:if \(rangeDraft\) \{ setRangeDraft\(null\); return true; \} )?if \(trade\) \{ setTrade\(null\); return true; \}(?: if \(cmpOpen\) \{ setCmpOpen\(false\); return true; \})? if \(menuOpen\) \{ setMenuOpen\(false\); return true; \} return false; \};/.test(MSC)
   && /export function TradeMarkPop\(\{ pop, onClose, acct = true, onQty = null \}\)/.test(TM) && /onClick=\{\(\) => onQty\(m\)\}/.test(TM));
 ok('#MT23 매매 내역 창 = 보여 주기만(서버·저장 없음) · 금액 가리기는 MASK',
   !/fetch\(|localStorage|sessionStorage|saveDriveFile/.test(SH) && /hideAmounts/.test(SH) && /MASK/.test(SH) && /import \{ MASK \} from '\.\.\/mobileView';/.test(SH)

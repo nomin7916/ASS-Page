@@ -17,10 +17,12 @@
 //   비면 보유 종목) · 하나라도 켜면 봉 대신 날마다의 종가를 잇는 선(기준 종목 = 굵은 선 · 지수 = 점선) · 실제 가격 그대로 —
 //   기준 종목과 같은 통화는 오른쪽 눈금 하나 · 처음 나온 다른 단위는 왼쪽 눈금 · 그 밖은 그 선만의 높이(watchlistChart.cmpAxes — PC 종목 비교 창 「종가」와 같은 규칙) ·
 //   위 줄 = 선마다 그날(십자선) 또는 보이는 마지막 날의 종가 · 비교 목록 = 이 기기 저장소 한 칸(mobileView MOBILE_CMP_KEY · 모든 종목 차트 공용) · 시세는 메모리만.
+// 「직접」 기간(사용자 요청 2026-12-20): 일·주·월 옆 단추 → 창(시작일 · 종료일 — 비우면 「최근까지」 = 가장 최근 날짜까지) → 그 기간이 화면 가득(watchlistChart.candleRangeView) ·
+//   일·주·월을 바꿔도 같은 기간 · 끌기·확대·+ −는 풀림 · 받은 자료 안에서만(국내 약 600일 · 해외 2년 · 이 화면 메모리만).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronDown, ChevronUp, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check, MoreHorizontal, ArrowLeftRight, Search } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes } from '../watchlistChart';
+import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes, candleRangeView } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf, MOBILE_CMP_INDEX, MOBILE_CMP_COLORS, MOBILE_CMP_MAX, retShortName } from '../mobileView';
 import { useMobileChartMa, useMobileChartCmp } from '../hooks/useMobileView';
 import { useStockHits, useHeldStocks } from './StockSuggest';
@@ -40,7 +42,7 @@ const X_ROW = 20;       // 날짜 줄
 const VOL_HEAD = 20;    // 「거래량」 줄
 const VIEW0 = 40;       // 처음 보이는 봉 수
 const MIN_VIEW = 10;
-const MAX_VIEW = 400;
+const MAX_VIEW = 800;    // 받은 자료 전체(국내 약 600일 · 해외 2년)까지 — 「직접」 기간
 const CACHE_MS = 10 * 60 * 1000;
 const candleCache = new Map();   // `${market}:${code}` → { at, data } — 메모리 전용
 const FMT_INT = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
@@ -123,6 +125,8 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const [cmp, setCmp] = useMobileChartCmp();
   const [cmpOpen, setCmpOpen] = useState(false);
   const [cmpFeed, setCmpFeed] = useState({});   // 비교 선 key → [[날짜, 종가]] | null(못 받음) — 메모리만
+  const [rng, setRng] = useState(null);         // 「직접」 기간 { from, to(빈 칸 = 최근까지) } | null — 끌기·확대하면 풀림
+  const [rangeDraft, setRangeDraft] = useState(null);   // 「직접」 창 { from, to, err } | null
   const boxRef = useRef(null);
   const daily = feed ? feed.rows : feed;   // undefined = 받는 중 · null = 못 받음
   const adjusted = !!feed && feed.basis === 'adjusted';
@@ -180,7 +184,6 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       }).catch(() => put(null));
     });
   }, [cmpItems, marketIndices]);
-  useEffect(() => { setView({ count: VIEW0, end: null }); setPop(null); setCross(null); }, [unit]);
   useEffect(() => {
     if (!menuOpen) return undefined;
     const key = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
@@ -209,13 +212,31 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   // 휴대폰 뒤로 가기 = 매매 내역 창부터 닫기(MobileView가 기록 한 칸을 다시 쌓는다)
   useEffect(() => {
     if (!backRef) return undefined;
-    backRef.current = () => { if (trade) { setTrade(null); return true; } if (cmpOpen) { setCmpOpen(false); return true; } if (menuOpen) { setMenuOpen(false); return true; } return false; };
+    backRef.current = () => { if (rangeDraft) { setRangeDraft(null); return true; } if (trade) { setTrade(null); return true; } if (cmpOpen) { setCmpOpen(false); return true; } if (menuOpen) { setMenuOpen(false); return true; } return false; };
     return () => { backRef.current = null; };
-  }, [backRef, trade, menuOpen, cmpOpen]);
+  }, [backRef, trade, menuOpen, cmpOpen, rangeDraft]);
   const n = candles.length;
   const count = clampCount(view.count, n);
   const end = view.end == null ? n : clampEnd(view.end, count, n);
   const start = end - count;
+  // 「직접」 기간 — 일·주·월을 바꿔도 같은 기간 · 자료가 있는 날 안에서만(국내 약 600일 · 해외 2년)
+  useEffect(() => { setView((rng && candleRangeView(candles, rng.from, rng.to)) || { count: VIEW0, end: null }); setPop(null); setCross(null); }, [unit]);
+  const earliest = daily && daily.length ? daily[0].d : '';
+  const latest = daily && daily.length ? daily[daily.length - 1].d : '';
+  const openRange = () => { if (n) setRangeDraft({ from: rng ? rng.from : candles[start].d, to: rng ? rng.to : (end >= n ? '' : candles[end - 1].end || candles[end - 1].d), err: '' }); };
+  const applyRange = () => {
+    if (!rangeDraft) return;
+    const { from, to } = rangeDraft;
+    if (!from) { setRangeDraft({ ...rangeDraft, err: '시작일을 골라 주세요' }); return; }
+    if (to && from > to) { setRangeDraft({ ...rangeDraft, err: '시작일이 종료일보다 늦습니다' }); return; }
+    const v = candleRangeView(candles, from, to);
+    if (!v) { setRangeDraft({ ...rangeDraft, err: '이 기간에는 자료가 없습니다' }); return; }
+    setRng({ from, to });
+    setView(v);
+    setPop(null); setCross(null);
+    setRangeDraft(null);
+  };
+  const ymd = (d) => `${d.slice(2, 4)}.${d.slice(5, 7)}.${d.slice(8, 10)}`;
   const maColor = (l) => maColorOf(l, C.scheme);
   const px = (v) => fmtWatchPrice(market, market === 'kr' ? Math.round(v) : v);
   const tickText = (v) => (market === 'us' ? FMT_USD.format(v) : FMT_INT.format(Math.round(v)));
@@ -336,6 +357,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         dragged.current = true;
         const c = clampCount(s.count * s.dist / dist, g.n);
         const e2 = clampEnd(s.end, c, g.n);
+        setRng(null);
         setView({ count: c, end: e2 >= g.n ? null : e2 });
         return;
       }
@@ -344,6 +366,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       if (!dragged.current) return;
       if (mode.current === 'cross' && !multi.current) { crossTo(pts[0].x); return; }
       const e2 = clampEnd(s.end - dx / g.sw, s.count, g.n);
+      setRng(null);
       setView({ count: s.count, end: e2 >= g.n ? null : e2 });
     };
     const up = (e) => {
@@ -390,11 +413,11 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
     window.removeEventListener('pointercancel', handlers.up);
   }, [handlers]);
 
-  const zoom = (f) => setView((v) => {
+  const zoom = (f) => { setRng(null); setView((v) => {
     const c = clampCount((v.count || VIEW0) * f, n);
     const e = v.end == null ? n : clampEnd(v.end, c, n);
     return { count: c, end: e >= n ? null : e };
-  });
+  }); };
   const pick = (t, el) => {
     if (dragged.current) return;
     const box = boxRef.current?.getBoundingClientRect();
@@ -798,7 +821,41 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
             <button key={k} type="button" aria-pressed={unit === k} onClick={() => setUnit(k)} style={chip(unit === k)}>{l}</button>
           ))}
         </div>
+        <button type="button" data-range-open aria-pressed={!!rng} aria-label="기간 직접 선택" disabled={!n} onClick={openRange}
+          style={{ ...chip(!!rng), marginLeft: 8, border: `1px solid ${rng ? C.text : C.line2}`, opacity: n ? 1 : 0.4, whiteSpace: 'nowrap' }}>
+          {rng ? `${ymd(rng.from)}~${rng.to ? ymd(rng.to) : '최근'}` : '직접'}
+        </button>
       </div>
+      {rangeDraft && (
+        <div role="dialog" aria-modal="true" aria-label="기간 직접 선택" onClick={(e) => { if (e.target === e.currentTarget) setRangeDraft(null); }}
+          style={{ position: 'absolute', inset: 0, zIndex: 40, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'rgba(0,0,0,0.45)' }}>
+          <div style={{ background: C.sheet, borderRadius: '16px 16px 0 0', borderTop: `1px solid ${C.line}`, padding: '16px 18px calc(16px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 17, fontWeight: 700 }}>기간 직접 선택</span>
+              <button type="button" aria-label="닫기" onClick={() => setRangeDraft(null)} style={{ ...RESET, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.sub }}><X size={20} /></button>
+            </div>
+            {[['from', '시작일'], ['to', '종료일']].map(([k, l]) => (
+              <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ flex: 'none', width: 52, fontSize: 15, color: C.sub }}>{l}</span>
+                <input type="date" value={rangeDraft[k]} min={earliest || undefined} max={latest || undefined} aria-label={l}
+                  onChange={(e) => setRangeDraft({ ...rangeDraft, [k]: e.target.value, err: '' })}
+                  style={{ flex: 1, minWidth: 0, height: 44, padding: '0 12px', borderRadius: 10, border: `1px solid ${C.line2}`, background: C.card, color: C.text, fontSize: 16, colorScheme: C.scheme === 'light' ? 'light' : 'dark' }} />
+                {k === 'to' && (
+                  <button type="button" aria-pressed={!rangeDraft.to} onClick={(e) => { e.preventDefault(); setRangeDraft({ ...rangeDraft, to: '', err: '' }); }}
+                    style={{ ...RESET, flex: 'none', height: 44, padding: '0 12px', borderRadius: 10, border: `1px solid ${!rangeDraft.to ? C.text : C.line2}`, background: !rangeDraft.to ? C.pill : 'transparent', color: C.text, fontSize: 14, fontWeight: !rangeDraft.to ? 700 : 500 }}>최근까지</button>
+                )}
+              </label>
+            ))}
+            {earliest && <div style={{ fontSize: 12.5, color: C.sub }}>자료 {earliest.replace(/-/g, '.')} ~ {latest.replace(/-/g, '.')}</div>}
+            {rangeDraft.err && <div role="alert" style={{ fontSize: 13.5, color: C.up }}>{rangeDraft.err}</div>}
+            <div style={{ display: 'flex', gap: 10, marginTop: 2 }}>
+              <button type="button" onClick={() => { setRangeDraft(null); if (rng) { setRng(null); setView({ count: VIEW0, end: null }); setPop(null); setCross(null); } }}
+                style={{ ...RESET, flex: 1, height: 46, borderRadius: 12, border: `1px solid ${C.line2}`, color: C.text, fontSize: 15.5, fontWeight: 600 }}>{rng ? '해제' : '취소'}</button>
+              <button type="button" onClick={applyRange} style={{ ...RESET, flex: 1, height: 46, borderRadius: 12, background: C.text, color: C.bg, fontSize: 15.5, fontWeight: 700 }}>적용</button>
+            </div>
+          </div>
+        </div>
+      )}
       {maOpen && <MaSheet lines={ma} setLines={setMa} C={C} onClose={() => setMaOpen(false)} />}
       {cmpOpen && <CmpSheet cmp={cmp} setCmp={setCmp} selfCode={selfCode} feed={cmpFeed} C={C} onClose={() => { setCmpOpen(false); setCross(null); }} />}
       {menuOpen && Array.isArray(menu) && (

@@ -1705,7 +1705,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{!!multiAcct\} onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)? \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)?(?:, candleRangeView)? \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1715,7 +1715,7 @@ if (C) {
     && /onFlag\.current = !!\(e\.target && e\.target\.closest && e\.target\.closest\('\[role="button"\]'\)\);/.test(MSC)
     && /mode\.current = 'cross';\s*\n\s*crossTo\(pts\[0\]\.x\);\s*\n\s*\}, LONG_PRESS_MS\);/.test(MSC)
     && /\{ohlcRow\(adjusted \? '종가\(수정주가\)' : '종가', ck\.c, true\)\}/.test(MSC) && /aria-label="십자선 닫기" onClick=\{\(\) => setCross\(null\)\}/.test(MSC)
-    && /useEffect\(\(\) => \{ setView\(\{ count: VIEW0, end: null \}\); setPop\(null\); setCross\(null\); \}, \[unit\]\);/.test(MSC)
+    && /useEffect\(\(\) => \{ setView\(\(rng && candleRangeView\(candles, rng\.from, rng\.to\)\) \|\| \{ count: VIEW0, end: null \}\); setPop\(null\); setCross\(null\); \}, \[unit\]\);/.test(MSC)
     && /navigator\.vibrate\(10\)/.test(MSC) && /input\.setAttribute\('switch', ''\);/.test(MSC) && /label\.addEventListener\('click', \(e\) => e\.stopPropagation\(\)\);/.test(MSC));
   ok('#T18b2 십자선 창 = 시가·고가·저가·종가·거래량(사용자 요청 2026-12-03 셋째 — 종가만 → 다) · 앞 봉 종가 대비 색 · 종가만 있는 봉 = 시가·고가·저가 「-」 · 자료 전체가 종가뿐이면 그 줄 없음 · 거래량 자료가 있을 때만 거래량 줄',
     /const closeOnly = useMemo\(\(\) => !!daily && daily\.length > 0 && daily\.every\(candleCloseOnly\), \[daily\]\);/.test(MSC)
@@ -1746,8 +1746,18 @@ if (C) {
 // ── 종목 차트 「비교」(2026-12-19 사용자 요청 — 비교 종목·지수를 그날 종가 선으로) ──
 if (C && C.alignCloses) {
   console.log('\n── 종목 차트 비교: alignCloses · cmpUnitOf · cmpAxes ──');
-  const { alignCloses, cmpUnitOf, cmpAxes } = C;
+  const { alignCloses, cmpUnitOf, cmpAxes, candleRangeView } = C;
   const eqJ = (name, got, want) => eq(name, JSON.stringify(got), JSON.stringify(want));
+  {
+    const ks = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10'].map((d) => ({ d, c: 1 }));
+    eqJ('#DR1 「직접」 시작일~종료일 = 그 사이 봉만(끝 = 종료일 이하 마지막 봉 다음 자리)', candleRangeView(ks, '2026-11-03', '2026-11-05'), { count: 3, end: 4 });
+    eqJ('#DR2 종료일 빈 칸 = 최근까지(end null)', candleRangeView(ks, '2026-11-04', ''), { count: 5, end: null });
+    eqJ('#DR3 종료일이 마지막 봉 뒤여도 최근까지 · 시작일이 쉬는 날이면 다음 봉부터', candleRangeView(ks, '2026-11-07', '2026-12-31'), { count: 2, end: null });
+    eqJ('#DR4 시작일이 자료 앞이면 첫 봉부터', candleRangeView(ks, '2020-01-01', ''), { count: 7, end: null });
+    eqJ('#DR5 주봉 = 그 주 마지막 날(end)이 시작일 이후면 들어감', candleRangeView(C.groupCandles(ks, 'week'), '2026-11-04', ''), { count: 2, end: null });
+    eqJ('#DR6 기간에 봉이 없음·거꾸로·날짜 아님·빈 자료 = null',
+      [candleRangeView(ks, '2027-01-01', ''), candleRangeView(ks, '2026-11-06', '2026-11-03'), candleRangeView(ks, '11/03', ''), candleRangeView([], '2026-11-03', ''), candleRangeView(null, '2026-11-03', '')], [null, null, null, null, null]);
+  }
   const cs = [{ d: '2026-12-01', c: 10 }, { d: '2026-12-02', c: 11 }, { d: '2026-12-03', c: 12 }, { d: '2026-12-04', c: 13 }];
   eqJ('#CP1 날짜가 같으면 그날 종가 · 비교 쪽이 쉰 날은 앞 종가 · 첫 종가 앞은 null',
     alignCloses(cs, [['2026-12-02', 100], ['2026-12-04', 104]]), [null, 100, 100, 104]);
@@ -1764,6 +1774,10 @@ if (C && C.alignCloses) {
     /data-cmp-open/.test(MSC2) && /function CmpSheet\(/.test(MSC2) && /<CmpSheet /.test(MSC2) && /const lineMode = /.test(MSC2)
     && /alignCloses\(/.test(MSC2) && /cmpAxes\(/.test(MSC2) && /useMobileChartCmp\(\)/.test(MSC2)
     && /import \{[^}]*alignCloses[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2) && /import \{ useStockHits, useHeldStocks \} from '\.\/StockSuggest';/.test(MSC2));
+  ok('#DR7 종목 차트 「직접」 = 일·주·월 옆 단추 → 시작일·종료일(「최근까지」 = 종료일 빈 칸) → candleRangeView · 단위를 바꿔도 같은 기간 · 끌기·확대는 풀림',
+    /data-range-open/.test(MSC2) && /aria-label="기간 직접 선택"/.test(MSC2) && />최근까지<\/button>/.test(MSC2)
+    && /const v = candleRangeView\(candles, from, to\);/.test(MSC2) && /setView\(\(rng && candleRangeView\(candles, rng\.from, rng\.to\)\) \|\| \{ count: VIEW0, end: null \}\);[^\n]*\}, \[unit\]\);/.test(MSC2)
+    && (MSC2.match(/setRng\(null\);/g) || []).length >= 3 && /import \{[^}]*candleRangeView[^}]*\} from '\.\.\/watchlistChart';/.test(MSC2));
   ok('#CP7 휴대폰 종목 차트 세 곳 모두 marketIndices(지수 시세 대신 길)를 넘김', (MV2.match(/<MobileStockChart[\s\S]*?marketIndices=\{marketIndices\}/g) || []).length >= 3);
 }
 

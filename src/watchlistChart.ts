@@ -1495,6 +1495,21 @@ export function sparkTradeMarks(marks: TradeMark[], dates: any): { i: number; si
 // 휴대폰 종목 차트의 「비교」(사용자 요청 2026-12-19 — 비교 종목·지수를 찾아 넣으면 봉 대신 날마다의 종가를 잇는 선 · 실제 가격 그대로)
 // ────────────────────────────────────────────────────────────────────────────
 
+/** 「직접」 기간 → 보이는 봉 자리 { count, end }(end = 맨 오른쪽 봉 다음 자리 · null = 최신) — 휴대폰 종목 차트(사용자 요청 2026-12-20).
+ *  from·to = 'YYYY-MM-DD' · to 빈 칸(또는 마지막 봉 뒤) = 최근까지 · 주·월 봉은 그 봉의 마지막 날(end)이 from 이후면 들어간다 · 그 기간에 봉이 없으면 null. */
+export function candleRangeView(candles: any, from: any, to: any): { count: number; end: number | null } | null {
+  const list = Array.isArray(candles) ? candles : [];
+  const n = list.length;
+  const f = String(from || ''), t = String(to || '');
+  if (!n || !ISO_D.test(f) || (t && !ISO_D.test(t)) || (t && f > t)) return null;
+  const s = list.findIndex((k) => k && String(k.end || k.d) >= f);
+  if (s < 0) return null;
+  let e = n;
+  if (t) { e = 0; for (let i = n - 1; i >= 0; i--) if (list[i] && String(list[i].d) <= t) { e = i + 1; break; } }
+  if (e <= s) return null;
+  return { count: e - s, end: e >= n ? null : e };
+}
+
 /** 비교 종가 [[날짜, 종가]] → 봉마다 그날(주·월 봉은 그 봉의 마지막 날 end) 또는 그 앞 마지막 종가 · 첫 종가보다 앞이면 null.
  *  휴장일이 다른 시장(국내 ↔ 미국)은 앞 종가를 잇는다. */
 export function alignCloses(candles: any, pairs: any): (number | null)[] {
