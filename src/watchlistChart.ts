@@ -1473,6 +1473,36 @@ export function candleExtremes(candles: any, from: any, to: any): { hi: { i: num
 }
 
 /**
+ * 비교 선(lineMode)의 보이는 구간 최고·최저(사용자 요청 2026-12-20 — 「비교」에서도 키움처럼 저점 대비·고점 대비 %) — 값 배열(null = 그날 값 없음)의
+ * from~to 가운데 가장 큰·작은 값과 자리(같으면 앞쪽). 값이 하나도 없으면 null.
+ */
+export function valueExtremes(vals: any, from: any, to: any): { hi: { i: number; v: number }; lo: { i: number; v: number } } | null {
+  const list: any[] = Array.isArray(vals) ? vals : [];
+  const a = Math.max(0, Math.floor(Number(from) || 0)), b = Math.min(list.length - 1, Math.floor(Number(to)));
+  let hi: { i: number; v: number } | null = null, lo: { i: number; v: number } | null = null;
+  for (let i = a; i <= b; i++) {
+    if (list[i] == null) continue;
+    const v = Number(list[i]);
+    if (!Number.isFinite(v) || !(v > 0)) continue;
+    if (!hi || v > hi.v) hi = { i, v };
+    if (!lo || v < lo.v) lo = { i, v };
+  }
+  return hi && lo ? { hi, lo } : null;
+}
+
+/** 값 배열의 to 쪽부터 거슬러 처음 만나는 값(from까지) — 비교 선의 최고·최저 % 기준가. 없으면 0. */
+export function lastValueIn(vals: any, from: any, to: any): number {
+  const list: any[] = Array.isArray(vals) ? vals : [];
+  const a = Math.max(0, Math.floor(Number(from) || 0));
+  for (let i = Math.min(list.length - 1, Math.floor(Number(to))); i >= a; i--) {
+    if (list[i] == null) continue;
+    const v = Number(list[i]);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return 0;
+}
+
+/**
  * 보이는 구간 최고·최저의 기준가(사용자 요청 2026-12-14 — 키움 차트처럼): 오른쪽 끝이 마지막 봉이면 현재가(없으면 마지막 종가) ·
  * 옛날 쪽으로 옮겼으면 보이는 마지막 봉 종가. end = 보이는 마지막 봉 다음 자리(start + count).
  */
