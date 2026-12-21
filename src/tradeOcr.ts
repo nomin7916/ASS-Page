@@ -803,7 +803,9 @@ export function classifyOcr(lines: OcrLineIn[]): 'orders' | 'holdings' | 'unknow
   return 'unknown';
 }
 
-export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name: string }[]): { holds: OcrHold[]; header: boolean; cur?: '' | 'usd' | 'krw' } {
+// end = 표가 이 사진 안에서 끝났다(마지막 종목 아래가 비고 그 밑에 화면 단추 줄 등 표 밖 글이 있다 — 목록이 아래로 이어지면 마지막 줄이 단추 줄 바로 위에 붙는다).
+//   사진 맞추기가 「사진에 안 보인 종목 = 판 종목」으로 0으로 할지 가르는 표시(사용자 요청 2026-12-21 — 매도한 종목이 그대로 남음). 카드형·머리줄 없음은 false.
+export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name: string }[]): { holds: OcrHold[]; header: boolean; cur?: '' | 'usd' | 'krw'; end?: boolean } {
   if (isCardLayout(lines || [])) return parseOcrCards(lines, cands);
   const ts = ptoks(lines || []);
   const heads = ts.filter(k => !k.lnum).map(k => ({ k, c: hheadOf(k.t) })).filter(x => x.c) as { k: PTok; c: HCol }[];
@@ -867,8 +869,10 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
   const screenCur: '' | 'usd' | 'krw' = curWords.some(k => /외화/.test(k.t)) && !curWords.some(k => /원화/.test(k.t)) ? 'usd'
     : curWords.some(k => /원화/.test(k.t)) && !curWords.some(k => /외화/.test(k.t)) ? 'krw' : '';
   const holds: OcrHold[] = [];
+  const inIdx: number[] = [];
   names.forEach((nm, i) => {
     if (out[i]) return;
+    inIdx.push(i);
     const h = nm.h;
     // 숫자 범위 = 이름 위 조금 ~ 다음 글 위(표 밖 글 포함) · 많아야 이름 위부터 행 높이(머리줄 높이)의 1.6배 — 표 아래 이름 없는 숫자(지수 막대 등)가 섞이지 않게
     const top = nm.y0 - 0.6 * h, bot = Math.min(i + 1 < names.length ? names[i + 1].y0 - 0.6 * h : 1.01, nm.y0 + 1.6 * Math.max(headSpan, nm.y1 - nm.y0));
@@ -906,7 +910,16 @@ export function parseOcrHoldings(lines: OcrLineIn[], cands: { code: string; name
     const usd = money ? (screenCur === 'krw' ? false : dec) : undefined;
     holds.push({ code: m ? m.code : '', name: m ? m.name : shownName, qty: q.v, invest: inv ? inv.v : 0, avg: avg ? avg.v : 0, conf, flags, ticker, usd, ...(screenCur ? { scr: screenCur } : {}) });
   });
-  return { holds, header: true, cur: screenCur };
+  // 표 끝 — 마지막 종목과 그 아래 표 밖 글 사이가 종목 한 줄 간격(pitch)의 1.3배·표 끝 틈(gapMax)보다 넓을 때만. 잘린 줄이 있으면 아님.
+  let end = false;
+  if (inIdx.length && !holds.some(h => h.cut)) {
+    const li = inIdx[inIdx.length - 1];
+    const ds = inIdx.slice(1).map((v, k) => names[v].y0 - names[inIdx[k]].y0).sort((a, b) => a - b);
+    const pitch = ds.length ? ds[Math.floor(ds.length / 2)] : 0;
+    const need = Math.max(gapMax, 1.3 * pitch);
+    end = names.some((nm, j) => j > li && out[j] && nm.y0 - names[li].y1 > need);
+  }
+  return { holds, header: true, cur: screenCur, end };
 }
 // 해외 계좌(외화 화면만 넣는다) — 원화 줄(금액을 정수로 읽음 · usd === false)은 빼고 이름만 돌려준다(「원화 화면」 알림).
 //   금액을 못 읽은 줄(usd 모름)은 원화로 세지 않고 그대로 넘긴다(맞추기에서 '숫자를 못 읽어 그대로') · 「외화」 단추 화면인데 정수로 읽힌 줄 = 소수점을 놓친 것(curmix — 넣지 않음).

@@ -3,7 +3,7 @@
 // 해석·계획·적용한다.
 //   - 답 한 줄 = 종목 하나: `보유 | 코드 | 종목명 | 보유수량 | 매입금액 | 평균단가` (서버 부탁 문장 api/_holdingsPhoto.ts)
 //   - 사진 아래가 잘린 종목은 `보유 | 코드 | 종목명 | 잘림` — 보유 중이라 0으로 만들지 않고 숫자도 바꾸지 않는다.
-//   - 사진에 없는 종목(이 계좌 주식 행 중 보유수량 > 0) = 판 종목 → 보유수량·투자금액 0 + 메모(syncNote, 종목명 칸 마우스 올리면 보임).
+//   - 사진에 없는 종목(이 계좌 주식 행 중 보유수량 > 0) = 그대로(「0으로」를 누를 때만 0) · 프로그램 읽기가 표 끝을 본 사진이면 판 종목 → 0 + 메모(syncNote) — planHoldingsSync 의 autoZero.
 //     메모에 이전 수량·투자금액을 적어 두므로 잘못 맞춰도 손으로 되돌릴 수 있다.
 //   - 이 계좌에 없는 종목 = 새로 산 종목 → 새 행(종목코드는 비워 둔다 — 틀린 코드는 다른 종목 시세를 조용히 끌어온다) + 메모.
 //   - 사진 속 종목이 이 계좌와 하나도 맞지 않으면 아무것도 바꾸지 않는다(다른 계좌 사진으로 전 종목이 0이 되는 사고 방지).
@@ -35,6 +35,7 @@ export interface HoldPlanRow {
   photo?: string;       // 사진의 이름(고르기·추천 검색어)
   found?: CodeFound;    // 이름으로 확인한 코드 — 새 종목을 그 코드로 넣는다
   unseen?: boolean;     // 사진에 안 보인 종목(keep) — 저절로 0으로 하지 않는다 · 사용자가 「0으로」를 누를 때만(unseenZeroPlan)
+  auto?: boolean;       // 표 끝까지 보인 사진에 없어 저절로 0으로 한 종목(zero · unseen) — 화면의 「그대로 두기」로 되돌린다(keepAutoPlan)
 }
 export type HoldOutcome = 'apply' | 'same' | 'none' | 'mismatch';
 export interface HoldPlan { rows: HoldPlanRow[]; outcome: HoldOutcome }
@@ -42,7 +43,8 @@ export interface HoldUndo { restore: Record<string, { quantity: unknown; investA
 // usd = 해외 계좌(투자금액 = investAmountUsd 달러, 매입단가 미러 함께) — 사진은 키움 해외잔고 「외화」 화면처럼 달러 금액이어야 한다.
 // resolved = 사진 이름(normName) → 이름으로 확인한 코드(화면이 미리 찾는다: 다른 계좌의 같은 이름 → 이름 검색 + 공식 이름 확인)
 // pick = 이 계좌에서 못 찾고 코드도 확인하지 못한 종목을 'pick'(사용자가 고름)으로 — 없으면 예전처럼 'add'(코드 빈 새 행)
-export interface HoldOpts { keepUnseen?: boolean; usd?: boolean; resolved?: Record<string, CodeFound>; pick?: boolean }
+// listEnd = 프로그램 읽기가 표 끝(마지막 종목 아래 빈 칸 + 화면 단추 줄)을 본 사진 — 안 보인 종목을 판 종목으로 0으로(사용자 요청 2026-12-21)
+export interface HoldOpts { keepUnseen?: boolean; usd?: boolean; resolved?: Record<string, CodeFound>; pick?: boolean; listEnd?: boolean }
 
 const num = (v: unknown): number => {
   if (v === '' || v == null) return 0;
@@ -124,8 +126,10 @@ export function parseHoldingsText(text: string): HoldParsed {
       if (!(qty > 0)) unread = '보유수량 없음';
       else if (!Number.isInteger(qty)) unread = '보유수량이 정수가 아님';
       else if (!(invest > 0)) unread = '매입금액·평균단가 없음';
-      // 매입금액 = 보유수량 × 평균단가(단가는 원 단위로 반올림돼 보인다 → 수량만큼의 오차 + 0.2%)
-      else if (avg > 0 && Math.abs(invest - qty * avg) > Math.max(qty, invest * 0.002)) {
+      // 매입금액 = 보유수량 × 평균단가(단가는 원 단위로 반올림돼 보인다 → 수량만큼의 오차 + 0.2%).
+      //   단, 수량×평균단가가 매입금액보다 0.6%까지 큰 것은 맞음 — 미래에셋 「매매비용」을 켠 평균단가는 매도 때 낼 세금·수수료를 더해 보인다
+      //   (사용자 신고 2026-12-21: 삼성에스디에스 11주 · 매입 3,239,000 · 평균 295,112 → +0.22%라 새 종목인데 「넣지 않음」). 반대쪽(매입금액이 큼 = 평가금액을 읽음 등)은 그대로 0.2%.
+      else if (avg > 0 && (() => { const d = qty * avg - invest, tol = Math.max(qty, invest * 0.002); return d > 0 ? d > Math.max(tol, invest * 0.006) : -d > tol; })()) {
         unread = `매입금액(${fmt(invest)})과 수량×평균단가(${fmt(qty * avg)})가 맞지 않음`;
       }
       if (unread) {
@@ -196,9 +200,10 @@ export function matchHolding(row: HoldRow, items: any[], used: Set<string>, reso
 // 사진 이름의 열쇠(resolved 표) — 띄어쓰기·꾸밈·끝의 … 를 걷은 이름
 export const photoKey = (name: unknown): string => normName(cleanPhotoName(name));
 
-// ⚠️ 사진에 안 보인 종목은 어느 길(AI·프로그램 읽기)이든 저절로 0으로 하지 않는다 — 'keep' + unseen(사용자 신고 2026-12-16: 못 읽은 한 종목만
+// ⚠️ 사진에 안 보인 종목은 저절로 0으로 하지 않는다 — 'keep' + unseen(사용자 신고 2026-12-16: 못 읽은 한 종목만
 //    잘라 찍어 올리자 AI 길이 나머지 12종목을 모두 0으로 만들었다). 판 종목이면 화면의 「0으로」(unseenZeroPlan)를 사용자가 누른다.
-//    opts.keepUnseen 은 예전 이름 — 지금은 늘 그렇다(받기만 한다).
+//    하나뿐인 예외 = opts.listEnd(프로그램 읽기가 표 끝을 본 사진 — 2026-12-21 사용자 요청) + 아래 autoZero 조건 → 'zero' + auto(「그대로 두기」로 되돌림).
+//    opts.keepUnseen 은 예전 이름 — 받기만 한다.
 export function planHoldingsSync(parsed: HoldParsed, items: any[], opts?: HoldOpts): HoldPlan {
   const usd = !!(opts && opts.usd);
   const resolved = (opts && opts.resolved) || undefined;
@@ -251,11 +256,20 @@ export function planHoldingsSync(parsed: HoldParsed, items: any[], opts?: HoldOp
   const cutAny = parsed.rows.some(r => r.cut);
   const photoHasStock = parsed.rows.some(r => !r.fund);
   const pickStock = rows.some(r => r.kind === 'pick' && !r.fund);
+  // 표 끝까지 보인 사진(opts.listEnd — 프로그램 읽기만)에 없는 종목 = 판 종목 → 저절로 0으로(사용자 요청 2026-12-21 「매도해서 없는데 그대로 두는 법칙 변경」).
+  //   ⚠️ 막는 경우(그대로 + 「0으로」 단추): 잘린 줄 · 못 읽은 줄(bad·cut — 그 줄이 안 보인 종목일 수 있다) · 「골라 주세요」 · 코드 없는 새 종목(이름을 잘못 읽은 기존 종목일 수 있다) ·
+  //   안 보인 종목이 사진에 보인 주식보다 많음(목록 아래쪽만 스크롤해 찍은 사진일 수 있다). AI 읽기는 표 끝을 모르므로 늘 그대로(2026-12-16 사고 — 한 종목만 잘라 찍은 사진).
+  const photoStocks = parsed.rows.filter(r => !r.fund).length;
+  const unseenN = (photoHasStock ? targets : []).filter(it => !used.has(it.id) && num(it.quantity) > 0).length;
+  const autoZero = !!(opts && opts.listEnd) && photoHasStock && !cutAny && !pickStock && matched > 0
+    && !rows.some(r => r.kind === 'bad' || r.kind === 'cut' || (r.kind === 'add' && !r.fund && !r.code))
+    && unseenN > 0 && unseenN <= photoStocks;
   // 펀드만 찍은 사진(「금융상품/디폴트옵션」 탭)은 주식 행을 건드리지 않는다 · 펀드 행은 사진에 없어도 0으로 하지 않는다
   for (const it of photoHasStock ? targets : []) {
     if (used.has(it.id)) continue;
     const before = { qty: num(it.quantity), invest: costOf(it) };
     if (!(before.qty > 0)) continue;
+    if (autoZero) { rows.push({ kind: 'zero', unseen: true, auto: true, itemId: it.id, name: String(it.name || it.code || ''), code: String(it.code || ''), before, after: { qty: 0, invest: 0 }, note: '사진 목록(표 끝까지 보임)에 없음 — 판 종목으로 0으로' }); continue; }
     rows.push({ kind: 'keep', unseen: true, itemId: it.id, name: String(it.name || it.code || ''), code: String(it.code || ''), before, after: before,
       note: pickStock ? '사진에 안 보임 — 「골라 주세요」 종목이 이 종목일 수 있어 그대로' : cutAny ? '사진에 안 보임 — 목록이 사진 아래로 이어져(잘린 종목) 그대로' : '사진에 안 보임 — 그대로(판 종목이면 「0으로」)' });
   }
@@ -310,6 +324,21 @@ export function markUnseenZero(plan: HoldPlan, zeroed: HoldPlan): HoldPlan {
   const ids = new Set(zeroed.rows.map(r => r.itemId));
   if (!ids.size) return plan;
   return { outcome: 'apply', rows: plan.rows.map(r => (r.kind === 'keep' && r.unseen && ids.has(r.itemId) ? (zeroed.rows.find(z => z.itemId === r.itemId) || r) : r)) };
+}
+
+// 저절로 0으로 한 종목(auto) — 화면의 「그대로 두기」 대상
+export function autoZeroRows(plan: HoldPlan | null): HoldPlanRow[] {
+  return ((plan && plan.rows) || []).filter(r => r.kind === 'zero' && r.auto && r.itemId);
+}
+// 「그대로 두기」 — 저절로 0으로 한 줄을 다시 '안 보여 그대로'(keep · unseen)로 · 되살릴 값(undo.restore에서 그 종목만)과 남는 되돌리기
+export function keepAutoPlan(plan: HoldPlan, undo: HoldUndo | null): { plan: HoldPlan; restore: HoldUndo; rest: HoldUndo | null } {
+  const ids = new Set(autoZeroRows(plan).map(r => r.itemId as string));
+  const rows = plan.rows.map(r => (r.itemId && ids.has(r.itemId) && r.kind === 'zero' && r.auto ? { ...r, kind: 'keep' as HoldKind, auto: false, after: r.before, note: '사진에 안 보임 — 그대로(판 종목이면 「0으로」)' } : r));
+  const restore: HoldUndo = { restore: {}, added: [] };
+  const rest: HoldUndo | null = undo ? { restore: { ...undo.restore }, added: [...(undo.added || [])] } : null;
+  for (const id of ids) if (undo && undo.restore[id]) { restore.restore[id] = undo.restore[id]; if (rest) delete rest.restore[id]; }
+  const still = rows.some(r => r.kind === 'update' || r.kind === 'zero' || r.kind === 'add');
+  return { plan: { rows, outcome: plan.outcome === 'apply' && !still ? 'same' : plan.outcome }, restore, rest };
 }
 
 const mmdd = (today: string): string => {

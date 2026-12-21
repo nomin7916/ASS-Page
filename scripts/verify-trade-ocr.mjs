@@ -104,6 +104,13 @@ if (O && P && HP && U) {
   const cut = L('hold').filter(l => !(l.y0 > 0.63));
   const hc = O.parseOcrHoldings(cut, CANDS).holds.find(x => x.code === '0190G0');
   eq('#H5 사진 아래가 잘려 숫자 줄이 없는 종목 = 잘림(그대로)', [hc && hc.cut, hc && O.ocrHoldLine(hc)], [true, '보유 | 0190G0 | KODEX 반도체타겟위클리커버드콜 | 잘림']);
+  {
+    const T14 = FX14.mirae_ai_hold.map(([text, conf, x0, y0, x1, y1]) => ({ text, conf, x0, y0, x1, y1 }));
+    const near = T14.map(l => (l.y0 > 0.85 ? { ...l, y0: l.y0 - 0.2, y1: l.y1 - 0.2 } : l));
+    eq('#H5b 표 끝(마지막 종목 아래가 비고 아래 단추 줄) = end · 아래 글이 없거나 바로 붙어 있으면 end 아님 · 잘린 사진도 아님',
+      [O.parseOcrHoldings(T14, CANDS).end, O.parseOcrHoldings(T14.filter(l => l.y0 < 0.85), CANDS).end, O.parseOcrHoldings(near, CANDS).end, O.parseOcrHoldings(L('hold'), CANDS).end, O.parseOcrHoldings(cut, CANDS).end],
+      [true, false, false, false, false]);
+  }
   const low = L('mock').map(l => (l.text === '7,490' ? { ...l, conf: 0.5 } : l));
   eq('#T3 글자 확신이 낮은 줄은 확인 필요', O.parseOcrTrades(low, CANDS, TODAY).trades[0].flags, ['lowconf']);
   const noHead = L('mock').filter(l => !/주문날짜|구분|주문단가|체결수량|평균체결가/.test(l.text));
@@ -548,7 +555,7 @@ ok('#W4 주문내역 창 — 프로그램 읽기(readByOcr): 종류 가리기 �
   && /import \{ ocrTradePlan, tradeMergeAsk, closeOfMap \} from '\.\.\/photoRoute';/.test(tw) && /const tp = ocrTradePlan\(acct, perTrades, holds, closeOfMap\(shmRef\.current\), \{ today, cashOn: cash, merge \}\);/.test(tw)
   && /patchAccount\(p => runTradePhoto\(p, tp\.apply,/.test(tw));
 ok('#W5 주문내역 창 — AI 방법은 접힘(showAi 기본 false) · 확인 필요한 줄은 붙여넣기 칸으로', /const \[showAi, setShowAi\] = useState\(false\)/.test(tw) && /if \(checks\.length\) \{ setPasteText\(/.test(tw));
-ok('#W6 잔고 창 — 안 보인 종목은 어느 길이든 0으로 안 함(「0으로」는 사용자가) · AI 길(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd \} : \{ resolved, pick: true \}\)/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw) && /unseenZeroPlan\(run\.plan, skip\)/.test(hw));
+ok('#W6 잔고 창 — 안 보인 종목은 표 끝까지 보인 프로그램 읽기(listEnd)만 0으로(「그대로 두기」로 되돌림) · 그 밖은 「0으로」를 사용자가 · AI 길(ocr null) · 국내는 고르기 모드', /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd, listEnd \} : \{ resolved, pick: true, listEnd \}\)/.test(hw) && /const listEnd = !!\(ocr && ocr\.listEnd\);/.test(hw) && /onClick=\{keepAuto\}/.test(hw) && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\)/.test(hw) && /unseenZeroPlan\(run\.plan, skip\)/.test(hw));
 ok('#W7 App이 종가 표(stockHistoryMap)를 주문내역 창에 넘긴다', /<TradePhotoSync[\s\S]{0,600}stockHistoryMap=\{stockHistoryMap\}/.test(read('src/App.tsx')));
 const mxo = stripComments(read('src/components/KrEtfTaxMatrix.tsx'));
 const rfn = (mxo.match(/const readPhotosAndApply = async \(stock, files, opts = \{\}\) => \{[\s\S]*?\n  \};/) || [''])[0];

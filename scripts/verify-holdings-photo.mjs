@@ -164,6 +164,37 @@ if (H) {
   ok('#H9 오류 글(needkey·badkey·credit·nokey·rate·block·cut·auth·net·decode·big·gemini)', ['needkey', 'badkey', 'credit', 'nokey', 'rate', 'block', 'cut', 'auth', 'net', 'decode', 'big', 'gemini'].every(c => holdErrorText(c).length > 10)
     && holdErrorText('needkey') !== holdErrorText('gemini') && /메모 달력 → AI 연동/.test(holdErrorText('needkey')));
   eq('#H9 키 모양·가리기', [looksLikeGeminiKey('AIzaSyA1234567890abcdefghijklmnopqrstuv'), looksLikeGeminiKey('짧음'), looksLikeGeminiKey('AIza 1234'), maskKey('AIzaSyA1234567890abcdefghijklmnopqrstuv')], [true, false, false, 'AIza…stuv']);
+
+  // #Z 사용자 사진(2026-12-21 미래에셋 AI 계좌 — 매도한 TIGER 머니마켓액티브가 그대로 · 새로 산 삼성에스디에스가 「넣지 않음」)
+  //   ① 매매비용 포함 평균단가(0.22% 차이)도 읽는다(1% — 프로그램 읽기 검수와 같게) ② 표 끝까지 보인 사진(listEnd)이면 안 보인 종목 = 0 + 「그대로 두기」
+  const AI_PHOTO = ['보유 | - | TIGER 반도체TOP10커 | 10716 | 110856637 | 10347', '보유 | - | 삼성에스디에스 | 11 | 3239000 | 295112', '보유 | - | KODEX 반도체타겟위클 | 10127 | 79636396 | 7866'].join('\n');
+  const AI_ITEMS = () => [
+    { id: 'z1', type: 'stock', code: '0091P0', name: 'TIGER 머니마켓액티브', quantity: 15, investAmount: 1562205 },
+    { id: 'z2', type: 'stock', code: '396500', name: 'TIGER 반도체TOP10커버드콜액티브', quantity: 10976, investAmount: 113546329 },
+    { id: 'z3', type: 'stock', code: '0108B0', name: 'KODEX 반도체타겟위클리커버드콜', quantity: 10127, investAmount: 79636396 },
+  ];
+  const SDS = { '삼성에스디에스': { code: '018260', name: '삼성에스디에스', from: 'search' } };
+  const pz = parseHoldingsText(AI_PHOTO);
+  eq('#Z1 삼성에스디에스(매입 3,239,000 · 11주×295,112) 읽음 · 읽지 못한 줄 0', [pz.rows.map(r => r.unread), pz.skipped.length], [['', '', ''], 0]);
+  eq('#Z1 10% 어긋남은 여전히 못 읽음', parseHoldingsText('보유 | - | 삼성에스디에스 | 11 | 3239000 | 325112').rows[0].unread !== '', true);
+  const planZ = planHoldingsSync(pz, AI_ITEMS(), { resolved: SDS, pick: true, listEnd: true });
+  eq('#Z2 표 끝까지 보인 사진 — 머니마켓 0으로(auto) · TIGER 바꿈 · KODEX 같음 · 삼성에스디에스 새로 추가(018260)',
+    [kinds(planZ), planZ.rows.filter(r => r.kind === 'add').map(r => [r.code, r.after.qty, r.after.invest]), planZ.rows.find(r => r.itemId === 'z1').auto],
+    [{ z2: 'update', z3: 'same', z1: 'zero' }, [['018260', 11, 3239000]], true]);
+  const planZk = planHoldingsSync(pz, AI_ITEMS(), { resolved: SDS, pick: true });
+  eq('#Z3 표 끝을 모르는 사진(AI·잘린 사진) = 그대로(keep)', kinds(planZk).z1, 'keep');
+  eq('#Z4 코드를 못 찾은 새 종목(골라 주세요)이 있으면 그대로', kinds(planHoldingsSync(pz, AI_ITEMS(), { pick: true, listEnd: true })).z1, 'keep');
+  eq('#Z5 못 읽은 줄이 있으면 그대로', kinds(planHoldingsSync(parseHoldingsText(AI_PHOTO + '\n보유 | - | 어떤종목 | 5 | 100 | 999'), AI_ITEMS(), { resolved: SDS, pick: true, listEnd: true })).z1, 'keep');
+  const many = () => [...AI_ITEMS(), ...[1, 2, 3, 4].map(i => ({ id: 'm' + i, type: 'stock', code: '00000' + i, name: '다른종목' + i, quantity: 1, investAmount: 1000 }))];
+  eq('#Z6 안 보인 종목(5)이 사진의 종목(3)보다 많음 = 목록 아래쪽만 찍었을 수 있어 그대로', kinds(planHoldingsSync(pz, many(), { resolved: SDS, pick: true, listEnd: true })).z1, 'keep');
+  const rz = applyHoldingsPlan(AI_ITEMS(), planZ, { newId: () => 'NZ', today: TODAY });
+  const byz = Object.fromEntries(rz.next.map(it => [it.id, it]));
+  eq('#Z7 적용 — 머니마켓 0주 + 메모 · 삼성에스디에스 새 행', [byz.z1.quantity, byz.z1.investAmount, !!byz.z1.syncNote, byz.NZ && [byz.NZ.code, byz.NZ.quantity]], [0, 0, true, ['018260', 11]]);
+  const kz = H.keepAutoPlan(planZ, rz.undo);
+  const backZ = undoHoldingsPlan(rz.next, kz.restore);
+  eq('#Z8 「그대로 두기」 — 머니마켓만 15주로 · 계획은 keep(unseen) · 남은 되돌리기에 머니마켓 없음 · 새 행은 그대로',
+    [backZ.find(it => it.id === 'z1').quantity, kinds(kz.plan).z1, unseenRows(kz.plan).length, !!(kz.rest && kz.rest.restore.z1), !!backZ.find(it => it.id === 'NZ'), H.autoZeroRows(kz.plan).length],
+    [15, 'keep', 1, false, true, 0]);
 }
 
 if (H && P) {
@@ -570,9 +601,14 @@ ok('#S17 사진 창 — 국내는 넣기 전에 이름으로 코드 확인(다�
   /const names = namesToResolve\(planHoldingsSync\(parsed, itemsRef\.current, \{ pick: true \}\)\);/.test(hp)
   && /const known = knownCodeFor\(names\[i\], portfoliosRef\.current\);/.test(hp) && /await findCodeByName\(names\[i\], \{ search: searchKrStockCodes, info: fetchStockInfo \}\)/.test(hp)
   && /if \(!live\(\)\) return;\s*if \(f\) resolved\[photoKey\(names\[i\]\)\] = f;/.test(hp)
-  && /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd \} : \{ resolved, pick: true \}\)/.test(hp)
+  && /planHoldingsSync\(parsed, itemsRef\.current, usd \? \{ usd, listEnd \} : \{ resolved, pick: true, listEnd \}\)/.test(hp)
   && /plan\.rows\.filter\(r => r\.kind === 'add'\)\.forEach\(\(r, i\) => \{ if \(r\.code\) onCodeSet\(ids\[i\], r\.code\); \}\)/.test(hp)
   && /import \{ searchKrStockCodes, fetchStockInfo \} from '\.\.\/api';/.test(hp));
+ok('#S17b 표 끝(프로그램 읽기 end) → listEnd → 안 보인 종목 0(auto) · 「그대로 두기」 — AI 길(ocr 없음)은 listEnd 없음',
+  /const ph = parseOcrHoldings\(lines, cands\);\s*holds\.push\(\.\.\.ph\.holds\);\s*if \(ph\.end\) listEnd = true;/.test(hp)
+  && /const listEnd = !!\(ocr && ocr\.listEnd\);/.test(hp) && /cashPlan, listEnd, \.\.\.\(extra \|\| \{\}\) \}\);/.test(hp)
+  && /applyHoldText\(st\.text\.trim\(\), n, st\.model, null\);/.test(hp)
+  && /const k = keepAutoPlan\(run\.plan, run\.undo \|\| null\);/.test(hp) && /onClick=\{keepAuto\}/.test(hp));
 ok('#S18 고르기 — 고른 것만 applyItems(최신 prev)로 · 되돌리기는 맞추기와 합침 · 추천 목록(CodeSuggestList) · 이 계좌 행(pickTargets)',
   /applyItems\(prev => applyHoldingPick\(prev, p\.row, choice, \{ newId: \(\) => nid, today \}\)\.next\);/.test(hp) && /undo: mergeHoldUndo\(r\.undo, res\.undo\)/.test(hp)
   && /if \(res\.code && onCodeSet\) onCodeSet\(res\.id, res\.code\);/.test(hp) && /<CodeSuggestList name=\{title\}/.test(hp) && /targets=\{pickTargets\(p\.row, items, usedNow\)\}/.test(hp)

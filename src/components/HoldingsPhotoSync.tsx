@@ -10,7 +10,7 @@ import { generateId, formatNumber } from '../utils';
 import { getTodayKST } from '../hooks/useMarketCalendar';
 import { mergePastePhotos, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, photoBudget, photoReadInit, photoReadStep, taxCalcOn } from '../taxCalcPaste';
 import { syncCandidates, parseHoldingsText, planHoldingsSync, applyHoldingsPlan, undoHoldingsPlan, holdCounts, holdErrorText, looksLikeGeminiKey, maskKey, planCashSync, applyCashPlan, undoCashPlan,
-  namesToResolve, photoKey, knownCodeFor, findCodeByName, planUsedIds, pickTargets, applyHoldingPick, mergeHoldUndo, unseenRows, unseenZeroPlan, markUnseenZero, rankCodeSuggestions, mergeCodeSuggestions, acctCodeCands, KR_CODE_RE } from '../holdingsPhoto';
+  namesToResolve, photoKey, knownCodeFor, findCodeByName, planUsedIds, pickTargets, applyHoldingPick, mergeHoldUndo, unseenRows, unseenZeroPlan, markUnseenZero, autoZeroRows, keepAutoPlan, rankCodeSuggestions, mergeCodeSuggestions, acctCodeCands, KR_CODE_RE } from '../holdingsPhoto';
 import { searchKrStockCodes, fetchStockInfo } from '../api';
 import CodeSuggestList from './CodeSuggestList';
 import { shrinkPhotoToB64 } from '../photoShrink';
@@ -383,7 +383,8 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
         setRun(r => (r.phase === 'resolve' ? { ...r, i: i + 1 } : r));
       }
     }
-    const plan = planHoldingsSync(parsed, itemsRef.current, usd ? { usd } : { resolved, pick: true });
+    const listEnd = !!(ocr && ocr.listEnd);
+    const plan = planHoldingsSync(parsed, itemsRef.current, usd ? { usd, listEnd } : { resolved, pick: true, listEnd });
     let undo = null;
     if (plan.outcome === 'apply' && applyItems) {
       const today = getTodayKST();
@@ -427,8 +428,17 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     setRun(r => { const plan = markUnseenZero(r.plan, zp); return { ...r, plan, counts: holdCounts(plan), undo: mergeHoldUndo(r.undo, res.undo) }; });
   };
 
+  // 「그대로 두기」 — 표 끝까지 보인 사진이라 저절로 0으로 한 종목(판 종목)을 원래대로(사용자 요청 2026-12-21의 안전 장치)
+  const keepAuto = () => {
+    if (!applyItems || !run.plan) return;
+    const k = keepAutoPlan(run.plan, run.undo || null);
+    if (!Object.keys(k.restore.restore).length) return;
+    applyItems(prev => undoHoldingsPlan(prev, k.restore));
+    setRun(r => ({ ...r, plan: k.plan, counts: holdCounts(k.plan), undo: k.rest }));
+  };
+
   // 프로그램 읽기(AI 없이 · 무료 · 사진은 이 기기에서만) — src/screenOcr.ts(학습 사이트의 PP-OCRv5) → src/tradeOcr.ts 잔고 해석.
-  // 자체 검사(보유수량×평균단가 ≈ 매입금액)·글자 확신이 어긋난 종목과 잘린 종목은 '그대로', 안 보인 종목도 0으로 하지 않는다.
+  // 자체 검사(보유수량×평균단가 ≈ 매입금액)·글자 확신이 어긋난 종목과 잘린 종목은 '그대로', 안 보인 종목은 표 끝까지 보인 사진(listEnd)일 때만 0으로(「그대로 두기」로 되돌림).
   const readByOcr = (e) => {
     const list = Array.from(e.target.files || []);
     e.target.value = '';
@@ -535,6 +545,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     let unknown = unknown0 || 0;
     let cash = null;
     let cashInHold = null;
+    let listEnd = false;
     for (const p of photos) {
       const lines = p.lines;
       // 예수금 화면 — 해외(키움 「예수금」: 예수금 행 달러·원화 칸) · 국내(미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액·주문 화면:
@@ -543,7 +554,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       // 갈 곳은 src/photoRoute.ts photoRouteOf 하나(실제 사진 글자 인식 결과로 verify:photo-route).
       const r = photoRouteOf(lines, cands, today);
       if (r.kind === 'holdings') {
-        holds.push(...parseOcrHoldings(lines, cands).holds);
+        const ph = parseOcrHoldings(lines, cands);
+        holds.push(...ph.holds);
+        if (ph.end) listEnd = true;
         if (r.cash && !cashInHold) cashInHold = r.cash;
       } else if (r.kind === 'other') others.push({ ...r.other, divs: (r.other.divs || []).map(d => (d.date ? d : { ...d, date: p.shot || today })), usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
       else if (r.kind === 'cash') { if (!cash) cash = r.cash; }
@@ -581,7 +594,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     // 겹쳐 찍은 사진의 같은 종목은 한 번만(먼저 읽은 것)
     const seen = new Set();
     const uniq = holds.filter(h => { const k = h.code || h.name; if (seen.has(k)) return false; seen.add(k); return true; });
-    applyHoldText(uniq.map(ocrHoldLine).join('\n'), n, '프로그램 글자 인식(AI 없이)', { bad: uniq.filter(ocrHoldBad), unknown, krwShots, cashPlan, ...(extra || {}) });
+    applyHoldText(uniq.map(ocrHoldLine).join('\n'), n, '프로그램 글자 인식(AI 없이)', { bad: uniq.filter(ocrHoldBad), unknown, krwShots, cashPlan, listEnd, ...(extra || {}) });
   };
   processRef.current = processPhotos;
   const answerMerge = (mode) => {
@@ -762,6 +775,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     : !!(run.cashPlan && !run.cashPlan.same));
   const usedNow = new Set([...planUsedIds(run.plan || null), ...picks.map(p => p.doneId).filter(Boolean)]);
   const unseenNow = run.phase === 'done' && picksWait === 0 ? unseenRows(run.plan || null, usedNow) : [];
+  const autoNow = run.phase === 'done' ? autoZeroRows(run.plan || null) : [];
   const acctCands = picks.length ? acctCodeCands(portfoliosRef.current) : [];
   const extraOf = (row) => mergeCodeSuggestions([rankCodeSuggestions(row.photo || row.name, acctCands, 'acct'), row.found ? [{ code: row.found.code, name: row.found.name, score: 1, exact: true, from: row.found.from === 'acct' ? 'acct' : 'search' }] : []]);
   const summary = run.plan ? [
@@ -1008,6 +1022,13 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {autoNow.length > 0 && applyItems && (
+                <div className="flex items-center justify-between gap-2 flex-wrap rounded-md border border-sky-600/40 bg-sky-950/20 px-2.5 py-1.5">
+                  <p className="text-[12px] text-sky-200">사진에 없어 0으로 {autoNow.length}종목 — {autoNow.map(r => r.name).join(' · ')}</p>
+                  <button onClick={keepAuto} title="판 종목이 아니면 — 원래 수량·투자금액으로" aria-label={`0으로 한 ${autoNow.length}종목 그대로 두기`}
+                    className="px-2.5 py-1 rounded-md text-[12px] font-bold bg-gray-700 hover:bg-gray-600 text-sky-200">그대로 두기</button>
                 </div>
               )}
               {unseenNow.length > 0 && applyItems && (
