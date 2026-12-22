@@ -550,6 +550,48 @@ export function parseOcrTrades(lines: OcrLineIn[], cands: { code: string; name: 
   return { trades, header: !!cols, title: curName ? curName.name : title };
 }
 
+// 머리줄·종목명 없이 주문내역 아래쪽만 찍힌 사진 — 같이 올린 주문내역 사진의 종목·머리줄을 위에 이어 준다(사진 인식 실패 기록 2026-12-21).
+// 그 사진 혼자서는 어느 종목인지 알 수 없으므로 모두 맞을 때만: 묶음의 주문내역 종목이 하나(이 계좌 종목) · 머리줄은 한 줄(종목명 칸 없음) ·
+//   첫 매매 줄 위에 한글 글이 없음(다른 종목 제목일 수 있다) · 매매 줄마다 날짜·구분·숫자 칸이 그 머리줄 칸과 같은 자리. 안 맞으면 받은 줄 그대로.
+export const OCR_CONT_TOL = 0.07;   // 한 자리 수량 「1」은 머리줄 「체결수량」 가운데에서 0.051 떨어진다(오른쪽 맞춤) · 칸 사이 0.17의 절반보다 좁게
+export function continueOrderPhotos(photos: OcrLineIn[][], cands: { code: string; name: string }[], today: string): OcrLineIn[][] {
+  const list = photos || [];
+  if (list.length < 2) return list;
+  const rowInfo = (row: OcrLineIn[]) => {
+    const toks = row.flatMap(toksOf);
+    const nums = toks.filter(k => NUM_RE.test(k.t.replace(/[원주]$/, '')) && !DATE_RE.test(k.t));
+    const side = toks.find(k => SIDE_RE.test(k.t) && !headOf(k.t)), date = toks.find(k => DATE_RE.test(k.t));
+    return { toks, nums, side, date, heads: toks.map(k => ({ k, c: headOf(k.t) })).filter(x => x.c) as { k: Tok; c: Col }[] };
+  };
+  const parsed = list.map(ls => (classifyOcr(ls) === 'orders' ? parseOcrTrades(ls, cands, today) : null));
+  const withHead = parsed.filter(p => p && p.header && p.trades.length > 0) as OcrParsed[];
+  const codes = new Set(withHead.flatMap(p => p.trades.map(t => t.code)));
+  const code = [...codes][0];
+  const stock = codes.size === 1 && code ? cands.find(c => c.code === code) : null;
+  if (!stock) return list;
+  const heads = list.filter((ls, i) => parsed[i]?.header && !isOrderTable2(ls)).flatMap(ls => ocrRows(ls).map(row => ({ row, h: rowInfo(row).heads })))
+    .filter(({ h }) => { const cs = new Set(h.map(x => x.c)); return cs.size === h.length && cs.has('date') && cs.has('side') && cs.has('qty') && cs.has('fill') && !cs.has('name'); });
+  if (!heads.length) return list;
+  return list.map((ls, i) => {
+    if (parsed[i]?.header || !ls.length || classifyOcr(ls) === 'holdings') return ls;
+    const rows = ocrRows(ls).map(row => ({ row, ...rowInfo(row) }));
+    if (rows.some(r => r.heads.length >= 2)) return ls;
+    const first = rows.findIndex(r => r.side && r.nums.length > 0);
+    if (first < 0 || rows.slice(0, first).some(r => r.row.some(l => /[가-힣]{2}/.test(l.text)))) return ls;
+    const trades = rows.filter(r => r.side && r.nums.length > 0);
+    const fit = heads.find(({ h }) => trades.every(r => {
+      const at = (c: Col, k?: Tok) => !!k && Math.abs((h.find(x => x.c === c) as { k: Tok }).k.xc - k.xc) <= OCR_CONT_TOL;
+      const numHeads = h.filter(x => x.c === 'qty' || x.c === 'fill' || x.c === 'order' || x.c === 'price');
+      return at('date', r.date) && at('side', r.side) && r.nums.length === numHeads.length && numHeads.every(x => r.nums.some(k => at(x.c, k)));
+    }));
+    if (!fit) return ls;
+    // 종목 줄·머리줄을 이 사진 맨 위보다 위에
+    const top = Math.min(...ls.map(l => l.y0)), hy0 = Math.min(...fit.row.map(l => l.y0)), hy1 = Math.max(...fit.row.map(l => l.y1)), hh = hy1 - hy0;
+    const dy = top - hh - hy1;
+    return [{ text: stock.name, conf: 1, x0: 0.04, x1: 0.4, y0: hy0 + dy - 2 * hh, y1: hy0 + dy - hh }, ...fit.row.map(l => ({ ...l, y0: l.y0 + dy, y1: l.y1 + dy })), ...ls];
+  });
+}
+
 // 여러 장 — 겹쳐 찍은 사진(위 사진 아래쪽 줄 = 다음 사진 위쪽 줄, 차례도 같음)은 겹친 줄을 한 번만(seams) ·
 // 같은 사진 안의 똑같은 줄은 실제 체결이 둘이라 둔다(사용자 사진 2026-12-14 — 12.02 매수 10주 11,440원이 한 사진에 두 줄 · 두 사진의 겹친 16주·10주는 한 번).
 // 사진 차례와 상관없이 겹친 자리를 찾는다(아래쪽 사진을 먼저 올려도) · 한 장이 다른 장 안에 다 들어 있으면 그 장은 통째로 한 번.

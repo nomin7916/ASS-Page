@@ -15,7 +15,7 @@ import { searchKrStockCodes, fetchStockInfo } from '../api';
 import CodeSuggestList from './CodeSuggestList';
 import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
-import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds } from '../tradeOcr';
+import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds, continueOrderPhotos } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup, TRADE_STATUS_TEXT } from '../tradePhoto';
@@ -546,8 +546,9 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     let cash = null;
     let cashInHold = null;
     let listEnd = false;
-    for (const p of photos) {
-      const lines = p.lines;
+    const contLines = continueOrderPhotos(photos.map(p => p.lines), cands, today);
+    for (const [pi, p] of photos.entries()) {
+      const lines = contLines[pi];
       // 예수금 화면 — 해외(키움 「예수금」: 예수금 행 달러·원화 칸) · 국내(미래에셋 「계좌 예수금 상세」·퇴직연금 매수가능금액·주문 화면:
       // 예수금 행 원화 칸, 사용자 요청 2026-12-02). 「예수금 상세」 창 뒤에 흐리게 깔린 잔고 표는 보유 종목으로 읽지 않는다(popup).
       // 그 밖(사용자 요청 2026-12-03 — 어떤 사진이든): 분배금 입금·주문·체결내역·과표 화면 — 주문 화면의 매수가능금액은 예수금이다(매매 아님).

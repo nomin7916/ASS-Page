@@ -568,6 +568,13 @@ ok('#W19 사진 맞추기 창 — 계산기 묻는 줄은 taxAskEvents(지금 �
     && /\{r\.status === 'check' && r\.why && <span/.test(ex) && /r\.qty > 0 \? ` \$\{qty\(r\.qty\)\}주` : ''/.test(ex) && /m\.joined > 0 \?/.test(ex)
     && /run\.ocr\.merge\.joined > 0 \|\| run\.ocr\.merge\.orphans > 0/.test(tps) && /t\.qty > 0 \? ` \$\{fmtQty\(t\.qty\)\}주` : ''/.test(tps));
 }
+{
+  const tps = stripComments(read('src/components/TradePhotoSync.tsx')), hps = stripComments(read('src/components/HoldingsPhotoSync.tsx'));
+  const imp = /import \{[^}]*continueOrderPhotos[^}]*\} from '\.\.\/tradeOcr'/;
+  ok('#W21 아래쪽만 찍힌 주문내역 — 두 창이 갈 곳을 가리기 전에 continueOrderPhotos(같은 함수)로 이어 준다',
+    imp.test(tps) && imp.test(hps) && /for \(const lines of continueOrderPhotos\(read, cands, today\)\) \{\s*const kind = classifyOcr\(lines\);/.test(tps)
+    && /const contLines = continueOrderPhotos\(photos\.map\(p => p\.lines\), cands, today\);/.test(hps) && /const lines = contLines\[pi\];/.test(hps));
+}
 ok('#W9 package.json에 verify:photo-route 등록', JSON.parse(read('package.json')).scripts['verify:photo-route'] === 'node scripts/verify-photo-route.mjs');
 
 console.log(`\n  총 ${pass + fail}건 — 통과 ${pass} / 실패 ${fail}`);

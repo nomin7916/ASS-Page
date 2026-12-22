@@ -14,7 +14,7 @@ import { mergePastePhotos, photoShareData, PASTE_PHOTO_MAX, PASTE_PHOTO_ACCEPT, 
 import { syncCandidates, holdErrorText, looksLikeGeminiKey, maskKey } from '../holdingsPhoto';
 import { parseTradeText, groupTrades, runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeAskPrompt, tradeGapGroup, TRADE_STATUS_TEXT, PHOTO_AI_IDS } from '../tradePhoto';
 import { TradeGapPick } from './PhotoExtraResult';
-import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT } from '../tradeOcr';
+import { classifyOcr, parseOcrTrades, parseOcrHoldings, OCR_FLAG_TEXT, continueOrderPhotos } from '../tradeOcr';
 import { ocrTradePlan, tradeMergeAsk, closeOfMap } from '../photoRoute';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
 import { aiHandById } from '../aiProviders';
@@ -263,12 +263,16 @@ export default function TradePhotoSync({ open, onClose, account = null, isAdmin 
     const perTrades = [];
     const holds = [];
     let unknown = 0;
+    const read = [];
     for (let i = 0; i < n; i++) {
       if (!live()) return;
       setRun({ phase: 'ocr', stage: 'read', n, i: i + 1, f: 0 });
       let lines = [];
       try { lines = await ocrFile(add[i], f => { if (live()) setRun(r => (r.phase === 'ocr' && r.stage === 'read' ? { ...r, f } : r)); }); }
       catch { unknown++; continue; }
+      read.push(lines);
+    }
+    for (const lines of continueOrderPhotos(read, cands, today)) {
       const kind = classifyOcr(lines);
       if (kind === 'orders') perTrades.push(parseOcrTrades(lines, cands, today).trades);
       else if (kind === 'holdings') holds.push(...parseOcrHoldings(lines, cands).holds);
