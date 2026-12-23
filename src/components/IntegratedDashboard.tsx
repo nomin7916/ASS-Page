@@ -23,6 +23,9 @@ const nextRowColor = (cur: string): string => {
 
 import CustomDatePicker from './CustomDatePicker';
 import { PieLabelOutside } from '../chartUtils';
+import { rowExtremes } from '../watchlistChart';
+import { detectMarket, fmtWatchPrice } from '../watchlistQuote';
+import { ExtremeLayer } from './ExtremeMarks';
 import DividendSummaryTable from './DividendSummaryTable';
 import { fetchEtfTopHoldings, fetchStockPer, fetchYahooStockPer, getEtfHoldingsFetchAt, getStockPerFetchAt } from '../api';
 
@@ -319,6 +322,11 @@ export default function IntegratedDashboard({
     return hit ? hit.date : null;
   }, [appTrackingStartDate, intChartData]);
 
+  // 고점·저점 표시(사용자 요청 2026-12-23 — 계좌 차트와 같은 모양·셈): 나의 수익률 + 켠 비교 종목
+  const extMarks = useMemo(() => rowExtremes(intChartData, [
+    { key: 'my', rate: 'returnRate', color: '#ef4444', fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%` },
+    ...(compStocks || []).map((c, i) => c?.active && c?.code && { key: `c${i}`, rate: `comp${i + 1}Rate`, price: `comp${i + 1}Point`, color: c.color || '#10b981', fmt: (v) => fmtWatchPrice(detectMarket(c.code), v) }),
+  ]).map((m) => ({ ...m, axisId: 'left' })), [intChartData, compStocks]);
   // 조회기간에 겹치는 역사적 경기침체(NBER) 구간을 실제 데이터 날짜로 스냅해 음영 표시
   const recessionBands = useMemo(
     () => recessionBandsForDates(intChartData.map(d => d.date)),
@@ -1293,6 +1301,8 @@ export default function IntegratedDashboard({
                           }}
                         />
                       )}
+                      {/* 고점·저점 — 선보다 뒤(위에 보이게), 구간을 고르는 동안은 숨긴다 */}
+                      <Customized component={ExtremeLayer} marks={extMarks} hide={!!selectionDim} bg="#1e293b" />
                       {/* 호버 세로선 — <Customized> 안에서 저장소를 구독한다(성능 개선 2-2).
                           ⚠️ 차트의 직접 자식 ReferenceLine으로 되돌리지 말 것 — 호버마다 자식 비교가 깨져
                              recharts가 축·모든 선 좌표를 처음부터 다시 계산한다. 선언 위치(딤보다 앞)는 종전 그대로. */}

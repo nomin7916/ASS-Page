@@ -8,9 +8,10 @@ import CustomDatePicker from './CustomDatePicker';
 import ChartRangeControls from './ChartRangeControls';
 import CompStockChips from './CompStockChips';
 import { extractLinkLabel, AvgTag, stackAvgTags } from '../chartUtils';
-import { compAvgLines, compTradeDots } from '../watchlistChart';
+import { compAvgLines, compTradeDots, rowExtremes } from '../watchlistChart';
 import { detectMarket } from '../watchlistQuote';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import { ExtremeLayer } from './ExtremeMarks';
 import { CHART_NAME_TO_POINT_KEY } from '../constants';
 
 export default function PortfolioChart({
@@ -149,6 +150,15 @@ export default function PortfolioChart({
     for (let i = finalChartData.length - 1; i >= 0; i--) { const v = finalChartData[i]?.[k]; if (typeof v === 'number' && v > 0) return v; }
     return 0;
   };
+
+  // 고점·저점 표시(사용자 요청 2026-12-23 — M-STOCK 형식 「→ 14,219(26.10.07), -22.08%」): 나의 수익률 = 그날 수익률 · 비교 종목 = 그날 종가 · 뒤 % = 그 고점·저점에서 지금까지
+  const extMarks = useMemo(() => rowExtremes(finalChartData, [
+    showReturnRate && { key: 'my', rate: 'principalReturnRate', color: '#ef4444', fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%` },
+    ...(showCompLines ? compStocks.map((c, i) => c.active && { key: `c${i}`, rate: `comp${i + 1}Rate`, price: `comp${i + 1}Point`, color: c.color || '#10b981', fmt: (v) => fmtAvgPx(tradeMk(i), v) }) : []),
+  ]).map((m) => ({ ...m, axisId: 'left' })), [finalChartData, showReturnRate, showCompLines, compStocks, isOverseas]);
+  // 고점·저점 글이 피해 갈 매입가 태그
+  const extTagKey = avgLines.filter((l) => l.pin === '').map((l) => `${l.v}|${avgText(l)}`).join('\n');
+  const extTags = useMemo(() => (extTagKey ? extTagKey.split('\n').map((t) => { const k = t.indexOf('|'); return { v: Number(t.slice(0, k)), axisId: 'left', text: t.slice(k + 1) }; }) : []), [extTagKey]);
 
   const fmtMarkerAmt = (amt) => {
     const a = Math.abs(amt);
@@ -934,6 +944,8 @@ export default function PortfolioChart({
                     setMarkPop({ t: { ...t, s: { market: tradeMk(t.idx) } }, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now: tradeNow(t.idx) });
                   }} />} />
             ))}
+            {/* 고점·저점 — 선·매매 표시보다 뒤(위에 보이게), 구간을 고르는 동안은 숨긴다 */}
+            <Customized component={ExtremeLayer} marks={extMarks} tags={extTags} hide={!!selectionDim} bg="#1e293b" />
             {/* 드래그 구간 선택 — 선택 '밖'을 어둡게 덮고 선택 창만 원본 밝기로 남긴다.
                 ⚠️ 데이터 선·마커보다 **뒤에 선언**해야 위에 덮인다(recharts는 선언 순서 = paint 순서.
                    ReferenceArea의 isFront prop은 2.x에서 무시되므로 순서가 유일한 수단이다).

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip } from 'recharts';
+import { ComposedChart, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Line, ReferenceArea, ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip, Customized } from 'recharts';
 import { X, Plus, RefreshCw, ExternalLink, Calendar, Percent, TrendingUp, Wallet, Search, List, ChevronRight, ChevronDown, Activity, ArrowUpDown, Info } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import CustomDatePicker from './CustomDatePicker';
@@ -8,6 +8,7 @@ import { formatChangeRate, selectionDimBands } from '../utils';
 import { CHART_SELECTION } from '../design';
 import { AvgTag, stackAvgTags } from '../chartUtils';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import { ExtremeLayer } from './ExtremeMarks';
 import { useStockHits, StockHitTag } from './StockSuggest';
 import { detectMarket, fetchWatchQuote, fetchWatchDaily, fmtWatchPrice } from '../watchlistQuote';
 import {
@@ -17,7 +18,7 @@ import {
   EMPTY_CHART_SEL, chartSelStep,
   holdingsFor, holdingAvg, holdingPct, holdingLayout, normalizeHoldings, normalizeTradeMarks, tradeMarksFor, placeTradeMarks,
   MA_PRESETS, MA_MIN, MA_MAX, MAX_MA_LINES, MA_DEFAULT, maSelFromPeriods, maSlots, toggleMaSel, maColor, maFetchFrom, movingAverage, withMaRows,
-  holdingKey, normalizeHoldingCatalog, searchHoldingCatalog, catalogAccounts, krCodeWithZeros, chartAnalysis,
+  holdingKey, normalizeHoldingCatalog, searchHoldingCatalog, catalogAccounts, krCodeWithZeros, chartAnalysis, pairExtremes, pctFrom, extremeRest,
 } from '../watchlistChart';
 
 /**
@@ -557,8 +558,26 @@ function StockChartPage() {
   const fa = fs ? anMap[fs.key] : null;
   const fBase = fs && fs.stat.first ? fs.stat.first[1] : 0;
   const fY = (px) => (mode === 'pct' ? (fBase > 0 ? (px / fBase - 1) * 100 : null) : px);
-  const fLowAt = fa && fs.win.length > 1 ? fs.win.findIndex((p) => p[0] === fa.low[0]) / (fs.win.length - 1) : 0.5;
-  const fLowAnchor = fLowAt > 0.8 ? 'end' : fLowAt < 0.2 ? 'start' : 'middle';   // 끝에 가까운 저점은 글이 차트 밖으로 잘리지 않게
+  // ── 고점·저점 표시(사용자 요청 2026-12-23 — M-STOCK 형식 「→ 14,219(26.10.07), -22.08%」, 뒤 % = 그 값에서 지금까지) ──
+  //    PC = 보이는 종목마다(기준 종목이 자리를 먼저) · 휴대폰 = 고른 종목 하나(고점 = 고른 기간 · 저점 = 최근 90거래일, chartAnalysis). 종목이 하나면 빨강·파랑, 여럿이면 그 선의 색.
+  const extMarks = useMemo(() => (narrow ? (fs ? [fs] : []) : shown).flatMap((s) => {
+    const an = narrow ? anMap[s.key] : null;
+    const e = an ? { hi: { d: an.high[0], v: an.high[1], rate: pctFrom(an.cur[1], an.high[1]) }, lo: { d: an.low[0], v: an.low[1], rate: an.fromLow } }
+      : narrow ? null : pairExtremes(s.win, s.stat.last ? s.stat.last[1] : 0);
+    const base = s.stat.first ? s.stat.first[1] : 0;
+    if (!e || (mode === 'pct' && !(base > 0))) return [];
+    const one = narrow || shown.length === 1;
+    return ['hi', 'lo'].map((kd) => ({
+      key: `${s.key}-${kd}`, kd, d: e[kd].d, v: mode === 'pct' ? (e[kd].v / base - 1) * 100 : e[kd].v, axisId: s.axisId,
+      val: fmtWatchPrice(s.market, e[kd].v), rest: extremeRest(e[kd].d, e[kd].rate), color: one ? (kd === 'hi' ? '#f87171' : '#60a5fa') : s.color, dot: true, must: narrow,
+    }));
+  }), [series, mode, narrow, focusCode, anMap, main.market]);   // shown·fs는 이 값들에서 나온다
+  // 고점·저점 글이 피해 갈 글 — 매입가 태그 · 휴대폰의 목표 글
+  const extTagKey = JSON.stringify([
+    ...avgLines.filter((l, i) => avgLayout.pins[i] === '').map((l) => ({ v: l.v, axisId: l.s.axisId, text: avgText(l) })),
+    ...(fa && fY(fa.target) != null ? [{ v: fY(fa.target), axisId: fs.axisId, text: `목표 ${fmtPct1(fa.toTarget)}`, dy: -8 }] : []),
+  ]);
+  const extTags = useMemo(() => JSON.parse(extTagKey), [extTagKey]);
   const chartBoxRef = useRef(null);
   useEffect(() => {
     const box = chartBoxRef.current;
@@ -1005,25 +1024,20 @@ function StockChartPage() {
                   isAnimationActive={false}
                 />
               ))}
-              {/* 휴대폰: 고른 종목의 분석 표시 — 최대 하락 구간(빨강) · 전고점(회색 점선) · 목표(하늘색, 피보나치 1.272) · 최근 저점(초록 점 → 지금) */}
+              {/* 휴대폰: 고른 종목의 분석 표시 — 최대 하락 구간(빨강) · 고점(회색 점선) · 목표(하늘색, 피보나치 1.272) · 최근 저점 → 지금(파란 점선). 고점·저점 글과 점은 아래 ExtremeLayer */}
               {fa && fa.peak && fY(fa.peak[1]) != null && (
                 <ReferenceArea x1={fa.peak[0]} x2={fa.trough[0]} y1={fY(fa.trough[1])} y2={fY(fa.peak[1])} yAxisId={fs.axisId} fill="#f87171" fillOpacity={0.1} stroke="#f87171" strokeOpacity={0.55} strokeDasharray="3 3" ifOverflow="hidden"
                   label={({ viewBox }) => <MarkText x={viewBox.x + 3} y={viewBox.y + viewBox.height - 4} text={`최대 하락 ${fmtPct1(fa.mdd)}`} color="#f87171" />} />
               )}
               {fa && fY(fa.high[1]) != null && (
-                <ReferenceLine y={fY(fa.high[1])} yAxisId={fs.axisId} stroke="#94a3b8" strokeOpacity={0.75} strokeDasharray="1 3" ifOverflow="hidden"
-                  label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width - 4} y={viewBox.y - 4} anchor="end" text={fa.newHigh ? '신고가' : `전고점 ${fmtPct1(fa.toHigh)}`} color="#cbd5e1" />} />
+                <ReferenceLine y={fY(fa.high[1])} yAxisId={fs.axisId} stroke="#94a3b8" strokeOpacity={0.75} strokeDasharray="1 3" ifOverflow="hidden" />
               )}
               {fa && fY(fa.target) != null && (
                 <ReferenceLine y={fY(fa.target)} yAxisId={fs.axisId} stroke="#7dd3fc" strokeOpacity={0.85} strokeDasharray="5 4" ifOverflow="extendDomain"
                   label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width - 4} y={viewBox.y - 4} anchor="end" text={`목표 ${fmtPct1(fa.toTarget)}`} color="#7dd3fc" />} />
               )}
               {fa && fY(fa.low[1]) != null && fa.low[0] !== fa.cur[0] && (
-                <ReferenceLine segment={[{ x: fa.low[0], y: fY(fa.low[1]) }, { x: fa.cur[0], y: fY(fa.cur[1]) }]} yAxisId={fs.axisId} stroke="#4ade80" strokeOpacity={0.8} strokeDasharray="4 3" ifOverflow="hidden" />
-              )}
-              {fa && fY(fa.low[1]) != null && (
-                <ReferenceDot x={fa.low[0]} y={fY(fa.low[1])} yAxisId={fs.axisId} r={4} fill="#4ade80" stroke="#0b1120" strokeWidth={1.5} ifOverflow="hidden"
-                  label={({ viewBox }) => <MarkText x={viewBox.x + viewBox.width / 2} y={viewBox.y + viewBox.height + 13} anchor={fLowAnchor} text={`저점 대비 ${fmtPct1(fa.fromLow)}`} color="#4ade80" />} />
+                <ReferenceLine segment={[{ x: fa.low[0], y: fY(fa.low[1]) }, { x: fa.cur[0], y: fY(fa.cur[1]) }]} yAxisId={fs.axisId} stroke="#60a5fa" strokeOpacity={0.8} strokeDasharray="4 3" ifOverflow="hidden" />
               )}
               {/* 보유 매입가 점선 — 선보다 **뒤**에 선언해 태그가 시세 선 위에 보이게(paint 순서 = 선언 순서).
                   ifOverflow="extendDomain": 눈금을 넓혀 선을 넣는다 — 시세가 납작해질 만큼 먼 매입가는
@@ -1043,6 +1057,8 @@ function StockChartPage() {
                       setMarkPop({ t, x: box ? r.left + r.width / 2 - box.left : 0, y: box ? (t.m.side === 'b' ? r.bottom : r.top) - box.top : 0, now });
                     }} />} />
               ))}
+              {/* 고점·저점 — 선·매입가·매매 표시보다 뒤(위에 보이게), 구간을 고르는 동안은 숨긴다 */}
+              <Customized component={ExtremeLayer} marks={extMarks} tags={extTags} hide={!!dim} />
               {hoverLevels.map((h) => (
                 <ReferenceLine key={`hl-${h.key}`} y={h.v} yAxisId={h.axisId} stroke={h.color} strokeOpacity={0.55} strokeWidth={1} ifOverflow="hidden"
                   label={{ value: h.text, position: h.axisId === RIGHT_AXIS ? 'right' : 'left', fill: h.color, fontSize: 10, fontWeight: 700 }} />
@@ -1170,7 +1186,7 @@ function StockChartPage() {
                 <div className="mt-1 grid grid-cols-3 gap-1">
                   {cardCell('최대 하락', fmtPct1(an.mdd), 'text-blue-400')}
                   {cardCell('저점 대비', fmtPct1(an.fromLow), 'text-red-400')}
-                  {cardCell('전고점', an.newHigh ? '신고가' : fmtPct1(an.toHigh), an.newHigh ? 'text-amber-300' : 'text-gray-300')}
+                  {cardCell('고점 대비', an.newHigh ? '신고가' : fmtPct1(pctFrom(an.cur[1], an.high[1])), an.newHigh ? 'text-amber-300' : 'text-gray-300')}
                 </div>
               )}
               {s.i > 0 && (

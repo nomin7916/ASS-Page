@@ -14,9 +14,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronUp, Plus, Minus, X, Check, Search, SlidersHorizontal } from 'lucide-react';
 import { calcPeriodStart, buildIntChartRows, buildAcctChartRows, buildIndexRates, buildIntPeriodRows, periodRangeLabel } from '../utils';
-import { niceTicks, compTradeDots, tradeMarksFor } from '../watchlistChart';
-import { detectMarket } from '../watchlistQuote';
+import { niceTicks, compTradeDots, tradeMarksFor, rowExtremes } from '../watchlistChart';
+import { detectMarket, fmtWatchPrice } from '../watchlistQuote';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import { ExtremeMarks } from './ExtremeMarks';
 import { useStockHits, useHeldStocks } from './StockSuggest';
 import {
   MASK, fmtWon, fmtSigned, fmtPct, fmtEokMan, fmtUsd, fmtUsdShort,
@@ -204,7 +205,8 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
       let lo = 0, hi = 0;
       rateSeries.forEach((s) => s.vals.forEach((v) => { if (fin(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }));
       if (!(hi > lo)) { hi = lo + 1; }
-      const pad = (hi - lo) * 0.08;
+      // 위·아래 여백 — 고점·저점 글 한 줄이 들어갈 만큼(낮은 차트에서는 20%까지)
+      const pad = (hi - lo) * Math.max(0.08, Math.min(0.2, 18 / Math.max(1, rateBottom - rateTop - 44)));
       const top = hi + pad, bot = lo - pad;
       const per = (top - bot) / Math.max(1, rateBottom - rateTop - 8);
       const yOf = (v) => rateTop + 4 + (top - v) / per;
@@ -447,13 +449,12 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
     amtOn.pr && fin(row.costAmount) && row.costAmount > 0 ? { y: g.amt.yOf(row.costAmount), text: Eok(row.costAmount), bg: retColor('pr', scheme), fg: scheme === 'light' ? '#ffffff' : '#0B1120' } : null,
   ].filter(Boolean), amtTop + 10, amtBottom - 10) : [];
 
-  // 기간 수익률 최고·최저(보이는 기간) — 나의 수익률 선만
-  let ext = null;
-  if (g && g.rate && prefs.my && n > 2 && ci == null) {
-    let hiI = -1, loI = -1;
-    myVals.forEach((v, i) => { if (!fin(v)) return; if (hiI < 0 || v > myVals[hiI]) hiI = i; if (loI < 0 || v < myVals[loI]) loI = i; });
-    if (hiI >= 0 && loI >= 0 && hiI !== loI) ext = { hiI, loI };
-  }
+  // 고점·저점(보이는 기간 — 사용자 요청 2026-12-23, M-STOCK 형식): 나의 수익률 = 그날 수익률 · 비교 종목 = 그날 종가, 뒤 % = 그 고점·저점에서 지금까지.
+  //   글 자리는 나의 수익률이 먼저(없으면 뺀다) · 선이 하나면 빨강·파랑, 여럿이면 그 선의 색 · 십자선·구간을 고르는 동안은 숨긴다.
+  const extMarks = !(g && g.rate) || n < 3 || ci != null || stats ? [] : rowExtremes(rows, [
+    prefs.my && { key: 'my', rate: 'returnRate', color: myColor, fmt: (v) => `${fmtPct(v)}%` },
+    ...comps.map((c, k) => c.active && { key: c.code, rate: `comp${k + 1}Rate`, price: `comp${k + 1}Point`, color: c.color || '#10b981', fmt: (v) => fmtWatchPrice(mkOf(c.code), v) }),
+  ], C.up, C.down).map((m) => ({ ...m, x: xOf(rowAt.get(m.d)), y: g.rate.yOf(m.v), must: m.key.startsWith('my-') }));
 
   const crossDate = row ? `${row.date.replace(/-/g, '.')} (${dowOf(row.date)})` : '';
   const tableRows = periodRows.slice(0, shown);
@@ -516,13 +517,6 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
                 ))}
                 {g.rate.zeroY > rateTop && g.rate.zeroY < rateBottom && <line x1={0} x2={plotW} y1={g.rate.zeroY} y2={g.rate.zeroY} stroke={C.line2} strokeWidth={1} strokeDasharray="3 3" />}
                 {[...rateSeries].reverse().map((s) => <path key={s.key} d={pathOf(s.vals, xOf, g.rate.yOf)} fill="none" stroke={s.color} strokeWidth={s.w} strokeLinejoin="round" />)}
-                {ext && [['hi', ext.hiI, C.up], ['lo', ext.loI, C.down]].map(([kd, i, col]) => {
-                  const x = xOf(i);
-                  const y = kd === 'hi' ? g.rate.yOf(myVals[i]) - 7 : g.rate.yOf(myVals[i]) + 15;
-                  const right = x < plotW * 0.55;
-                  const t = `${fmtPct(myVals[i])}% (${ymd(rows[i].date)})`;
-                  return <text key={kd} x={right ? x + 2 : x - 2} y={Math.max(rateTop + 10, Math.min(rateBottom - 2, y))} textAnchor={right ? 'start' : 'end'} fill={col} fontSize={11} pointerEvents="none">{right ? `← ${t}` : `${t} →`}</text>;
-                })}
                 {rateTags.map((t, i) => (
                   <g key={`rt${i}`} pointerEvents="none" data-line-tag={t.name}>
                     {t.name && <rect x={plotW - 2 - nameW(t.name)} y={t.y - 9} width={nameW(t.name)} height={18} rx={4} fill={t.bg} />}
@@ -530,6 +524,8 @@ export default function MobileReturnChart({ C, hideAmounts, sortedHistory, twrCu
                     <AxisTag x={plotW} y={t.y} text={t.text} bg={t.bg} fg={t.fg} />
                   </g>
                 ))}
+                <ExtremeMarks marks={extMarks} bg={C.bg} box={{ x0: 3, x1: plotW - 2, y0: rateTop, y1: rateBottom }}
+                  blocks={rateTags.filter((t) => t.name).map((t) => ({ x0: plotW - 4 - nameW(t.name), x1: plotW, y0: t.y - 10, y1: t.y + 10 }))} />
               </g>
             )}
 

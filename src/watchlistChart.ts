@@ -1541,6 +1541,115 @@ export function extremeRates(hi: any, lo: any, ref: any): { hi: number | null; l
   return { hi: pct(r, h), lo: pct(r, l), drop: pct(l, h) };
 }
 
+// ── 고점·저점 표시(사용자 요청 2026-12-23 — M-STOCK 형식 「→ 14,219(26.10.07), -22.08%」, 모든 차트 공용) ──
+//    고점 = 점 위 · 저점 = 점 아래에 한 줄: 값(굵게)(날짜), 지금 값이 그 고점·저점에 견줘 몇 %. 화살표는 점에서 글 쪽을 가리킨다.
+
+/** 표시의 뒤 글 — 「(26.10.07), -22.08%」(부호는 음수만 · 값이 없으면 날짜까지만). */
+export function extremeRest(date: any, rate: any): string {
+  const d = String(date || '').slice(2, 10).replace(/-/g, '.');
+  const r = rate == null ? NaN : Number(rate);
+  return `(${d})${Number.isFinite(r) ? `, ${r.toFixed(2)}%` : ''}`;
+}
+
+/** 글 폭 어림(글자 크기 1px당) — 한글 1 · 숫자·영문 0.6 · 점·쉼표·빈칸 0.3 · 괄호 0.35 · % 0.85. */
+export function extremeEm(text: any): number {
+  let w = 0;
+  for (const ch of String(text ?? '')) w += /[가-힣]/.test(ch) ? 1 : /[.,:\s·]/.test(ch) ? 0.3 : /[()]/.test(ch) ? 0.35 : ch === '%' ? 0.85 : 0.6;
+  return w * 1.03;
+}
+
+/**
+ * [날짜, 값] 목록(시간 순 · 값 > 0만)의 고점·저점과 지금 값(ref — 없으면 마지막 값) 대비 % · 같은 값이면 앞쪽.
+ * 값이 2개 미만이거나 고점과 저점이 같으면 null. 셈은 extremeRates 하나(휴대폰 종목 차트와 같다).
+ */
+export function pairExtremes(pairs: any, ref: any = 0): { hi: { d: string; v: number; rate: number | null }; lo: { d: string; v: number; rate: number | null } } | null {
+  const w = (Array.isArray(pairs) ? pairs : []).filter((p) => Array.isArray(p) && p[1] != null && Number.isFinite(Number(p[1])) && Number(p[1]) > 0);
+  const e = w.length > 1 ? valueExtremes(w.map((p) => p[1]), 0, w.length - 1) : null;
+  if (!e || !(e.hi.v > e.lo.v)) return null;
+  const rt = extremeRates(e.hi.v, e.lo.v, Number(ref) > 0 ? ref : w[w.length - 1][1]);
+  return { hi: { d: String(w[e.hi.i][0]), v: e.hi.v, rate: rt.hi }, lo: { d: String(w[e.lo.i][0]), v: e.lo.v, rate: rt.lo } };
+}
+
+/** 수익률(%) 선의 고점·저점 — v = 그날 수익률(%) · rate = 그날부터 지금까지 (1 + 지금) ÷ (1 + 그날) − 1. */
+export function rateExtremes(pairs: any): { hi: { d: string; v: number; rate: number | null }; lo: { d: string; v: number; rate: number | null } } | null {
+  const w = (Array.isArray(pairs) ? pairs : []).filter((p) => Array.isArray(p) && p[1] != null && Number.isFinite(Number(p[1])));
+  const e = pairExtremes(w.map((p) => [p[0], 1 + Number(p[1]) / 100]));
+  return e && { hi: { ...e.hi, v: (e.hi.v - 1) * 100 }, lo: { ...e.lo, v: (e.lo.v - 1) * 100 } };
+}
+
+export type ExtremeLine = { key: string; rate: string; price?: string; color: string; fmt: (v: number) => string };
+/**
+ * 수익률 차트 행(rows — date 와 수익률 % 칸)에서 선마다 고점·저점 표시 목록 — 휴대폰 수익률 · PC 계좌 · PC 통합 차트가 같이 쓴다.
+ * price 가 있으면(비교 종목) 그 칸의 종가로 고점·저점을 찾고 값도 종가로, 없으면(나의 수익률) 수익률로. 자리(v)는 늘 그날 수익률 칸의 값.
+ * 선이 하나면 고점 up·저점 down 색, 여럿이면 그 선의 색 — 어느 선의 표시인지 보이게.
+ */
+export function rowExtremes(rows: any, lines: any, up = '#f87171', down = '#60a5fa'): { key: string; kd: 'hi' | 'lo'; d: string; v: number; val: string; rest: string; color: string; dot: boolean }[] {
+  const rs = Array.isArray(rows) ? rows.filter((r) => r && r.date) : [];
+  const ls: ExtremeLine[] = (Array.isArray(lines) ? lines : []).filter(Boolean);
+  const at = new Map(rs.map((r) => [String(r.date), r]));
+  return ls.flatMap((l) => {
+    const e = l.price ? pairExtremes(rs.filter((r) => r[l.rate] != null).map((r) => [r.date, r[l.price as string]])) : rateExtremes(rs.map((r) => [r.date, r[l.rate]]));
+    if (!e) return [];
+    return (['hi', 'lo'] as const).flatMap((kd) => {
+      const v = Number(at.get(e[kd].d)?.[l.rate]);
+      return Number.isFinite(v) ? [{ key: `${l.key}-${kd}`, kd, d: e[kd].d, v, val: l.fmt(e[kd].v), rest: extremeRest(e[kd].d, e[kd].rate), color: ls.length === 1 ? (kd === 'hi' ? up : down) : l.color, dot: true }] : [];
+    });
+  });
+}
+
+export type ExtremeItem = { kd: 'hi' | 'lo'; x: number; y: number; em: number; must?: boolean };
+export type ExtremePlace = { side: 1 | -1; tx: number; ty: number; fs: number; ax: number | null; ay: number; lead: [number, number, number, number] | null };
+const EXT_SIZES = [11.5, 10.5, 9.5];
+const EXT_GAP = 10;    // 점의 가로 자리 → 글(그 사이에 화살표)
+const EXT_ARROW = 6;   // 화살표 반 길이
+
+/**
+ * 표시 글의 자리 — 먼저 넘긴 것부터 놓고, 놓은 글은 다음 글이 피한다.
+ * 기본 = 고점은 점 바로 위 · 저점은 점 바로 아래, 글은 자리가 넓은 쪽(왼쪽 반의 점이면 오른쪽). 그림 밖이거나 blocks(단추·이름표·앞 글)에 걸리면
+ * 반대쪽 → 작은 글씨 → 한 줄 더 바깥 → 안쪽 순서로 옮기고, 점에서 떨어지면 이음 선(lead)을 준다. 끝내 자리가 없으면 null — must면 그림 안으로 밀어 넣는다.
+ */
+export function placeExtremes(items: any, box: any, blocks: any = []): (ExtremePlace | null)[] {
+  const list: ExtremeItem[] = Array.isArray(items) ? items : [];
+  const { x0, x1, y0, y1 } = box || {};
+  if (!(x1 > x0) || !(y1 > y0)) return list.map(() => null);
+  const taken: any[] = (Array.isArray(blocks) ? blocks : []).filter(Boolean).map((b) => ({ ...b }));
+  const free = (r: any) => r.x0 >= x0 && r.x1 <= x1 && r.y0 >= y0 && r.y1 <= y1 && !taken.some((b) => r.x1 > b.x0 && r.x0 < b.x1 && r.y1 > b.y0 && r.y0 < b.y1);
+  return list.map((it) => {
+    const { kd, x, y, em } = it || ({} as any);
+    if (![x, y, em].every(Number.isFinite) || !(em > 0)) return null;
+    const up = kd === 'hi';
+    const first: 1 | -1 = x < (x0 + x1) / 2 ? 1 : -1;
+    const rowsOut = [0, 1, 2, 3], rowsIn = [0, 1, 2, 3];
+    const baseOut = (k: number, fs: number) => (up ? y - 6 - k * (fs + 4) : y + 5 + fs * 0.8 + k * (fs + 4));
+    const baseIn = (k: number, fs: number) => (up ? y + 14 + fs * 0.8 + k * (fs + 4) : y - 14 - k * (fs + 4));
+    const rows = [...rowsOut.map((k) => ({ k, f: baseOut })), ...rowsIn.map((k) => ({ k: k + 9, f: (_: number, fs: number) => baseIn(k, fs) }))];
+    for (const row of rows) {
+      for (const fs of EXT_SIZES) {
+        const ty = row.f(row.k, fs), w = em * fs;
+        for (const side of [first, -first] as (1 | -1)[]) {
+          const tx = x + side * EXT_GAP;
+          const r = { x0: Math.min(tx, tx + side * w), x1: Math.max(tx, tx + side * w), y0: ty - fs * 0.85, y1: ty + 2 };
+          // 점이 그림 끝에 붙어 있으면 화살표 반쪽은 조금 넘어가도 된다(글만 안에 있으면)
+          const all = { ...r, x0: Math.min(r.x0, Math.max(x0, x - EXT_ARROW)), x1: Math.max(r.x1, Math.min(x1, x + EXT_ARROW)) };
+          if (!free(all)) continue;
+          taken.push({ x0: all.x0 - 3, x1: all.x1 + 3, y0: all.y0 - 1, y1: all.y1 + 1 });
+          const ay = ty - fs * 0.36;
+          return { side, tx, ty, fs, ax: x, ay, lead: row.k ? [x, y, x, ay + (ay < y ? 5 : -5)] : null };
+        }
+      }
+    }
+    if (!it.must) return null;
+    const fs = Math.max(8.5, Math.min(EXT_SIZES[2], (x1 - x0) / em)), w = em * fs;
+    const tx = Math.max(x0, Math.min(x1 - w, x - w / 2));
+    // 양쪽 다 글이 안 들어가는 자리 — 점 위·아래 가운데로, 앞에 놓은 글과 겹치지 않는 줄부터(없으면 첫 줄)
+    const tys = [0, 1, 2, 3, 4, 5].flatMap((k) => (up ? [y - 14 - k * (fs + 4), y + 14 + fs * 0.8 + k * (fs + 4)] : [y + 14 + fs * 0.8 + k * (fs + 4), y - 14 - k * (fs + 4)])).map((t) => Math.max(y0 + fs, Math.min(y1 - 2, t)));
+    const ty = tys.find((t) => free({ x0: tx, x1: tx + w, y0: t - fs * 0.85, y1: t + 2 })) ?? tys[0];
+    taken.push({ x0: tx - 3, x1: tx + w + 3, y0: ty - fs, y1: ty + 3 });
+    const ly = ty < y ? ty + 3 : ty - fs;
+    return { side: 1, tx, ty, fs, ax: null, ay: ty, lead: Math.abs(ly - y) > 4 ? [x, y, Math.max(tx, Math.min(tx + w, x)), ly] : null };
+  });
+}
+
 /**
  * 매수·매도 깃발의 지금 손익(사용자 요청 2026-12-14) — 깃발의 평균 가격(같은 날 여러 번이면 가중평균) × 수량을 현재가와 견준다.
  * 매수 = (현재가 − 산 값) · 매도 = (판 값 − 현재가) — 판 뒤 내렸으면 판 덕에 아낀 돈(수익) · 올랐으면 덜 받은 돈(손실).

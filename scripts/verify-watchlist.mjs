@@ -1244,7 +1244,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
   ok('#G85b 마우스 위치 값마다 가로줄 + 점 + 눈금 쪽 값 표시(수익률·종가 모드 모두) · 구간 선택 중엔 끔',
     /const hoverLevels = !hover \|\| dim \? \[\] : shown\.flatMap\(/.test(CW) && /row\[mode === 'pct' \? s\.key : `px:\$\{s\.key\}`\]/.test(CW)
     && /<ReferenceLine key=\{`hl-\$\{h\.key\}`\} y=\{h\.v\} yAxisId=\{h\.axisId\}/.test(CW) && /<ReferenceDot key=\{`hd-\$\{h\.key\}`\} x=\{hover\} y=\{h\.v\} yAxisId=\{h\.axisId\}/.test(CW)
-    && /position: h\.axisId === RIGHT_AXIS \? 'right' : 'left'/.test(CW) && /ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip \} from 'recharts';/.test(CW));
+    && /position: h\.axisId === RIGHT_AXIS \? 'right' : 'left'/.test(CW) && /ReferenceLine, ReferenceDot, Tooltip as RechartsTooltip(?:, [A-Za-z, ]+)? \} from 'recharts';/.test(CW));
   // ⚠️ 종가 보기도 비교 종목을 함께 그린다(사용자 요청 2026-10-30 — 옛 '기준 종목만'(series.slice(0, 1)) 금지).
   //    통화가 다른 종목(원화 ↔ 달러)은 오른쪽 눈금 — 선·매입가 선·호버 선/점이 모두 자기 시리즈의 yAxisId를 따라가야
   //    한 종목의 점선·호버 점이 남의 눈금 높이에 찍히지 않는다.
@@ -1377,7 +1377,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
       /const activeHoldings = useMemo\(\s*\n\s*\(\) => \(activePortfolio \? buildHoldings\(\[\{ \.\.\.activePortfolio, isTest: false \}\]\) : \{\}\),\s*\n\s*\[activePortfolio\],/.test(A)
       && /<PortfolioChart[\s\S]*?compHoldings=\{activeHoldings\}[\s\S]*?\/>/.test(A));
     ok('#G99e 계좌 차트 — compAvgLines(차트 행·비교 종목·이 계좌 보유분·해외면 us) · 비교 종목 선과 같은 표시 조건',
-      /import \{ compAvgLines, compTradeDots \} from '\.\.\/watchlistChart';/.test(PCraw)
+      /import \{ compAvgLines, compTradeDots, rowExtremes \} from '\.\.\/watchlistChart';/.test(PCraw)
       && /const avgLines = showCompLines \? compAvgLines\(finalChartData, compStocks, compHoldings, isOverseas \? 'us' : 'kr', leftLevelKeys\) : \[\];/.test(PC)
       && /\{showCompLines && compStocks\.map\(\(comp, idx\) =>/.test(PC)
       && /\.\.\.\(showCompLines \? compStocks\.map\(\(c, i\) => \(c\.active \? `comp\$\{i \+ 1\}Rate` : ''\)\)\.filter\(Boolean\) : \[\]\),/.test(PC));
@@ -1471,7 +1471,7 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
     && /const fs = narrow \? /.test(CW) && /\{chipsBar\}[\s\S]*\{periodBtns\}[\s\S]*\{viewCtrls\}[\s\S]*\{maBar\}[\s\S]*\{infoBar\}[\s\S]*\{chartBox\}/.test(CW)
     && /\}, \[narrow\]\);/.test(CW));
   ok('#G101 종목 차트 창: 종가 이력 조회 실패 시 국내 6자리로 다시 받고 맞으면 종목 코드를 고친다(겹치면 비교 종목을 뺀다)',
-    /krCodeWithZeros,(?: chartAnalysis,)?\r?\n\} from '\.\.\/watchlistChart';/.test(CHART)
+    /krCodeWithZeros,(?: chartAnalysis, pairExtremes, pctFrom, extremeRest,)?\r?\n\} from '\.\.\/watchlistChart';/.test(CHART)
     && /const zero = krCodeWithZeros\(s\.code\);/.test(CW) && /const p2 = await fetchWatchDaily\('kr', zero, from \|\| undefined\);/.test(CW)
     && /if \(isMain\) setMain\(\(m\) => \(m\.code === s\.code \? \{ \.\.\.m, code: zero, market: 'kr' \} : m\)\);/.test(CW)
     && /setComps\(\(p\) => p\.filter\(\(c\) => c\.code !== s\.code\)\);/.test(CW));
@@ -1727,7 +1727,7 @@ if (C) {
     && /candleTradeDots\(candles, tradeMarksFor\(trades, code, market\)\)/.test(MSC) && /groupCandles\(daily \|\| \[\], unit\)/.test(MSC)
     && /<TradeMarkShape key=\{t\.key\} cx=\{xOf\(t\.i\)\} cy=\{g\.yOf\(t\.y\)\} side=\{t\.m\.side\}/.test(MSC) && /<TradeMarkPop pop=\{pop\} onClose=\{\(\) => setPop\(null\)\} acct=\{!!multiAcct\} onQty=\{noTrade \? null : \(m\) => \{ setTrade\(\{ m \}\); setPop\(null\); \}\} \/>/.test(MSC)
     && /touchAction: 'none'/.test(MSC) && /import \{ fetchWatchCandles, fmtWatchPrice \} from '\.\.\/watchlistQuote';/.test(MSC)
-    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)?(?:, candleRangeView)?(?:, valueExtremes, lastValueIn)?(?:, firstValueIn, pctFrom)? \} from '\.\.\/watchlistChart';/.test(MSC)
+    && /import \{ tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates(?:, alignCloses, cmpAxes)?(?:, candleRangeView)?(?:, valueExtremes, lastValueIn)?(?:, firstValueIn, pctFrom)?(?:, extremeRest)? \} from '\.\.\/watchlistChart';/.test(MSC)
     && /import \{ pickNaverDividend, pickNaverAnnualDividend, pickYahooDividend, parseFchartCandles, parseYahooCandles, candlesFromCloses, rebaseCandles \} from '\.\/watchlistChart';/.test(WQ)
     && /fetchNaverStockHistory, fetchUsStockHistory, fetchFundNavHistory, fetchMiraeFundNavHistory, fetchNaverDomesticHistory,/.test(WQ));
   ok('#T18b 십자선 — 누름 = 그날 · 꾹 누름(LONG_PRESS_MS) 뒤 끌면 날을 따라 · 십자선이 있으면 끌기 = 십자선 · 날이 바뀔 때마다 haptic() · 창 = 날짜·종가(수정주가면 그렇게)·앞 봉 대비·켜 둔 이동평균 · ✕ = 끄기 · 단위를 바꾸면 끄기 · 깃발 누름은 십자선 아님',
@@ -1752,10 +1752,11 @@ if (C) {
     && /import \{ MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf(?:, [^}]*)? \} from '\.\.\/mobileView';/.test(MSC)
     && /import \{ useMobileChartMa(?:, useMobileChartCmp)? \} from '\.\.\/hooks\/useMobileView';/.test(MSC)
     && !/MA_PERIODS|MA_DARK|MA_LIGHT/.test(MSC));
-  ok('#T18d 최고·최저 글 = 키움처럼 — 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 최저에 「고점 대비」 · 매매 창에 현재가(pop.now)',
+  ok('#T18d 고점·저점 글 = M-STOCK 형식(사용자 사진 2026-12-23) — 공용 ExtremeMarks · 기준가 ref = chartRefPrice(끝이면 현재가 · 옮기면 보이는 마지막 종가) · 단추 칸·평균단가 선·이름표를 피함 · 오른쪽 가격표도 그 값(옮기면 그 봉의 앞 봉 대비 %) · 매매 창에 현재가(pop.now)',
     /const atEnd = end >= n;\s*\n\s*const ref = chartRefPrice\(candles, end, cur\);/.test(MSC) && /const tagV = atEnd \? cur : ref;/.test(MSC)
-    && /const tagChg = atEnd \? chg : candleChange\(candles, end - 1\);/.test(MSC) && /const rt = extremeRates\(xm\.e\.hi\.v, xm\.e\.lo\.v, xm\.r\);/.test(MSC) && /const xm = g && g\.ext \? \{ e: g\.ext, yf: g\.yOf, r: ref, fmt: px, tag: '', dot: null \} : lineExt;/.test(MSC)
-    && /`고점 대비 \$\{sPct\(rt\.drop\)\}`/.test(MSC) && /const above = y - 18 - h, below = y \+ 26;/.test(MSC) && /stroke=\{C\.bg\} strokeWidth=\{3\.5\} paintOrder="stroke"/.test(MSC) && !/side === 'c'/.test(MSC) && /lines=\{(?:isPct \? \[sPct\(mePct\(tagV\)\), tickText\(tagV\)\] : )?tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
+    && /const tagChg = atEnd \? chg : candleChange\(candles, end - 1\);/.test(MSC) && /const rt = extremeRates\(xm\.e\.hi\.v, xm\.e\.lo\.v, xm\.r\);/.test(MSC) && /const xm = g && g\.ext \? \{ e: g\.ext, yf: g\.yOf, r: ref, fmt: px, dot: null \} : lineExt;/.test(MSC)
+    && /val: xm\.fmt\(e\.v\), rest: extremeRest\(candles\[e\.i\]\.d, rt\[kd\]\), color: xm\.dot \|\| col/.test(MSC) && /avgY != null && \{ x0: 0, x1: plotW, y0: avgY - 1, y1: avgY \+ 1 \}/.test(MSC)
+    && /<ExtremeMarks marks=\{marks\} bg=\{C\.bg\} blocks=\{blocks\}/.test(MSC) && !/고점 대비|paintOrder/.test(MSC) && /lines=\{(?:isPct \? \[sPct\(mePct\(tagV\)\), tickText\(tagV\)\] : )?tagChg != null && Number\.isFinite\(tagChg\) \? \[tickText\(tagV\)/.test(MSC)
     && /, now: cur \}\);/.test(MSC) && /const pnl = tradeMarkPnl\(m\.side, t\.px, m\.qty, pop\.now\);/.test(TMK)
     && /import \{ tradeMarkPnl \} from '\.\.\/watchlistChart';/.test(TMK) && /\{pnl && mk !== 'fund' && row\('손익', fmtMarkAmt\(mk, pnl\.amt\), '', pnlCls\)\}/.test(TMK)
     && /, now: tradeNow\(t\.idx\) \}\);/.test(PCT) && /setMarkPop\(\{ t, x: [^\n]*, now \}\);/.test(stripComments(CH)));
@@ -1823,6 +1824,61 @@ if (C && C.alignCloses) {
     }
   }
   ok('#CP7 휴대폰 종목 차트 세 곳 모두 marketIndices(지수 시세 대신 길)를 넘김', (MV2.match(/<MobileStockChart[\s\S]*?marketIndices=\{marketIndices\}/g) || []).length >= 3);
+}
+
+// ── 고점·저점 표시(사용자 사진 2026-12-23 — M-STOCK 형식 「→ 14,219(26.10.07), -22.08%」 / 「9,444(26.11.23), 17.32% ←」) ──
+if (C) {
+  console.log('\n── 고점·저점 표시: extremeRest · pairExtremes · rateExtremes · rowExtremes · placeExtremes ──');
+  const J = JSON.stringify;
+  const { extremeRest, extremeEm, pairExtremes, rateExtremes, rowExtremes, placeExtremes } = C;
+  {
+    const e = pairExtremes([['2026-10-07', 14219], ['2026-11-23', 9444], ['2026-12-22', 11080]]);
+    eq('#EX1 사진의 숫자 그대로 — 값(날짜), 지금까지 % · 저점에 + 없음', J([extremeRest(e.hi.d, e.hi.rate), extremeRest(e.lo.d, e.lo.rate)]), J(['(26.10.07), -22.08%', '(26.11.23), 17.32%']));
+    eq('#EX1b 지금 값(ref)을 따로 주면 그 값까지 · % 를 모르면 날짜만', J([pairExtremes([['2026-10-07', 100], ['2026-10-08', 50]], 80).hi.rate, pairExtremes([['2026-10-07', 100], ['2026-10-08', 50]], 80).lo.rate, extremeRest('2026-10-07', null)]), J([-20, 60, '(26.10.07)']));
+    eq('#EX2 값 2개 미만 · 고점 = 저점 · 손상 입력 = null', J([pairExtremes([['2026-10-07', 1]]), pairExtremes([['a', 5], ['b', 5]]), pairExtremes(null), pairExtremes([null, ['a', 0], ['b', 'x']]), rateExtremes('x')]), J([null, null, null, null, null]));
+  }
+  {
+    // 수익률 선: 고점 +20% 날 → 지금 +8% = 1.08/1.2−1 = −10% · 저점 −10% 날 → 1.08/0.9−1 = 20%
+    const r = rateExtremes([['2026-10-01', 0], ['2026-10-02', 20], ['2026-10-05', null], ['2026-10-06', -10], ['2026-10-07', 8]]);
+    eq('#EX3 수익률 선 — 자리는 그날 수익률 · % = (1+지금)÷(1+그날)−1(수익률끼리 빼지 않는다)', J([r.hi.d, +r.hi.v.toFixed(6), r.hi.rate, r.lo.d, +r.lo.v.toFixed(6), r.lo.rate]), J(['2026-10-02', 20, -10, '2026-10-06', -10, 20]));
+    const rows = [{ date: '2026-10-01', my: 0, c: 0, p: 100 }, { date: '2026-10-02', my: 20, c: 50, p: 150 }, { date: '2026-10-06', my: -10, c: -20, p: 80 }, { date: '2026-10-07', my: 8, c: 20, p: 120 }];
+    const f = (v) => String(Math.round(v)), my = { key: 'my', rate: 'my', color: 'R', fmt: f }, cp = { key: 'c0', rate: 'c', price: 'p', color: 'G', fmt: f };
+    eq('#EX4 rowExtremes — 비교 종목은 그날 종가(자리는 수익률 칸) · 선이 하나면 빨강·파랑, 여럿이면 그 선의 색 · 꺼진 선(false) 뺌',
+      J([rowExtremes(rows, [my, false], 'U', 'D').map((m) => [m.key, m.v, m.val, m.rest, m.color]), rowExtremes(rows, [my, cp], 'U', 'D').slice(2).map((m) => [m.key, m.v, m.val, m.rest, m.color])]),
+      J([[['my-hi', 20, '20', '(26.10.02), -10.00%', 'U'], ['my-lo', -10, '-10', '(26.10.06), 20.00%', 'D']], [['c0-hi', 50, '150', '(26.10.02), -20.00%', 'G'], ['c0-lo', -20, '80', '(26.10.06), 50.00%', 'G']]]));
+    eq('#EX4b 손상 입력에도 던지지 않음', J([rowExtremes(null, null), rowExtremes([], [my]), rowExtremes([null, {}], [my, cp])]), J([[], [], []]));
+  }
+  {
+    const box = { x0: 0, x1: 300, y0: 0, y1: 200 }, em = 20;
+    const [hi, lo] = placeExtremes([{ kd: 'hi', x: 60, y: 60, em }, { kd: 'lo', x: 250, y: 120, em }], box);
+    ok('#EX5 자리 — 고점은 점 위·글은 오른쪽 / 저점은 점 아래·글은 왼쪽(점이 있는 쪽의 반대) · 화살표는 점의 가로 자리 · 이음 선 없음',
+      hi.side === 1 && hi.ax === 60 && hi.tx === 70 && hi.ty < 60 && hi.lead === null && lo.side === -1 && lo.ax === 250 && lo.tx === 240 && lo.ty > 120 && lo.lead === null);
+    const [a, b] = placeExtremes([{ kd: 'hi', x: 60, y: 60, em }, { kd: 'hi', x: 64, y: 60, em }], box);
+    ok('#EX6 겹치는 두 글은 뒤의 것이 비켜 가고 점과 이음 선으로 잇는다', a.ty !== b.ty && Array.isArray(b.lead) && a.lead === null);
+    const line = placeExtremes([{ kd: 'hi', x: 60, y: 60, em }], box, [{ x0: 0, x1: 300, y0: 49, y1: 51 }, false])[0];
+    ok('#EX6b 가로선(평균단가)이 글을 가로지르지 않게 비킨다', line.ty - line.fs * 0.85 >= 51 || line.ty + 2 <= 49);
+    let bad = 0, seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let k = 0; k < 400; k++) {
+      const it = Array.from({ length: 6 }, (_, i) => ({ kd: i % 2 ? 'lo' : 'hi', x: rnd() * 300, y: rnd() * 200, em: 14 + rnd() * 6, must: i < 2 }));
+      const rs = placeExtremes(it, box).map((p, i) => p && { x0: p.side === 1 ? p.tx : p.tx - it[i].em * p.fs, x1: p.side === 1 ? p.tx + it[i].em * p.fs : p.tx, y0: p.ty - p.fs * 0.85, y1: p.ty + 2 }).filter(Boolean);
+      if (rs.some((r) => r.x0 < -0.01 || r.x1 > 300.01 || r.y0 < -2 || r.y1 > 202)) bad++;
+      if (rs.some((r, i) => rs.some((q, j) => j > i && r.x0 < q.x1 - 0.01 && q.x0 < r.x1 - 0.01 && r.y0 < q.y1 - 0.01 && q.y0 < r.y1 - 0.01))) bad++;
+    }
+    ok(`#EX7 무작위 400판(글 6개) — 글이 그림 밖으로 나가거나 서로 겹치지 않는다(어긋남 ${bad})`, bad === 0);
+    eq('#EX7b 손상 입력·크기 없는 그림 = 자리 없음(null)', J([placeExtremes(null, box), placeExtremes([{ kd: 'hi', x: NaN, y: 1, em: 5 }], box), placeExtremes([{ kd: 'hi', x: 1, y: 1, em: 5 }], null)]), J([[], [null], [null]]));
+    ok('#EX8 글 폭 어림 = 글자 수에 따라 늘고 빈 글은 0', extremeEm('') === 0 && extremeEm('14,219(26.10.07), -22.08%') > extremeEm('14,219') && extremeEm('원') > extremeEm('1'));
+  }
+  {
+    const f = (n) => stripComments(src(`src/components/${n}.tsx`));
+    const EXM = f('ExtremeMarks'), layer = (n) => /import \{ ExtremeLayer \} from '\.\/ExtremeMarks';/.test(f(n)) && /<Customized component=\{ExtremeLayer\} marks=\{extMarks\}/.test(f(n)) && /const extMarks = useMemo\(/.test(f(n));
+    const inSvg = (n) => /import \{ ExtremeMarks \} from '\.\/ExtremeMarks';/.test(f(n)) && /<ExtremeMarks marks=/.test(f(n));
+    ok('#EX9 모든 차트가 같은 모양 하나(ExtremeMarks) — PC 계좌·통합·종목 비교(휴대폰 비교 포함) = <Customized>에 useMemo 값 · 휴대폰 종목 차트·수익률 = 직접 그린 SVG',
+      ['PortfolioChart', 'IntegratedDashboard', 'StockChartWindow'].every(layer) && ['MobileStockChart', 'MobileReturnChart'].every(inSvg));
+    ok('#EX10 모양 = 값만 굵게 + 이어지는 날짜·% · 화살표 · 누름을 막지 않음 · 구간을 고르는 동안 숨김',
+      /<tspan fontWeight=\{700\}>\{val\}<\/tspan><tspan>\{rest\}<\/tspan>/.test(EXM) && /pointerEvents="none" data-ext=\{kd\}/.test(EXM) && /if \(hide \|\| /.test(EXM)
+      && /hide=\{!!selectionDim\}/.test(f('PortfolioChart')) && /hide=\{!!selectionDim\}/.test(f('IntegratedDashboard')) && /hide=\{!!dim\}/.test(f('StockChartWindow')));
+    ok('#EX11 % 셈은 watchlistChart 한 곳 — 차트 파일에 「최고·최저 대비」 글이 남아 있지 않다', ['PortfolioChart', 'IntegratedDashboard', 'MobileStockChart', 'MobileReturnChart'].every((n) => !/고점 대비|저점 대비|최고 대비/.test(f(n))));
+  }
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} verify:watchlist — ${pass} passed, ${fail} failed\n`);

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // 휴대폰 화면 종목 차트 화면(사용자 영상 2026-12-03 — M-STOCK 잔고 → 종목 → 「차트」처럼). 잔고 줄을 펼친 칸의 「차트」 단추로 연다.
-// 봉·거래량·이동평균·평균단가·현재가·보이는 구간 최고/최저(키움처럼 기준가 대비 % · 최저엔 고점 대비 % — 기준가 = 오른쪽 끝이 마지막 봉이면 현재가,
+// 봉·거래량·이동평균·평균단가·현재가·보이는 구간 고점·저점(M-STOCK 형식 「값(날짜), 지금 %」 — ExtremeMarks, 사용자 요청 2026-12-23 · 기준가 = 오른쪽 끝이 마지막 봉이면 현재가,
 //   옛날 쪽으로 옮기면 보이는 마지막 봉 종가 = 오른쪽 가격표 · 사용자 요청 2026-12-14)·매수·매도 깃발(매매 가격 자리) ·
 // 일·주·월 · 끌어서 옮기기 · 두 손가락 벌리기/모으기 · + − · 깃발 켜기/끄기 · 깃발을 누르면 일자·수량·가격·현재가 대비 수익률·손익(pop.now = 현재가).
 // 십자선(사용자 영상 2026-12-03 둘째 — M-STOCK 차트를 누르면 그날 값): 누르면 그날 · 꾹 누르거나 십자선이 있을 때 끌면 날을 따라 옮기고
@@ -23,11 +23,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronDown, ChevronUp, Plus, Minus, Flag, List, SlidersHorizontal, X, RotateCcw, Check, MoreHorizontal, ArrowLeftRight, Search } from 'lucide-react';
 import { fetchWatchCandles, fmtWatchPrice } from '../watchlistQuote';
-import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes, candleRangeView, valueExtremes, lastValueIn, firstValueIn, pctFrom } from '../watchlistChart';
+import { tradeMarksFor, holdingAvg, groupCandles, candleMA, candleTradeDots, candleExtremes, niceTicks, holdingLayout, crossIndexAt, candleDateLabel, candleChange, candleCloseOnly, chartRefPrice, extremeRates, alignCloses, cmpAxes, candleRangeView, valueExtremes, lastValueIn, firstValueIn, pctFrom, extremeRest } from '../watchlistChart';
 import { MOBILE_MA_DEFAULT, MOBILE_MA_COLORS, MOBILE_MA_MIN, MOBILE_MA_MAX, clampMaPeriod, maStrokeWidth, maColorOf, MOBILE_CMP_INDEX, MOBILE_CMP_COLORS, MOBILE_CMP_MAX, retShortName } from '../mobileView';
 import { useMobileChartMa, useMobileChartCmp } from '../hooks/useMobileView';
 import { useStockHits, useHeldStocks } from './StockSuggest';
 import { TradeMarkShape, TradeMarkPop } from './TradeMarks';
+import { ExtremeMarks } from './ExtremeMarks';
 import MobileTradeSheet from './MobileTradeSheet';
 import { taxCalcStocks, buildTaxStockRows } from './KrEtfTaxMatrix';
 import { mobileTradeView, tradeFocusKeys, markLedgerStart } from '../mobileTrades';
@@ -87,13 +88,13 @@ function haptic() {
 
 // 긴 숫자(주봉 거래량 10,808,983 등)는 눈금 칸 폭에 맞춰 글자를 줄인다(숫자 한 자 ≈ 0.58em).
 const fitFs = (t, base) => Math.min(base, (AX - 12) / (String(t).length * 0.58));
-// 글 폭 어림(px) — 한글·화살표 1em · 숫자·영문 0.6em · 점·쉼표·빈칸 0.3em · 괄호 0.35em · % 0.85em(최고·최저 글이 그림 밖으로 나가지 않게)
+// 글 폭 어림(px) — 한글·화살표 1em · 숫자·영문 0.6em · 점·쉼표·빈칸 0.3em · 괄호 0.35em · % 0.85em(선 끝 이름표 폭)
 const textW = (t, fs) => {
   let w = 0;
   for (const ch of String(t)) w += /[가-힣←→]/.test(ch) ? 1 : /[.,:\s·]/.test(ch) ? 0.3 : /[()]/.test(ch) ? 0.35 : ch === '%' ? 0.85 : 0.6;
   return w * fs * 1.05;
 };
-const BTN_RIGHT = 122;   // 왼쪽 아래 + − 깃발 단추 칸의 오른쪽 끝(최저 글이 단추 밑으로 들어가지 않게)
+const BTN_RIGHT = 122;   // 왼쪽 아래 + − 깃발 단추 칸의 오른쪽 끝(저점 글이 단추 밑으로 들어가지 않게)
 // 오른쪽 눈금 칸의 가격표(왼쪽 뾰족) — M-STOCK처럼 평균단가 = 파란 두 줄 · 현재가 = 빨강/파랑 두 줄.
 function AxisTag({ x, y, lines, bg, fg = '#ffffff' }) {
   const h = lines.length > 1 ? 30 : 18;
@@ -125,7 +126,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [cmp, setCmp] = useMobileChartCmp();
   const [cmpOpen, setCmpOpen] = useState(false);
-  const [extSel, setExtSel] = useState(-1);   // 비교(lineMode)에서 최고·최저 %를 그릴 선 — -1 = 이 종목 · 0~ = 비교 선 차례(위 줄 이름을 눌러 고름)
+  const [extSel, setExtSel] = useState(-1);   // 비교(lineMode)에서 고점·저점 글을 그릴 선 — -1 = 이 종목 · 0~ = 비교 선 차례(위 줄 이름을 눌러 고름)
   const [cmpFeed, setCmpFeed] = useState({});   // 비교 선 key → [[날짜, 종가]] | null(못 받음) — 메모리만
   const [rng, setRng] = useState(null);         // 「직접」 기간 { from, to(빈 칸 = 최근까지) } | null — 끌기·확대하면 풀림
   const [rangeDraft, setRangeDraft] = useState(null);   // 「직접」 창 { from, to, err } | null
@@ -243,7 +244,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const px = (v) => fmtWatchPrice(market, market === 'kr' ? Math.round(v) : v);
   const tickText = (v) => (market === 'us' ? FMT_USD.format(v) : FMT_INT.format(Math.round(v)));
   const cur = price > 0 ? price : n ? candles[n - 1].c : 0;
-  // 최고·최저 % 기준가(키움 차트처럼 — 오른쪽 끝이 마지막 봉이면 현재가 · 옛날 쪽으로 옮기면 보이는 마지막 봉 종가, 오른쪽 가격표도 그 값)
+  // 고점·저점 % 기준가(키움 차트처럼 — 오른쪽 끝이 마지막 봉이면 현재가 · 옛날 쪽으로 옮기면 보이는 마지막 봉 종가, 오른쪽 가격표도 그 값)
   const atEnd = end >= n;
   const ref = chartRefPrice(candles, end, cur);
   const tone = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.text);
@@ -267,6 +268,13 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const lineMode = cmpLive.length > 0;
   // 수익률 보기(사용자 요청 2026-12-20 — 기본): 모든 선 = 보이는 구간 첫날 대비 % · 한 눈금 · 「종가」를 고르면 실제 가격 선(cmp.price)
   const pctMode = lineMode && !cmp.price;
+
+  // 고점·저점 글(아래 ExtremeMarks)의 자리 — 저점이 왼쪽 아래 단추 칸 위에 오면 그림 아래를 더 비워 글이 저점 바로 아래에 놓이게
+  const btnRight = marksAll.length > 0 && !noTrade ? 158 : BTN_RIGHT;
+  const lowPad = useMemo(() => {
+    const e = lineMode ? valueExtremes(candles.map((k) => k.c), start, end - 1) : candleExtremes(candles, start, end - 1);
+    return e && (e.lo.i - start) * sw + sw / 2 < btnRight + 8 ? 60 : 30;
+  }, [candles, start, end, sw, lineMode, btnRight]);
 
   const geom = useMemo(() => {
     if (!(n > 0) || !(W > 0) || !(H > 0)) return null;
@@ -303,7 +311,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         if (pin === '' && Number.isFinite(lay.lo) && Number.isFinite(lay.hi)) { pLo = lay.lo; pHi = lay.hi; }
       }
       if (!(pHi > pLo)) { pHi += 1; pLo -= 1; }
-      const pT = priceTop + 58, pB = priceBottom - 30;
+      const pT = priceTop + 58, pB = priceBottom - lowPad;
       const per = (pHi - pLo) / Math.max(1, pB - pT);
       const yP = (p) => pT + (pHi - p) / per;
       const yBy = (b) => (v) => yP(b > 0 && v > 0 ? (v / b - 1) * 100 : 0);
@@ -331,7 +339,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
       if (pin === '' && Number.isFinite(lay.lo) && Number.isFinite(lay.hi)) { lo = lay.lo; hi = lay.hi; }
     }
     if (!(hi > lo)) { const m = hi > 0 ? hi : 1; hi = m * 1.01; lo = m * 0.99; }
-    const pT = priceTop + (lineMode ? 58 : 44), pB = priceBottom - 30;   // 위 = 이동평균 이름 줄(비교면 두 줄일 수 있는 선 이름 줄) + 최고가 글 · 아래 = 매수 깃발·최저가 글
+    const pT = priceTop + (lineMode ? 58 : 44), pB = priceBottom - lowPad;   // 위 = 이동평균 이름 줄(비교면 두 줄일 수 있는 선 이름 줄) + 고점 글 · 아래 = 매수 깃발·저점 글
     const per = (hi - lo) / Math.max(1, pB - pT);
     const vTop = hi + (pT - priceTop) * per, vBot = lo - (priceBottom - pB) * per;
     const yOf = (v) => pT + (hi - v) / per;
@@ -350,7 +358,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
     const ys = cmpVals.map((_, si) => (ax[si] === 'main' ? yOf : ax[si] === 'alt' ? (altB ? altB.f : yOf) : (Number.isFinite(rng[si][0]) ? band(rng[si][0], rng[si][1]).f : yOf)));
     const altTicks = altB ? niceTicks(altB.bot, altB.top, 4).map((v) => ({ v, y: altB.f(v) })).filter((t) => t.y > priceTop + 30 && t.y < priceBottom - 46) : [];
     return { yOf, vy, vTop, vBot, ticks, vticks, pin, ext: lineMode ? null : candleExtremes(candles, start, end - 1), ys, altTicks, ax };
-  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, pctMode, cmpVals, cmpLive, market]);
+  }, [candles, n, start, end, W, H, showAvg, avg, priceTop, priceBottom, volTop, volBottom, hasVol, lineMode, pctMode, cmpVals, cmpLive, market, lowPad]);
 
   // ── 끌기 · 두 손가락 · 십자선(창 전체에서 듣는다 — 손가락이 그림 밖으로 나가도) ──
   // 십자선이 없을 때: 끌기 = 차트 옮기기 · 누름(움직이지 않고 뗌) = 그날 십자선 · 꾹 누름 = 십자선 + 그대로 끌면 날을 따라.
@@ -467,22 +475,22 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
   const labelOf = unit === 'day' ? dayLabel : monLabel;
   const labelStep = Math.max(1, Math.ceil(66 / Math.max(sw, 0.1)));
   const g = geom;
-  // 비교(lineMode)의 최고·최저(사용자 요청 2026-12-20 — 봉 차트처럼 저점 대비·고점 대비 %): 고른 선의 보이는 구간 종가 · 기준가 = 이 종목은 ref, 비교 선은 보이는 마지막 값
+  // 비교(lineMode)의 고점·저점(사용자 요청 2026-12-20 — 봉 차트처럼): 고른 선의 보이는 구간 종가 · 기준가 = 이 종목은 ref, 비교 선은 보이는 마지막 값
   const extAt = lineMode && extSel >= 0 && extSel < cmpLive.length ? extSel : -1;
-  // 고른 선을 다시 누르면 강조 없음(-2 — 사용자 요청 2026-12-20): 모든 선이 같은 굵기·밝기 · 최고·최저 글 없음
+  // 고른 선을 다시 누르면 강조 없음(-2 — 사용자 요청 2026-12-20): 모든 선이 같은 굵기·밝기 · 고점·저점 글 없음
   const plain = lineMode && extSel === -2;
   const selKey = plain ? -2 : extAt;
   const lineExt = (() => {
     if (!lineMode || !g || plain) return null;
     if (extAt < 0) {
       const e = valueExtremes(candles.map((k) => k.c), start, end - 1);
-      return e && { e, yf: g.yOf, r: ref, fmt: px, tag: '', dot: C.text };
+      return e && { e, yf: g.yOf, r: ref, fmt: px, dot: null };
     }
     const it = cmpLive[extAt], vals = cmpVals[extAt];
     const e = valueExtremes(vals, start, end - 1);
-    return e && { e, yf: g.ys[extAt], r: lastValueIn(vals, start, end - 1), fmt: (v) => cmpFmt(it, v), tag: `${it.short} `, dot: it.color };
+    return e && { e, yf: g.ys[extAt], r: lastValueIn(vals, start, end - 1), fmt: (v) => cmpFmt(it, v), dot: it.color };
   })();
-  const xm = g && g.ext ? { e: g.ext, yf: g.yOf, r: ref, fmt: px, tag: '', dot: null } : lineExt;
+  const xm = g && g.ext ? { e: g.ext, yf: g.yOf, r: ref, fmt: px, dot: null } : lineExt;
   const sPct = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${FMT_PCT.format(v)}%`);
   // 수익률 보기 — 눈금 = %, 이 종목 값 = 보이는 구간 첫날 대비 %
   const isPct = !!(g && g.pct);
@@ -750,67 +758,19 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
               );
             })}
 
-            {/* 보이는 구간 최고·최저(키움 차트처럼 — 사용자 요청 2026-12-14): 최고 값(날짜), 기준가 대비 % · 최저 값(날짜), 기준가 대비 % · 고점 대비 %(최고점에서 최저점까지)
-                기준가 = ref(오른쪽 끝이 마지막 봉이면 현재가 · 옮겼으면 보이는 마지막 봉 종가) · 글이 그림 밖·단추 밑으로 가지 않게 자리·크기를 고른다 */}
-            {xm && (() => {
-              // 시안 B(사용자 확정 2026-12-20): 최고·최저 점에 동그라미 + 짧은 선으로 이은 두 줄 글(검은 테두리) — 단추·그림 끝에 걸리면 점 위·아래로 옮기고 점에서 떼지 않는다
+            {/* 보이는 구간 고점·저점(사용자 요청 2026-12-23 — 사진 형식 「→ 14,219(26.10.07), -22.08%」 · 모든 차트 공용 ExtremeMarks):
+                % = 기준가 ref(오른쪽 끝이 마지막 봉이면 현재가 · 옮겼으면 보이는 마지막 봉 종가) ÷ 고점·저점 − 1 · 단추 칸·평균단가 선·선 끝 이름표는 피한다 */}
+            {xm && xm.e.hi.v > xm.e.lo.v && (() => {
               const rt = extremeRates(xm.e.hi.v, xm.e.lo.v, xm.r);
-              const refWord = end >= n ? '현재가' : '끝 종가';
-              const btnR = marksAll.length > 0 && !noTrade ? 158 : BTN_RIGHT;
-              const topMin = priceTop + (lineMode ? 46 : 20), LH = 14, LEAD = 16;
-              const tagBoxes = cmpTags.map(({ it, y }) => {
-                const w = textW(it.short, 10.5) + 10, yy = Math.max(priceTop + 10, Math.min(priceBottom - 10, y));
-                return { x0: plotW - w - 3, x1: plotW - 3, y0: yy - 8, y1: yy + 8 };
-              });
-              return [['hi', xm.e.hi, C.up], ['lo', xm.e.lo, C.down]].map(([kd, e, base]) => {
-                const col = xm.dot || base;
-                const x = xOf(e.i), y = xm.yf(e.v);
-                const date = ymd(candles[e.i].d);
-                const pct = sPct(kd === 'hi' ? rt.hi : rt.lo);
-                const drop = kd === 'lo' && rt.drop != null && e.i !== xm.e.hi.i ? `고점 대비 ${sPct(rt.drop)}` : '';
-                const l1 = `${xm.tag}${kd === 'hi' ? '최고 ' : '최저 '}${xm.fmt(e.v)}`;
-                const l2 = `${date} · ${kd === 'hi' ? `${refWord} 대비` : '저점 대비'} ${pct}`;
-                let lines = drop ? [l1, `${l2} · ${drop}`] : [l1, l2];
-                const maxW = plotW - 24;
-                let fs = 11;
-                const wOf = (ls, f) => Math.max(...ls.map((t) => textW(t, f)));
-                if (drop && wOf(lines, fs) > maxW * 0.7) lines = [l1, l2, drop];
-                if (wOf(lines, fs) > maxW) fs = Math.max(9, fs * maxW / wOf(lines, fs));
-                const w = wOf(lines, fs), nl = lines.length, h = (nl - 1) * LH;
-                let side = x < plotW * 0.5 ? 1 : -1;
-                if (side === 1 && x + LEAD + w > plotW - 4) side = -1;
-                if (side === -1 && x - LEAD - w < 4) side = 1;
-                let lx = x + side * LEAD;
-                const sh = side === 1 ? Math.max(0, lx + w - (plotW - 4)) : -Math.max(0, 4 - (lx - w));
-                lx -= sh;
-                const x0 = side === 1 ? lx : lx - w, x1 = x0 + w;
-                // 첫 줄 바탕선 자리 — 점 옆 가운데 · 옆으로 밀렸으면 점 위(최저)·아래(최고)
-                const above = y - 18 - h, below = y + 26;
-                let ly = sh !== 0 ? (kd === 'lo' ? above : below) : y + 4 - h / 2;
-                const hitBtn = (yy) => x0 < btnR && yy + h + 4 > priceBottom - 42;
-                // 선 끝 이름표(cmpTags)와 겹치지 않게
-                const hitTag = (yy) => tagBoxes.some((b) => x1 > b.x0 && x0 < b.x1 && yy + h + 4 > b.y0 && yy - 12 < b.y1);
-                const fits = (yy) => yy - 11 >= topMin && yy + h + 4 <= priceBottom && !hitBtn(yy) && !hitTag(yy);
-                if (kd === 'lo' && y > priceBottom - 46 && sh === 0) ly = above;   // 단추 줄 높이의 최저 = 점 위로
-                const steps = [0, 1, 2, 3, 4].map((k) => k * 16);
-                const ups = steps.map((d) => above - d), downs = steps.map((d) => below + d);
-                if (!fits(ly)) ly = (kd === 'lo' ? [...ups, y + 4 - h / 2, ...downs] : [y + 4 - h / 2, ...downs, ...ups]).find(fits) ?? (kd === 'lo' ? Math.max(topMin + 11, Math.min(above, priceBottom - 46 - h)) : Math.max(topMin + 11, Math.min(below, priceBottom - h - 4)));
-                // 이음 선 = 점 → 글 상자의 가장 가까운 곳(조금 띄움)
-                const bx0 = x0 - 3, bx1 = x1 + 3, by0 = ly - 13, by1 = ly + h + 4;
-                const ex = Math.max(bx0, Math.min(bx1, x)), ey = Math.max(by0, Math.min(by1, y));
-                const tx = side === 1 ? x0 : x1;
-                return (
-                  <g key={kd} pointerEvents="none" data-ext={kd}>
-                    {Math.hypot(ex - x, ey - y) > 6 && <line x1={x} y1={y} x2={ex} y2={ey} stroke={col} strokeWidth={1.2} />}
-                    <circle cx={x} cy={y} r={9} fill={col} fillOpacity={0.22} />
-                    <circle cx={x} cy={y} r={4.5} fill={col} stroke={C.bg} strokeWidth={1.5} />
-                    {lines.map((t, li) => (
-                      <text key={li} x={tx} y={ly + li * LH} textAnchor={side === 1 ? 'start' : 'end'} fill={col} fontSize={fs} fontWeight={li ? 400 : 700}
-                        stroke={C.bg} strokeWidth={3.5} paintOrder="stroke" strokeLinejoin="round">{t}</text>
-                    ))}
-                  </g>
-                );
-              });
+              const marks = [['hi', xm.e.hi, C.up], ['lo', xm.e.lo, C.down]].map(([kd, e, col]) => ({
+                key: kd, kd, x: xOf(e.i), y: xm.yf(e.v), val: xm.fmt(e.v), rest: extremeRest(candles[e.i].d, rt[kd]), color: xm.dot || col, dot: lineMode || !ohlc, must: true,
+              }));
+              const blocks = [
+                { x0: 0, x1: btnRight, y0: priceBottom - 42, y1: priceBottom },
+                avgY != null && { x0: 0, x1: plotW, y0: avgY - 1, y1: avgY + 1 },
+                ...cmpTags.map(({ it, y }) => { const yy = Math.max(priceTop + 10, Math.min(priceBottom - 10, y)); return { x0: plotW - textW(it.short, 10.5) - 13, x1: plotW, y0: yy - 8, y1: yy + 8 }; }),
+              ];
+              return <ExtremeMarks marks={marks} bg={C.bg} blocks={blocks} box={{ x0: 3, x1: plotW - 3, y0: priceTop + (lineMode ? 38 : 18), y1: priceBottom - 1 }} />;
             })()}
 
             {/* 오른쪽 가격표 */}
@@ -863,7 +823,7 @@ export default function MobileStockChart({ code, name, market, avg, price, chg, 
         {daily && g && (
           <>
             {lineMode ? (
-              <div role="group" aria-label="최고·최저를 볼 선" data-cmp-legend
+              <div role="group" aria-label="고점·저점을 볼 선" data-cmp-legend
                 style={{ position: 'absolute', left: 6, top: priceTop - 2, display: 'flex', alignItems: 'center', columnGap: 4, rowGap: 1, fontSize: 11, maxWidth: plotW - 12, flexWrap: 'wrap', textAlign: 'left' }}>
                 {[{ key: '', si: -1, color: C.text, dash: false, label: retShortName('c', code, name), val: candles[cmpAt] ? (isPct ? sPct(mePct(candles[cmpAt].c)) || '-' : px(candles[cmpAt].c)) : '-' },
                   ...cmpLive.map((it, si) => ({ key: it.key, si, color: it.color, dash: it.dash, label: it.short, val: isPct ? sPct(pctFrom(cmpVals[si][cmpAt], g.bs[si])) || '-' : cmpFmt(it, cmpVals[si][cmpAt]) }))].map((o) => {
