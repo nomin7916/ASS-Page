@@ -688,8 +688,8 @@ if (M) {
   ok('#WL5 휴대폰 지우기는 두 번(삭제 확인 칸) · 입력 칸 글자 16px(아이폰 확대 막기)',
     /onClick=\{\(\) => setRmConfirmId\(s\.id\)\}/.test(row) && /onClick=\{\(\) => \{ removeStock\(s\.id\); setRmConfirmId\(null\); \}\}/.test(row)
     && /const sidebarInput = `[^`]*\$\{compact \? 'py-2 text-base'/.test(wl) && /\$\{compact \? 'py-2 text-base' : 'py-1\.5 text-xs'\}/.test(wl));
-  ok('#WL6 휴대폰 머리 한 줄 = 종목 수 · 기간 · 등락율 정렬(cycleSort) · 분배금(toggleDiv) · 안내 문구 없음',
-    /\{activeStocks\.length >= 1 && \(compact \? \([\s\S]{0,400}?\{sortedStocks\.length\}종목 · \{periodShort\}[\s\S]{0,300}?onClick=\{cycleSort\}[\s\S]{0,700}?onClick=\{toggleDiv\}/.test(wl)
+  ok('#WL6 휴대폰 머리 한 줄 = 종목 수 · 기간 · 선택(이동·복사) · 등락율 정렬(cycleSort) · 분배금(toggleDiv) · 안내 문구 없음',
+    /\{activeStocks\.length >= 1 && \(compact \? \([\s\S]{0,400}?\{sortedStocks\.length\}종목 · \{periodShort\}[\s\S]{0,200}?data-watch-select[\s\S]{0,700}?onClick=\{cycleSort\}[\s\S]{0,700}?onClick=\{toggleDiv\}/.test(wl)
     && /\{isHoldGroup \? \(!compact && \(/.test(wl) && /isAutoGroup \? \(!compact && \(/.test(wl));
 }
 {

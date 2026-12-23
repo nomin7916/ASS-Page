@@ -1132,9 +1132,9 @@ ok('#G31 관심종목 경로는 stockHistoryMap 을 건드리지 않는다',
     /updateGroups\(\(prev\) => clearWatchHighlights\(prev, gid\)\)/.test(P));
   // ⚠️ 읽기 전용(관리자 열람·창 연결 끊김)에서는 누를 수 없고, 이미 칠한 색은 보인다.
   // 보유종목(가상) 줄도 표시만 — 칠할 저장 행이 없다(updateGroups는 저장된 그룹만 본다).
-  const strip = (() => { const i = P.indexOf('{readOnly || s.virtual ? ('); const j = P.indexOf('data-watch-row', i); return i < 0 || j < 0 ? '' : P.slice(i, j); })();
-  ok('#G67 읽기 전용·보유종목 줄이면 띠는 표시만(클릭 없음), 아니면 toggleHighlight(s.id)',
-    /\{readOnly \|\| s\.virtual \? \(\s*hl && <span className="absolute left-0 top-0 bottom-0 w-2\.5" style=\{\{ backgroundColor: hl\.hex \}\} \/>/.test(strip)
+  const strip = (() => { const i = P.indexOf('{readOnly || s.virtual || sel ? ('); const j = P.indexOf('data-watch-row', i); return i < 0 || j < 0 ? '' : P.slice(i, j); })();
+  ok('#G67 읽기 전용·보유종목 줄·종목을 고르는 중이면 띠는 표시만(클릭 없음), 아니면 toggleHighlight(s.id)',
+    /\{readOnly \|\| s\.virtual \|\| sel \? \(\s*hl && <span className="absolute left-0 top-0 bottom-0 w-2\.5" style=\{\{ backgroundColor: hl\.hex \}\} \/>/.test(strip)
     && /onClick=\{\(\) => toggleHighlight\(s\.id\)\}/.test(strip));
   ok('#G68 칠한 행은 행 전체를 그 색으로(정렬을 바꿔도 눈이 따라간다)',
     /const hl = watchHighlightOf\(s\.highlight\);/.test(P)

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { X, Star, Plus, Pencil, Trash2, Check, RefreshCw, Clock, GripVertical, PanelLeft, PanelLeftClose, ExternalLink, Calendar, ChevronLeft, ChevronRight, ChevronDown, Search, Wallet } from 'lucide-react';
+import { X, Star, Plus, Pencil, Trash2, Check, RefreshCw, Clock, GripVertical, PanelLeft, PanelLeftClose, ExternalLink, Calendar, ChevronLeft, ChevronRight, ChevronDown, Search, Wallet, Camera, Undo2 } from 'lucide-react';
 import CustomDatePicker from './CustomDatePicker';
 import { generateId, formatNumber, formatChangeRate } from '../utils';
 import { detectMarket, fetchWatchQuote, fetchWatchDaily, fetchWatchIntraday, fetchWatchDividend, fmtWatchPrice } from '../watchlistQuote';
@@ -11,7 +11,10 @@ import {
 } from '../watchlistChart';
 import { MARK_COLOR } from './TradeMarks';
 import StockSuggest from './StockSuggest';
-import { WATCH_RECENT_ID, WATCH_HOLD_ID, isAutoWatchGroup, manualWatchGroupIds, reorderManualWatchGroups, WATCH_CUSTOM_PERIOD, DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize, resizeWatchRect, watchSizeAfterResize, watchHighlightOf, nextWatchHighlight, toggleWatchHighlight, clearWatchHighlights } from '../watchlistGroups';
+import CodeSuggestList from './CodeSuggestList';
+import { useWatchPhoto, WatchPhotoButton, WatchBand } from './WatchPhotoAdd';
+import WatchGroupPicker from './WatchGroupPicker';
+import { WATCH_RECENT_ID, WATCH_HOLD_ID, isAutoWatchGroup, manualWatchGroupIds, reorderManualWatchGroups, WATCH_CUSTOM_PERIOD, DEFAULT_WATCH_VIEW, normalizeWatchView, sameWatchView, normalizeWatchSize, sameWatchSize, resizeWatchRect, watchSizeAfterResize, planWatchAdd, applyWatchPlans, undoWatchPlans, watchHighlightOf, nextWatchHighlight, toggleWatchHighlight, clearWatchHighlights } from '../watchlistGroups';
 
 // FloatingCalculator와 동일 규칙의 비차단·이동 가능 플로팅 패널.
 // - 단일 position:fixed div (백드롭/오버레이 없음 → 아래 앱 클릭·스크롤 통과)
@@ -68,6 +71,12 @@ const fmtPrice = fmtWatchPrice;
 const fmtDivAmount = (market, v) => (market === 'us'
   ? '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
   : formatNumber(v));
+// 고르기 동그라미(이동·복사할 종목)
+const PickDot = ({ on, size }) => (
+  <span aria-hidden="true" className={`shrink-0 inline-flex items-center justify-center rounded-full border transition-colors ${on ? 'bg-amber-400 border-amber-400 text-gray-900' : 'border-gray-500 text-transparent'}`} style={{ width: size, height: size }}>
+    <Check size={Math.round(size * 0.65)} strokeWidth={3} />
+  </span>
+);
 const fmtDivRate = (r) => (r != null && Number.isFinite(r) ? `${r.toFixed(2)}%` : '-');
 // '1일' 기준가(전일 종가)는 등락률에서 역산한 **실수**라 그대로 두면 국내 종목이 '11,249.061'처럼 찍힌다
 // (formatNumber = Intl 기본 소수 3자리). 시장의 표시 정밀도로 먼저 맞춘다 — 국내는 호가가 정수다.
@@ -213,6 +222,11 @@ export default function WatchlistPopup({
   useEffect(() => { if (compact) setSidebarOpen(false); }, [compact]);
   // 휴대폰 화면의 종목 지우기 — 두 번 눌러야(첫 번 = 「삭제」 확인 칸). PC는 행 hover로 지우기 단추가 보인다.
   const [rmConfirmId, setRmConfirmId] = useState(null);
+  // 창 맨 아래 띠(사진으로 넣기 · 이동·복사의 결과와 되돌리기) — { tone, title, sub, plans, goId, addId, nameId, picks, prevId }
+  const [band, setBand] = useState(null);
+  const [bandName, setBandName] = useState(null);             // 새 그룹 이름 고치는 중(null = 아님)
+  const [sel, setSel] = useState(null);                       // 여러 개 고르기(null = 아님 · Set = 고른 종목 id)
+  const [picker, setPicker] = useState(null);                 // 그룹 고르기 판 — 'move' | 'copy' | null
   const [gDragId, setGDragId] = useState(null);               // 순서 드래그 중인 그룹 id
   const [gDragOverIndex, setGDragOverIndex] = useState(null); // 삽입 슬롯(**수동 그룹 기준** 0..N)
   const sidebarListRef = useRef(null);                        // 그룹 목록 컨테이너(행 geometry 측정)
@@ -591,6 +605,10 @@ export default function WatchlistPopup({
     if (open && !activeGroupId && shownGroups.length) setActiveGroupId(shownGroups[0].id);
   }, [open, shownGroups.length, activeGroupId]);
 
+  // 그룹을 바꾸거나 창을 닫으면 고르기는 끝난다(보이지 않는 종목이 골라진 채 남지 않게)
+  useEffect(() => { setSel(null); setPicker(null); }, [open, activeGroup?.id]);
+  useEffect(() => { if (!open) { setBand(null); setBandName(null); } }, [open]);
+
   // ───────── 그룹 CRUD ─────────
   const addGroup = () => {
     const name = newName.trim();
@@ -640,6 +658,99 @@ export default function WatchlistPopup({
     if (!activeGroup) return;
     updateGroups((prev) => (Array.isArray(prev) ? prev : []).map((g) =>
       (g.id === activeGroup.id ? { ...g, stocks: (g.stocks || []).filter((s) => s.id !== stockId) } : g)));
+  };
+  // ───────── 여러 종목 한꺼번에 — 사진으로 넣기 · 이동 · 복사(사용자 요청 2026-12-23) ─────────
+  // ⚠️ 셈은 watchlistGroups의 planWatchAdd → applyWatchPlans / undoWatchPlans 하나뿐이다(여기서 배열을 따로 만지지 말 것).
+  const groupsRef = useRef(list);
+  groupsRef.current = list;
+  const activeIdRef = useRef(null);
+  activeIdRef.current = activeGroup?.id || null;
+  const planOpts = { maxStocks: MAX_STOCKS, maxGroups: MAX_GROUPS, newId: generateId };
+  const loadRows = (stocks) => stocks.forEach((s) => {
+    loadQuote(s);
+    loadDaily(s, period === CUSTOM ? customStart : '');
+    if (period === '1일') loadIntraday(s);
+    if (showDiv) loadDividend(s);
+  });
+  // 계획을 쓰고 그 그룹을 보여 준다(보고 있는 그룹이면 새 줄만 조회 — 다른 그룹은 전환 effect가 조회한다)
+  const commitPlans = (plans, goId) => {
+    updateGroups((prev) => applyWatchPlans(prev, plans));
+    if (goId && goId !== activeIdRef.current) setActiveGroupId(goId);
+    else loadRows(plans.filter((p) => p.toId === activeIdRef.current).flatMap((p) => p.add));
+  };
+  const undoBand = () => {
+    const b = band;
+    if (!b || !b.plans) return;
+    updateGroups((prev) => undoWatchPlans(prev, b.plans));
+    if (b.prevId && b.prevId !== activeIdRef.current) setActiveGroupId(b.prevId);
+    setBand(null); setBandName(null);
+  };
+  const photo = useWatchPhoto({
+    onStart: () => { setBand(null); setBandName(null); setSel(null); },
+    onError: (msg) => setBand({ tone: 'err', title: msg }),
+    onSets: (sets, target) => {
+      if (readOnly) { setBand({ tone: 'err', title: '지금은 저장할 수 없습니다' }); return; }
+      const d = new Date();
+      let arr = groupsRef.current;
+      const plans = [], picks = [];
+      for (const set of sets) {
+        const p = planWatchAdd(arr, {
+          ...planOpts, now: Date.now(), toId: target?.groupId || null,
+          toName: set.title || `사진 ${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
+          stocks: set.stocks.filter((x) => x.st === 'ok'),
+        });
+        plans.push(p);
+        if (!p.full) set.stocks.filter((x) => x.st !== 'ok').forEach((x) => picks.push({ key: `${p.toId}:${x.photo || x.code}`, name: x.photo || x.code, toId: p.toId, toName: p.toName, made: p.made }));
+        arr = applyWatchPlans(arr, [p]);
+      }
+      const ok = plans.filter((p) => !p.full);
+      if (!ok.length) { setBand({ tone: 'err', title: `그룹은 ${MAX_GROUPS}개까지입니다` }); return; }
+      const sum = (k) => plans.reduce((a, p) => a + p[k], 0);
+      const added = ok.reduce((a, p) => a + p.add.length, 0);
+      const seen = sets.reduce((a, x) => a + x.stocks.length, 0), total = sets.reduce((a, x) => a + (x.total || 0), 0);
+      const one = ok.length === 1 ? ok[0] : null;
+      const prevId = activeIdRef.current;
+      commitPlans(ok, (ok.find((p) => p.add.length || !p.made) || {}).toId || null);
+      setBand({
+        tone: 'ok', plans: ok, prevId, picks, addId: one ? one.toId : null, nameId: one && one.made ? one.toId : null,
+        title: one ? one.toName : `그룹 ${ok.length}개`,
+        sub: [one && one.made ? '새 그룹' : null, `${added}종목 추가`, sum('dup') ? `이미 있음 ${sum('dup')}` : null, sum('over') ? `${MAX_STOCKS}종목 넘음 ${sum('over')}` : null,
+          total > seen ? `사진 ${seen} / 전체 ${total}` : null].filter(Boolean).join(' · '),
+      });
+    },
+  });
+  // 「골라 주세요」에서 고른 종목 — 같은 되돌리기에 묶는다
+  const pickPhotoStock = (item, hit) => {
+    const p = planWatchAdd(groupsRef.current, { ...planOpts, now: Date.now(), toId: item.toId, toName: item.toName, stocks: hit ? [{ code: String(hit.code).toUpperCase(), market: 'kr', name: hit.name || item.name }] : [] });
+    if (hit && !p.full) commitPlans([p], p.made ? p.toId : null);
+    setBand((b) => (b ? { ...b, ...(p.made && b.addId ? { addId: p.toId, nameId: p.toId } : {}), picks: b.picks.filter((x) => x.key !== item.key), plans: hit && p.add.length ? [...b.plans, { ...p, made: p.made || item.made }] : b.plans } : b));
+  };
+  const saveBandName = () => {
+    const n = (bandName || '').trim().slice(0, 20), id = band?.nameId;
+    if (n && id) {
+      updateGroups((prev) => (Array.isArray(prev) ? prev : []).map((g) => (g.id === id ? { ...g, name: n } : g)));
+      setBand((b) => (b ? { ...b, title: n } : b));
+    }
+    setBandName(null);
+  };
+  const toggleSel = (id) => setSel((p) => { const n = new Set(p || []); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  // 고른 종목을 다른 그룹으로 — move면 원래 그룹에서 뺀다. 자동 그룹(보유종목·최근조회)에서는 복사만.
+  const sendSel = (mode, to) => {
+    const from = activeGroup;
+    const stocks = sortedStocks.filter((x) => sel?.has(x.id)).map((x) => ({ ...x, name: quotes[x.code]?.name || x.name || '' }));
+    setPicker(null);
+    if (!from || !stocks.length) return;
+    const p = planWatchAdd(groupsRef.current, { ...planOpts, now: Date.now(), toId: to.id || null, toName: to.name, fromId: mode === 'move' ? from.id : null, stocks });
+    if (p.full) { setBand({ tone: 'err', title: `그룹은 ${MAX_GROUPS}개까지입니다` }); return; }
+    if (p.toId === from.id) { setBand({ tone: 'err', title: `이미 ${p.toName}에 있습니다` }); return; }
+    commitPlans([p], null);
+    setSel(null);
+    const n = mode === 'move' ? p.back.length : p.add.length;
+    setBand({
+      tone: 'ok', plans: [p], prevId: null, picks: [], goId: p.toId,
+      title: `${n}종목 → ${p.toName} ${mode === 'move' ? '이동' : '복사'}`,
+      sub: [p.made ? '새 그룹' : null, p.dup ? `이미 있음 ${p.dup}` : null, p.over ? `${MAX_STOCKS}종목 넘음 ${p.over}` : null].filter(Boolean).join(' · '),
+    });
   };
   // 조회 실패 행의 시장 수동 보정 → 재조회
   const setStockMarket = (stock, market) => {
@@ -919,7 +1030,7 @@ export default function WatchlistPopup({
   // ───────── 순서 드래그 (원래순서 모드 + 수동 그룹 전용) ─────────
   // 정렬 중(sortDir≠null)이거나 '최근조회' 자동 그룹에선 비활성 — 보이는 순서=저장 순서일 때만 이동 허용.
   const isAutoGroup = isAutoGroupOf(activeGroup);
-  const canReorder = !readOnly && !!activeGroup && !isAutoGroup && sortDir === null && activeStocks.length >= 2;
+  const canReorder = !readOnly && !!activeGroup && !isAutoGroup && sortDir === null && activeStocks.length >= 2 && !sel;
   // 포인터 Y로 삽입 슬롯(0..N) 계산 — 리스트는 드래그 중 재배열하지 않아 geometry가 안정적(깜빡임 없음).
   const computeDropIndex = (clientY) => {
     const rows = listRef.current?.querySelectorAll('[data-watch-row]');
@@ -1020,6 +1131,58 @@ export default function WatchlistPopup({
   const panelLeft = liveRect ? liveRect.x : pos.x;
   const panelTop = liveRect ? liveRect.y : pos.y;
 
+  // 창 맨 아래 띠 — 읽는 중 > 고르는 중 > 결과(되돌리기)·오류 순으로 하나만
+  const allSel = !!sel && sortedStocks.length > 0 && sortedStocks.every((s) => sel.has(s.id));
+  const bandBtn = compact ? 'h-10 px-3.5 text-[14px]' : 'h-7 px-3 text-xs';
+  const bandEl = photo.busy ? (
+    <WatchBand compact={compact} busy={photo.busy} title={photo.busy.n > 1 ? `읽는 중… ${photo.busy.i} / ${photo.busy.n}` : '읽는 중…'} />
+  ) : sel ? (
+    <div data-watch-selbar className={`shrink-0 flex items-center gap-2 border-t border-gray-700/60 bg-gray-900 ${compact ? 'px-3 pt-2.5' : 'px-3 py-2'}`} style={compact ? { paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' } : undefined}>
+      <button type="button" onClick={() => setSel(allSel ? new Set() : new Set(sortedStocks.map((s) => s.id)))} aria-pressed={allSel} className="shrink-0 inline-flex items-center gap-1.5 text-gray-300">
+        <PickDot on={allSel} size={compact ? 20 : 16} /><span className={compact ? 'text-[14px]' : 'text-xs'}>전체</span>
+      </button>
+      <span className={`flex-1 min-w-0 truncate tabular-nums ${compact ? 'text-[14px]' : 'text-xs'} ${sel.size ? 'text-amber-300 font-semibold' : 'text-gray-500'}`}>{sel.size}개</span>
+      {!isAutoGroup && (
+        <button type="button" disabled={!sel.size} onClick={() => setPicker('move')} className={`shrink-0 rounded-lg font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300 disabled:opacity-40 transition-colors ${bandBtn}`}>이동</button>
+      )}
+      <button type="button" disabled={!sel.size} onClick={() => setPicker('copy')} className={`shrink-0 rounded-lg font-semibold border border-gray-600 text-gray-200 disabled:opacity-40 transition-colors ${bandBtn}`}>복사</button>
+      <button type="button" onClick={() => setSel(null)} title="고르기 끝" aria-label="고르기 끝" className={`shrink-0 text-gray-500 hover:text-white ${compact ? 'p-2 -mr-1' : 'p-1'}`}><X size={compact ? 18 : 13} /></button>
+    </div>
+  ) : band ? (
+    <WatchBand
+      compact={compact} tone={band.tone} title={band.title} sub={band.sub} onClose={() => { setBand(null); setBandName(null); }}
+      actions={band.tone !== 'ok' || readOnly ? [] : [
+        band.nameId && bandName === null && { key: 'name', title: '그룹 이름 고치기', icon: <Pencil size={compact ? 15 : 12} />, onClick: () => setBandName(band.title) },
+        band.addId && { key: 'photo', title: `사진으로 ${band.title}에 더 넣기`, icon: <Camera size={compact ? 16 : 13} />, onClick: () => photo.pick({ groupId: band.addId }) },
+        band.goId && band.goId !== activeGroup?.id && { key: 'go', label: '보기', title: '그 그룹 보기', onClick: () => setActiveGroupId(band.goId) },
+        { key: 'undo', title: '되돌리기', icon: <><Undo2 size={compact ? 15 : 12} className="mr-1" />되돌리기</>, onClick: undoBand },
+      ].filter(Boolean)}
+    >
+      {bandName !== null && (
+        <div className="mt-2 flex items-center gap-1.5">
+          <input autoFocus value={bandName} maxLength={20} aria-label="그룹 이름" onChange={(e) => setBandName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !(e.nativeEvent && e.nativeEvent.isComposing)) saveBandName(); else if (e.key === 'Escape') { e.stopPropagation(); setBandName(null); } }}
+            className={sidebarInput} />
+          <button type="button" onClick={saveBandName} className={`shrink-0 rounded-lg font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300 ${bandBtn}`}>확인</button>
+        </div>
+      )}
+      {band.picks?.length > 0 && !readOnly && (
+        <div className="mt-2 max-h-[34vh] overflow-y-auto flex flex-col gap-2.5" style={{ touchAction: 'auto' }}>
+          <div className="text-[12px] font-semibold text-amber-300">골라 주세요 {band.picks.length}</div>
+          {band.picks.map((x) => (
+            <div key={x.key}>
+              <div className="flex items-center justify-between gap-2 mb-1 text-[13px] text-gray-200">
+                <span className="min-w-0 truncate">{x.name}</span>
+                <button type="button" onClick={() => pickPhotoStock(x, null)} className="shrink-0 px-2 py-1 text-[12px] text-gray-500 hover:text-white">넣지 않음</button>
+              </div>
+              <CodeSuggestList name={x.name} onPick={(hit) => pickPhotoStock(x, hit)} />
+            </div>
+          ))}
+        </div>
+      )}
+    </WatchBand>
+  ) : null;
+
   const panel = (
     <div
       ref={rootRef}
@@ -1115,11 +1278,15 @@ export default function WatchlistPopup({
               data-watch-all
               onClick={() => { setGroupQuery(''); setGroupSheet(true); }}
               aria-haspopup="dialog"
-              className="shrink-0 mr-3 h-8 pl-3.5 pr-2.5 rounded-full border border-amber-700 bg-amber-950/60 text-amber-300 text-[13px] font-semibold flex items-center gap-0.5"
+              className="shrink-0 h-8 pl-3.5 pr-2.5 rounded-full border border-amber-700 bg-amber-950/60 text-amber-300 text-[13px] font-semibold flex items-center gap-0.5"
             >
               전체 {shownGroups.length}
               <ChevronDown size={14} />
             </button>
+            {!readOnly && (
+              <WatchPhotoButton onClick={() => photo.pick(null)} busy={photo.busy} title="사진 속 그룹 넣기" className="w-9 h-8 rounded-full border-gray-700 text-gray-300" size={17} />
+            )}
+            <span className="w-1.5 shrink-0" />
           </div>
         );
       })()}
@@ -1305,14 +1472,16 @@ export default function WatchlistPopup({
             />
           </div>
         ) : (
-          <div className="px-1.5 py-0.5">
+          <div className="px-1.5 py-0.5 flex items-stretch gap-1">
             <button
               onClick={() => setCreating(true)}
               title="관심 그룹 추가"
-              className="w-full flex items-center justify-center gap-0.5 rounded px-2 py-1 text-xs bg-gray-800/60 border border-dashed border-gray-600 text-gray-400 hover:text-amber-300 hover:border-amber-500/50 transition-colors"
+              className={`flex-1 min-w-0 flex items-center justify-center gap-0.5 rounded px-2 ${compact ? 'py-2.5 text-sm' : 'py-1 text-xs'} bg-gray-800/60 border border-dashed border-gray-600 text-gray-400 hover:text-amber-300 hover:border-amber-500/50 transition-colors`}
             >
               <Plus size={12} /> 그룹
             </button>
+            <WatchPhotoButton onClick={() => { photo.pick(null); if (compact) setSidebarOpen(false); }} busy={photo.busy} title="사진 속 그룹 넣기"
+              className={`${compact ? 'w-12' : 'w-8'} rounded border-dashed border-gray-600 bg-gray-800/60 text-gray-400 hover:text-amber-300 hover:border-amber-500/50`} size={compact ? 17 : 13} />
           </div>
         ))}
           </div>
@@ -1339,12 +1508,16 @@ export default function WatchlistPopup({
             </p>
             {/* ⚠️ 이름 입력창은 사이드바 안에 있다 — 접힌 상태로 두면 눌러도 아무 일도 안 일어난 것처럼 보인다 */}
             {!readOnly && (
-            <button
-              onClick={() => { setSidebarOpen(true); setCreating(true); }}
-              className="mt-1 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition-colors"
-            >
-              <Plus size={13} /> 그룹 추가
-            </button>
+            <span className="mt-1 inline-flex items-center gap-1.5">
+              <button
+                onClick={() => { setSidebarOpen(true); setCreating(true); }}
+                className={`inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition-colors ${compact ? 'h-10 px-4 text-sm' : 'px-3 py-1.5 text-xs'}`}
+              >
+                <Plus size={13} /> 그룹 추가
+              </button>
+              <WatchPhotoButton onClick={() => photo.pick(null)} busy={photo.busy} title="사진 속 그룹 넣기"
+                className={`rounded-full border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 ${compact ? 'h-10 w-12' : 'h-[30px] w-10'}`} size={compact ? 18 : 15} />
+            </span>
             )}
           </div>
         ) : activeGroup ? (
@@ -1385,6 +1558,8 @@ export default function WatchlistPopup({
                 >
                   추가
                 </button>
+                <WatchPhotoButton onClick={() => photo.pick({ groupId: activeGroup.id })} busy={photo.busy} title={`사진으로 ${activeGroup.name}에 넣기`}
+                  className={`self-stretch rounded border-gray-700 bg-gray-900 text-gray-300 hover:text-amber-300 hover:border-amber-500/50 ${compact ? 'w-11' : 'w-8'}`} size={compact ? 18 : 14} />
               </div>
             )}
 
@@ -1498,7 +1673,13 @@ export default function WatchlistPopup({
 
             {/* 종목 리스트 */}
             {activeStocks.length === 0 ? (
-              <div className="text-center text-gray-600 text-xs py-8">코드를 입력해 종목을 추가하세요.</div>
+              <div className="flex flex-col items-center gap-3 text-center text-gray-600 text-xs py-8">
+                코드를 입력해 종목을 추가하세요.
+                {!readOnly && !isAutoGroup && (
+                  <WatchPhotoButton onClick={() => photo.pick({ groupId: activeGroup.id })} busy={photo.busy} title={`사진으로 ${activeGroup.name}에 넣기`}
+                    className="w-20 h-16 rounded-xl border-dashed border-gray-600 text-gray-400 hover:text-amber-300 hover:border-amber-500/50" size={26} />
+                )}
+              </div>
             ) : (
               <div className={`flex flex-col ${dragId != null ? 'select-none' : ''}`} ref={listRef}>
                 {/* 열 헤더 — 등락율 클릭 = 정렬 토글(2개 이상일 때 의미), 분배 = 분배금 열 펼치기/접기.
@@ -1506,11 +1687,17 @@ export default function WatchlistPopup({
                 {activeStocks.length >= 1 && (compact ? (
                   // 휴대폰 = 칸 머리 대신 한 줄(종목 수 · 기간 · 등락율 정렬 · 분배금 펼치기) — 같은 cycleSort·toggleDiv
                   <div className="flex items-center gap-1.5 pl-1 pr-0.5 pb-1.5 border-b border-gray-800 text-[12px] text-gray-400 select-none">
-                    <span className="min-w-0 truncate">{sortedStocks.length}종목 · {periodShort}</span>
+                    <span className="flex-1 min-w-0 truncate">{sortedStocks.length}종목 · {periodShort}</span>
+                    {!readOnly && (
+                      <button data-watch-select onClick={() => { setRmConfirmId(null); setSel(sel ? null : new Set()); }} aria-pressed={!!sel} title="여러 종목 고르기 — 이동·복사"
+                        className={`shrink-0 h-8 px-3 rounded-full border transition-colors ${sel ? 'border-amber-500/50 text-amber-300 bg-amber-500/10' : 'border-gray-700 text-gray-300'}`}>
+                        선택
+                      </button>
+                    )}
                     <button
                       onClick={cycleSort}
                       title={`${periodLabel} 등락율 정렬 — 누를 때마다 높은순/낮은순/원래순서`}
-                      className={`ml-auto shrink-0 h-8 px-3 rounded-full border transition-colors ${sortDir ? 'border-amber-500/50 text-amber-300 bg-amber-500/10' : 'border-gray-700 text-gray-300'}`}
+                      className={`shrink-0 h-8 px-3 rounded-full border transition-colors ${sortDir ? 'border-amber-500/50 text-amber-300 bg-amber-500/10' : 'border-gray-700 text-gray-300'}`}
                     >
                       {sortDir === 'desc' ? '등락율 ↓' : sortDir === 'asc' ? '등락율 ↑' : '등락율순'}
                     </button>
@@ -1525,8 +1712,17 @@ export default function WatchlistPopup({
                 ) : (
                   <div className="flex items-center gap-2 pl-3 pr-1 py-1 border-b border-gray-700/60 text-[10px] text-gray-500 select-none">
                     {canReorder && <span className="w-4 shrink-0" />}
+                    {sel && <span className="w-4 shrink-0" />}
                     <span className="w-1.5 shrink-0" />
-                    <span className="flex-1">종목</span>
+                    <span className="flex-1 flex items-center gap-2">
+                      종목
+                      {!readOnly && (
+                        <button data-watch-select onClick={() => setSel(sel ? null : new Set())} aria-pressed={!!sel} title="여러 종목 고르기 — 다른 그룹으로 이동·복사"
+                          className={`rounded border px-1.5 py-0.5 leading-none transition-colors ${sel ? 'border-amber-500/50 text-amber-300 bg-amber-500/10' : 'border-gray-700 text-gray-400 hover:text-amber-300'}`}>
+                          선택
+                        </button>
+                      )}
+                    </span>
                     <span className="w-14 shrink-0" />
                     {/* ⚠️ 헤더·행 모두 w-16 shrink-0 — 헤더만 2줄이 되면 min-content가 달라져 좁은 화면에서
                         축소 폭이 행과 갈리고 열이 어긋난다. 폭을 바꿀 땐 행의 등락율 셀도 같이 바꿀 것. */}
@@ -1590,9 +1786,14 @@ export default function WatchlistPopup({
                       // 칠한 종목은 행 전체(조회 실패 줄 포함)를 그 색으로 옅게 — 정렬을 바꿔도 눈이 따라간다.
                       style={hl ? { backgroundColor: `${hl.hex}24` } : undefined}
                     >
+                      {/* 고르는 중 = 줄 전체가 켜고 끄는 단추(줄 안의 다른 단추는 그동안 쉰다) */}
+                      {sel && (
+                        <button type="button" data-watch-pick onClick={() => toggleSel(s.id)} aria-pressed={sel.has(s.id)} aria-label={q?.name || s.name || s.code}
+                          className={`absolute inset-0 z-10 transition-colors ${sel.has(s.id) ? 'bg-amber-400/10' : ''}`} />
+                      )}
                       {/* 하이라이트 띠 = 행 왼쪽 끝. 누르면 칠하고 다시 누르면 지운다(칠할 때마다 다른 색).
                           ⚠️ 행 안의 다른 칸(그립·등락율·현재가)과 겹치지 않게 왼쪽 여백(pl-3) 안에만 둔다. */}
-                      {readOnly || s.virtual ? (
+                      {readOnly || s.virtual || sel ? (
                         hl && <span className="absolute left-0 top-0 bottom-0 w-2.5" style={{ backgroundColor: hl.hex }} />
                       ) : (
                         <button
@@ -1630,11 +1831,12 @@ export default function WatchlistPopup({
                               <GripVertical size={15} />
                             </button>
                           )}
+                          {sel && <PickDot on={sel.has(s.id)} size={20} />}
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls(st)}`} />
                           <button type="button" onClick={() => openChart(s, q)} className="flex-1 min-w-0 truncate text-left text-[15px] font-medium leading-snug text-gray-100" title={q?.name || s.name || s.code}>
                             {q?.name || s.name || s.code}
                           </button>
-                          {!readOnly && !s.virtual && (rmConfirmId === s.id ? (
+                          {!readOnly && !s.virtual && !sel && (rmConfirmId === s.id ? (
                             <span className="shrink-0 flex items-center gap-1">
                               <button onClick={() => { removeStock(s.id); setRmConfirmId(null); }} className="rounded px-2.5 py-1 text-[12px] bg-red-900/40 border border-red-600/50 text-red-200">삭제</button>
                               <button onClick={() => setRmConfirmId(null)} title="취소" aria-label="취소" className="p-1.5 text-gray-400"><X size={14} /></button>
@@ -1727,6 +1929,7 @@ export default function WatchlistPopup({
                             <GripVertical size={13} />
                           </button>
                         )}
+                        {sel && <PickDot on={sel.has(s.id)} size={16} />}
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls(st)}`} />
                         <div className="min-w-0 flex-1">
                           <div className="text-gray-100 text-[13px] font-medium truncate" title={q?.name || s.name || s.code}>
@@ -1849,6 +2052,15 @@ export default function WatchlistPopup({
         ) : null}
         </div>
       </div>
+      {photo.input}
+      {bandEl}
+      {picker && sel && (
+        <WatchGroupPicker
+          compact={compact} title={`${sel.size}종목 ${picker === 'move' ? '이동' : '복사'}`}
+          groups={list.filter((g) => g && !isAutoGroupOf(g) && g.id !== activeGroup?.id)} canAdd={manualIds.length < MAX_GROUPS}
+          onPick={(g) => sendSel(picker, g)} onNew={(name) => sendSel(picker, { name })} onClose={() => setPicker(null)}
+        />
+      )}
     </div>
   );
 

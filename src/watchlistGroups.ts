@@ -70,6 +70,115 @@ export function reorderManualWatchGroups(arr: any, id: any, to: any): any {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// 종목 여러 개를 그룹에 넣기 — 사진으로 넣기 · 다른 그룹으로 이동·복사가 함께 쓴다(사용자 요청 2026-12-23).
+// 계획(plan)에 새 id까지 다 정해 두고, 쓰기는 그 계획을 prev에 대입하기만 한다 — updater가 다른 기기에서 받은 최신 목록 위에서
+// 다시 돌아도 결과가 같고, 되돌리기는 이번에 넣고 뺀 것만 건드린다.
+
+const watchCodeKey = (c: any): string => String(c ?? '').trim().toLowerCase();
+// 그룹 이름 비교 — 띄어쓰기·가운뎃점·대소문자, 그리고 사진에서 헷갈려 읽히는 I·l·1 / O·0 은 같은 글자로 본다(「정유 에너지」 = 「정유·에너지」)
+const watchNameKey = (s: any): string => String(s ?? '').normalize('NFC').toLowerCase()
+  .replace(/[\s.,·・ㆍ/|&_()[\]{}'"~-]+/g, '').replace(/[il1]/g, 'i').replace(/[o0]/g, 'o');
+/** 같은 이름의 수동 그룹(글자가 똑같은 것이 먼저) — 없으면 null */
+export function findWatchGroupByName(arr: any, name: any): any {
+  const manual = (Array.isArray(arr) ? arr : []).filter((g: any) => g && !isAutoWatchGroup(g));
+  const raw = String(name ?? '').trim(), key = watchNameKey(raw);
+  if (!raw) return null;
+  return manual.find((g: any) => String(g.name ?? '').trim() === raw) || (key && manual.find((g: any) => watchNameKey(g.name) === key)) || null;
+}
+
+/** add = 넣을 종목(완성된 행) · back = 이동으로 원래 그룹에서 뺄 종목과 자리 · dup = 이미 있음 · over = 상한 밖(원래 그룹에 그대로) · full = 그룹을 더 못 만듦 */
+export interface WatchPlan {
+  toId: string; toName: string; made: boolean; now: number;
+  add: any[]; fromId: string | null; back: { stock: any; at: number }[];
+  dup: number; over: number; full: boolean;
+}
+export interface WatchPlanInput {
+  toId?: string | null;     // 넣을 그룹(없으면 toName — 같은 이름의 수동 그룹이 있으면 거기, 없으면 새 그룹)
+  toName?: string;
+  fromId?: string | null;   // 이동이면 원래 그룹(복사·사진은 비운다)
+  stocks: any[];            // { code, market, name, id?, highlight? }
+  maxStocks: number; maxGroups: number; newId: () => string; now: number;
+}
+
+export function planWatchAdd(arr: any, o: WatchPlanInput): WatchPlan {
+  const list: any[] = Array.isArray(arr) ? arr : [];
+  const manual = list.filter((g) => g && !isAutoWatchGroup(g));
+  const name = String(o.toName ?? '').trim().slice(0, 20);
+  const to = (o.toId && manual.find((g) => g.id === o.toId)) || findWatchGroupByName(manual, name);
+  const from = o.fromId ? list.find((g) => g?.id === o.fromId) || null : null;
+  const plan: WatchPlan = {
+    toId: to ? to.id : o.newId(), toName: to ? to.name : name, made: !to, now: o.now,
+    add: [], fromId: from ? from.id : null, back: [], dup: 0, over: 0, full: !to && (manual.length >= o.maxGroups || !name),
+  };
+  if (plan.full || (from && to && from.id === to.id)) return plan;
+  const have = new Set((to?.stocks || []).map((s: any) => watchCodeKey(s?.code)));
+  let size = (to?.stocks || []).length;
+  for (const s of Array.isArray(o.stocks) ? o.stocks : []) {
+    const key = watchCodeKey(s?.code);
+    if (!key) continue;
+    const at = from ? (from.stocks || []).findIndex((x: any) => x?.id === s.id) : -1;
+    if (from && at < 0) continue;                       // 그사이 지워진 종목
+    if (have.has(key)) plan.dup++;
+    else if (size >= o.maxStocks) { plan.over++; continue; }
+    else {
+      have.add(key); size++;
+      const hl = from && s.highlight ? { highlight: s.highlight } : {};
+      plan.add.push({ id: from ? s.id : o.newId(), code: s.code, market: s.market, name: s.name || '', addedAt: o.now, ...hl });
+    }
+    if (from) plan.back.push({ stock: from.stocks[at], at });
+  }
+  return plan;
+}
+
+const emptyPlan = (p: WatchPlan) => p.full || (!p.add.length && !p.back.length);
+
+/** 계획을 쓴다. 바뀔 것이 없으면 **같은 참조**(헛된 저장 방지). */
+export function applyWatchPlans(prev: any, plans: WatchPlan[]): any {
+  let out: any = Array.isArray(prev) ? prev : [];
+  for (const p of Array.isArray(plans) ? plans : []) {
+    if (!p || emptyPlan(p)) continue;
+    const gone = new Set(p.back.map((b) => b.stock.id));
+    if (p.fromId) out = out.map((g: any) => (g?.id === p.fromId ? { ...g, stocks: (g.stocks || []).filter((s: any) => !gone.has(s?.id)) } : g));
+    if (out.some((g: any) => g?.id === p.toId)) {
+      out = out.map((g: any) => {
+        if (g?.id !== p.toId || !p.add.length) return g;
+        const have = new Set((g.stocks || []).map((s: any) => watchCodeKey(s?.code)));
+        return { ...g, stocks: [...(g.stocks || []), ...p.add.filter((s) => !have.has(watchCodeKey(s.code)))] };
+      });
+    } else if (p.add.length) {
+      out = [...out, { id: p.toId, name: p.toName, stocks: p.add, createdAt: p.now }];
+    }
+  }
+  return out === prev ? prev : out;
+}
+
+/** 되돌리기 — 넣은 종목만 빼고, 뺀 종목은 원래 자리로. 새로 만든 그룹은 다른 종목이 없을 때만 지운다. */
+export function undoWatchPlans(prev: any, plans: WatchPlan[]): any {
+  let out: any = Array.isArray(prev) ? prev : [];
+  for (const p of (Array.isArray(plans) ? plans : []).slice().reverse()) {
+    if (!p || emptyPlan(p)) continue;
+    const ids = new Set(p.add.map((s) => s.id));
+    out = out.flatMap((g: any) => {
+      if (g?.id !== p.toId) return [g];
+      const rest = (g.stocks || []).filter((s: any) => !ids.has(s?.id));
+      return p.made && !rest.length ? [] : [{ ...g, stocks: rest }];
+    });
+    if (p.fromId) {
+      out = out.map((g: any) => {
+        if (g?.id !== p.fromId) return g;
+        const stocks = [...(g.stocks || [])];
+        for (const b of p.back.slice().sort((x, y) => x.at - y.at)) {
+          if (stocks.some((s: any) => s?.id === b.stock.id || watchCodeKey(s?.code) === watchCodeKey(b.stock.code))) continue;
+          stocks.splice(Math.min(b.at, stocks.length), 0, b.stock);
+        }
+        return { ...g, stocks };
+      });
+    }
+  }
+  return out;
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // 보기 상태(조회 기간 · 직접 선택 시작/종료일 · 등락율 정렬) — 사용자가 마지막으로 고른 상태를
 // `chartPrefs.watchlistView`에 저장해 팝업을 다시 열거나 앱을 새로고침해도 그대로 돌아오게 한다.
 // ⚠️ 저장값은 Drive·백업·별도 창 메시지로 들어오므로 **반드시 이 정규화를 통과**시킬 것 —

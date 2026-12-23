@@ -43,6 +43,7 @@
     "verify:ledger": "node scripts/verify-ledger.mjs",
     "verify:boot": "node scripts/verify-boot.mjs",
     "verify:watchlist": "node scripts/verify-watchlist.mjs",
+    "verify:watch-photo": "node scripts/verify-watch-photo.mjs",
     "verify:rebal-extra": "node scripts/verify-rebal-extra.mjs",
     "verify:rebal-preview": "node scripts/verify-rebal-preview.mjs",
     "verify:state-merge": "node scripts/verify-state-merge.mjs",
