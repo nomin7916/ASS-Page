@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronDown, ChevronRight, Camera, Plus, X, Check, RotateC
 import {
   divPortfolios, buildExpectedDivRows, buildActualDivRows, buildExtraActualDivRows,
   buildCompactExpectedDivRows, buildCompactActualDivRows, divTabTotals, compactDivSums,
-  divExpectedCellTax, refreshDivHistory,
+  divExpectedCellTax, refreshDivHistory, divPrincipalOf, divRateText,
 } from './DividendSummaryTable';
 import { taxCalcStocks, buildTaxStockRows, taxPrevQty, taxExpectedTotals, fmtTaxBase } from './KrEtfTaxMatrix';
 import { avgAdjPayloadOf } from '../krEtfTaxHelpers';
@@ -21,7 +21,7 @@ import { generateId } from '../utils';
 import { MASK, fmtWon, fmtUsd, fmtQty } from '../mobileView';
 import {
   DIV_TABS, DIV_TONE_LABEL, TAX_KIND_LABEL, divColors, taxAccountChips, divShowMonths, barHeights, pctOf,
-  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, parseAmountInput, amountText,
+  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, divStockRates, divPerYear, parseAmountInput, amountText,
   taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxGroupHold, taxGroupAvg, taxFormOf, taxFormOk, taxEventOf,
   taxEventsWith, taxEventsWithout, taxMonthYms, taxExFormOf, parseExInput, mdOf,
 } from '../mobileDividend';
@@ -191,6 +191,9 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const monthStocks = useMemo(
     () => divMonthStocks(expectedRows, actualRows, mi, (row, d) => divExpectedCellTax(row, d, rateOf(row.portfolioId), dividendTaxHistory, usdkrw)),
     [expectedRows, actualRows, mi, pfsAll, dividendTaxHistory, usdkrw]);
+  // 배당률의 분모 = 계좌 원금(PC 분배율 줄과 같은 divPrincipalOf)
+  const principal = useMemo(() => divPrincipalOf(pfs, usdkrw).totalPrincipal, [pfs, usdkrw]);
+  const perYearOf = (s) => divPerYear(((pfsAll.find(p => p.id === s.pid) || {}).dividendHistory || {})[s.code]);
   const actGroups = useMemo(() => divActualMonths(actualRows, extraRows, divShowMonths(viewYear, currentYear, curMi)), [actualRows, extraRows, viewYear, currentYear, curMi]);
   // 「전체」(계좌 여럿) = 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로, 계좌마다 그 달 예상·입금) · 누르면 그 계좌 화면(예상·입금·과표)
   // 계좌 줄 숫자 = 그 계좌의 행으로 PC 계좌 머리와 같은 divTabTotals(계좌 화면을 열었을 때와 같은 값)
@@ -371,8 +374,16 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const camBtn = { ...RESET, width: 54, height: 54, flex: 'none', borderRadius: 16, border: `1px solid ${C.line2}`, background: C.card, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.text };
 
   // 예상 줄 — 종목 하나 · 숫자 = PC 월 예상 분배금 칸(세전 · 과세 · 세후 — 해외는 $ 세전 · 세후 $ · 세후 원)
-  const stockRow = (s) => (
-    <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', borderTop: `1px solid ${C.line}` }}>
+  // 배당률(시안 A) — 이름표 월 % · 연 %
+  const ratePair = (label, r) => (
+    <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+      <span style={{ color: C.sub }}>{label} 월 </span><span style={{ fontWeight: 700 }}>{divRateText(r.mo, r.base)}</span>
+      <span style={{ color: C.sub }}> · 연 </span><span style={{ fontWeight: 700 }}>{divRateText(r.yr, r.base)}</span>
+    </span>
+  );
+  const stockRow = (s) => { const rate = divStockRates(s, principal, perYearOf(s)); return (
+    <div key={s.key} style={{ padding: '12px 20px', borderTop: `1px solid ${C.line}` }}>
+     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontSize: 15.5, fontWeight: 600, ...ELLIPSIS }}>{s.name}</span>
         <span style={{ fontSize: 13, color: C.sub, ...ELLIPSIS }}>
@@ -393,8 +404,15 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
         )}
         {!(s.amount > 0) && s.net != null && <span style={{ fontSize: 12.5, color: DC.paid }}>세후 {W(s.net)}</span>}
       </span>
+     </div>
+     {(rate.stock || rate.acct) && (
+       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '4px 12px', marginTop: 8 }}>
+         {rate.stock && ratePair(s.overseas ? '종목 세후' : '종목', rate.stock)}
+         {rate.acct && ratePair('계좌', rate.acct)}
+       </div>
+     )}
     </div>
-  );
+  ); };
 
   // 12달 막대(예상 세전 · 입금 > 확정 > 예상 색)
   const expBars = () => (
@@ -420,11 +438,18 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
             <span><span style={{ color: C.sub }}>과세 </span><span style={{ fontWeight: 600, color: DC.tax }}>{W(sums.expTax)}원</span></span>
           </div>
         )}
+        {principal > 0 && sums.expAnnual > 0 && (
+          <div style={{ display: 'flex', gap: '4px 16px', flexWrap: 'wrap', fontSize: 14.5 }}>
+            <span><span style={{ color: C.sub }}>계좌 배당률 연 </span><span style={{ fontWeight: 700 }}>{divRateText(sums.expAnnual, principal)}</span></span>
+            <span><span style={{ color: C.sub }}>월평균 </span><span style={{ fontWeight: 700 }}>{divRateText(sums.expAnnual / 12, principal)}</span></span>
+          </div>
+        )}
       </div>
       {expBars()}
       {sectionTitle(`${mi + 1}월`, (
         <span style={{ fontSize: 14 }}>
           <span style={{ fontWeight: 700 }}>{W(sums.expMonthly[mi] || 0)}원</span>
+          {principal > 0 && (sums.expMonthly[mi] || 0) > 0 && <span style={{ color: C.sub }}> · 월 <span style={{ color: C.text, fontWeight: 700 }}>{divRateText(sums.expMonthly[mi], principal)}</span></span>}
           {(sums.expMonthlyTax[mi] || 0) > 0 && <span style={{ color: C.sub }}> · 과세 <span style={{ color: DC.tax }}>{W(sums.expMonthlyTax[mi])}</span></span>}
         </span>
       ))}

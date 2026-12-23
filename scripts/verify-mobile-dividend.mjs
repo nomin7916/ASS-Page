@@ -70,6 +70,24 @@ if (M) {
     && M.divMonthStocks([{ ...exp[0], monthData: exp[0].monthData.map((d, i) => (i === 2 ? { ...d, srcCount: 2 } : d)) }], [], 2)[0].srcCount === 2);
   ok('#D3b 입금 줄 세전 = 세후 + 과세(PC 월 입금 칸 beforeTax) · 과세가 없으면 세전 없음',
     g[1].rows[0].gross === 1000 && M.divActualMonths([{ ...act[0], monthData: act[0].monthData.map((d, i) => (i === 2 ? { ...d, taxAmount: 0 } : d)) }], [], [2])[0].rows[0].gross === null);
+  // 「예상」 배당률(사용자 확정 2026-12-23 시안 A — 종목 대비 · 계좌 원금 대비, 월·연)
+  const ym = (from, n, step) => Object.fromEntries(Array.from({ length: n }, (_, i) => { const k = from + i * step; return [`${Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`, 100]; }));
+  const J25 = 2025 * 12;
+  ok('#D13 한 해 횟수 = 월배당 12 · 분기 4 · 반기 2 · 한 해 1 · 새로 상장한 월배당 12 · 기록 한 번·없음 12 · 월을 건너 11번이어도 12',
+    M.divPerYear(ym(J25, 24, 1)) === 12 && M.divPerYear(ym(J25, 8, 3)) === 4 && M.divPerYear(ym(J25, 4, 6)) === 2 && M.divPerYear(ym(J25, 2, 12)) === 1
+    && M.divPerYear(ym(J25, 3, 1)) === 12 && M.divPerYear(ym(J25, 3, 3)) === 4 && M.divPerYear(ym(J25, 1, 1)) === 12 && M.divPerYear(undefined) === 12
+    && M.divPerYear((({ '2025-11': _, ...r }) => r)(ym(J25, 14, 1))) === 12);
+  const rateOf = (s, base, n) => M.divStockRates(s, base, n);
+  const kr = rateOf({ overseas: false, amount: 354000, investKrw: 30600000, annual: 4248000, srcCount: 1 }, 100000000, 12);
+  ok('#D14 국내 = 세전 ÷ 그 종목에 넣은 돈(연 = 월 × 횟수) · 계좌 = 세전 ÷ 원금(연 = 그 종목의 그 해 합계)',
+    kr.stock.base === 30600000 && kr.stock.mo === 354000 && kr.stock.yr === 4248000 && kr.acct.base === 100000000 && kr.acct.mo === 354000 && kr.acct.yr === 4248000);
+  const us = rateOf({ overseas: true, amount: 426300, afterUsd: 249.9, investUsd: 35840, investKrw: 0, annual: 5115600, srcCount: 1 }, 58000000, 12);
+  ok('#D15 해외 종목 = 세후 $ ÷ 달러 투자금(PC 종목 분배율과 같은 기준) · 계좌는 원화 세전', us.stock.base === 35840 && us.stock.mo === 249.9 && us.stock.yr === 249.9 * 12 && us.acct.mo === 426300);
+  ok('#D16 한 달에 두 번 몫이 들어온 달은 한 번 몫으로 연을 잡는다', rateOf({ amount: 280000, investKrw: 29625000, annual: 1, srcCount: 2 }, 1, 12).stock.yr === 1680000);
+  const none = rateOf({ amount: 100, investKrw: 0, annual: 100, srcCount: 1 }, 0, 12), paidOnly = rateOf({ amount: 0, investKrw: 100, annual: 100 }, 100, 12);
+  ok('#D17 분모(넣은 돈·원금)가 없으면 그 칸 없음 · 예상 없이 입금만 한 줄은 없음(지어내지 않음)', none.stock === null && none.acct === null && paidOnly.stock === null && paidOnly.acct === null);
+  const rs = M.divMonthStocks([{ ...exp[0], annual: 1000, investKrw: 5000, investUsd: 0 }], [], 2)[0];
+  ok('#D18 종목 줄이 그 해 합계·넣은 돈을 PC 예상 행에서 그대로 가져온다', rs.annual === 1000 && rs.investKrw === 5000 && rs.investUsd === 0);
 }
 
 console.log('\n── 파트①b PC 예상 칸 과세·세후(DividendSummaryTable divExpectedCellTax — 원본 함수 그대로 실행) ──');
@@ -93,6 +111,16 @@ console.log('\n── 파트①b PC 예상 칸 과세·세후(DividendSummaryTab
     const o = f({ code: 'SCHD', isOverseas: true }, { amount: 140000, amountUsd: 100, qty: 10 }, 15, {}, 1400);
     ok('#C4 해외 = 세후 $ = 세전 $ × (1 − 세율) · 세후 원 = 세후 $ × 환율 · 과세 원은 없음(PC 칸에 없다)', o.afterUsd === 85 && o.after === 119000 && o.tax === null);
   }
+
+  // 분배율 분모·글 — PC 분배율 줄과 휴대폰 배당률이 같은 함수(사용자 확정 2026-12-23)
+  const pm = dst.match(/^export function divPrincipalOf\([\s\S]*?\n\}\n/m), tm = dst.match(/^export function divRateText\([\s\S]*?\n\}\n/m);
+  let P = null;
+  try { P = pm && tm ? new Function('cleanNum', `${pm[0].replace(/^export /, '')}\n${tm[0].replace(/^export /, '')}\nreturn { divPrincipalOf, divRateText };`)((v) => Number(String(v ?? '').replace(/,/g, '')) || 0) : null; } catch { P = null; }
+  ok('#C8 원금 = 국내 원 + 해외 $ × 환율 · 환율이 없으면 0(부풀린 값을 내지 않음)', !!P
+    && P.divPrincipalOf([{ accountType: 'pension', principal: '1,000' }, { accountType: 'overseas', principal: 10 }], 1400).totalPrincipal === 15000
+    && P.divPrincipalOf([{ accountType: 'pension', principal: 1000 }, { accountType: 'overseas', principal: 10 }], 0).totalPrincipal === 0
+    && P.divPrincipalOf([{ accountType: 'pension', principal: 1000 }], 0).totalPrincipal === 1000);
+  ok('#C9 분배율 글 = 소수 둘째 자리 % · 분모가 없으면 -', !!P && P.divRateText(693, 10000) === '6.93%' && P.divRateText(1, 0) === '-');
 
   // 분배금 공시 새로고침(PC ↻ · 휴대폰 ↻·열 때) — 원본 함수에 가짜 조회만 넣어 실행
   const rm = dst.match(/^export async function refreshDivHistory\([\s\S]*?\n\}\n/m);
@@ -237,6 +265,12 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     !/\* ?0\.154|\/ ?100\)|perShare \*/.test(md) && (md.match(/15\.4/g) || []).length === 1 && !/\* ?0\.154/.test(lib));
   ok('#W9 저장 = div 핸들러뿐(fetch·Drive·브라우저 저장소 0)',
     !/fetch\(|localStorage|sessionStorage|saveDriveFile|setPortfolios/.test(md) && /div\.onActual\(/.test(md) && /div\.onTaxEvents\(/.test(md) && /div\.onTaxEx\(/.test(md));
+  ok('#W19 「예상」 배당률 = PC 분배율과 같은 분모·글(divPrincipalOf · divRateText) · 휴대폰에서 원금·%를 따로 셈하지 않음 · 국내 분모 = bookCostOf',
+    /import \{[^}]*\bdivPrincipalOf, divRateText\b[^}]*\} from '\.\/DividendSummaryTable'/.test(md) && /import \{[^}]*\bdivStockRates, divPerYear\b[^}]*\} from '\.\.\/mobileDividend'/.test(md)
+    && /const principal = useMemo\(\(\) => divPrincipalOf\(pfs, usdkrw\)\.totalPrincipal/.test(md) && /divStockRates\(s, principal, perYearOf\(s\)\)/.test(md)
+    && !/toFixed\(2\)/.test(md) && !/toFixed\(2\)/.test(lib)
+    && /const \{ principalUsd, totalPrincipal \} = divPrincipalOf\(nonGoldPortfolios, usdkrw\);\n\s*const fmtRate = divRateText;/.test(dst)
+    && /import \{[^}]*\bbookCostOf\b[^}]*\} from '\.\.\/utils'/.test(dst) && /investKrw: isOverseas \? 0 : bookCostOf\(\[item\]\),/.test(dst));
   ok('#W10 지난 해는 보기만(넣기 단추 없음)', /const canEdit = !isPastYear;/.test(md) && /if \(!canEdit \|\| row\.extra \|\| !row\.cur\) return;/.test(md) && /\{canEdit && \(\s*<div style=\{\{ position: 'absolute', left: 0, right: 0, bottom: 0/.test(md));
   ok('#W11 사진 단추 = 카메라 기호 · 사진 맞추기 창(startPhoto)', /<Camera size=/.test(md) && !/ImagePlus/.test(md) && /onPhoto=\{\(pid\) => startPhoto\(pid\)\}/.test(mv));
   ok('#W12 금액 숨김 = 금액·수량 가림', /const W = \(n\) => \(hideAmounts \? MASK : fmtWon\(n\)\);/.test(md) && /const Q = \(n\) => \(hideAmounts \? '••••' : fmtQty\(n\)\);/.test(md));

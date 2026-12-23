@@ -103,6 +103,7 @@ export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: numbe
       tone: paid ? 'paid' : d.isActual ? 'sure' : 'plan',
       tax: ct.tax == null ? null : num(ct.tax), after: ct.after == null ? null : num(ct.after), afterUsd: num(ct.afterUsd),
       net: paid ? (r.isOverseas ? ad.afterTaxKrw : ad.amount) : null,
+      annual: num(r.annual), investKrw: num(r.investKrw), investUsd: num(r.investUsd),
     });
   }
   // 예상은 없는데 세후를 넣은 줄(삭제된 종목 · 예상 밖 입금)도 그 달에 보인다
@@ -117,6 +118,31 @@ export function divMonthStocks(expectedRows: any[], actualRows: any[], mi: numbe
     });
   }
   return out.sort((x, y) => (x.payMD || '99').localeCompare(y.payMD || '99') || num(y.amount) - num(x.amount));
+}
+
+// 한 해에 몇 번 주는 종목인가 — 배당락월 기록('YYYY-MM': 주당 금액)으로. 월배당 12 · 분기 4 · 반기 2.
+// 기록이 1년 넘으면 마지막 12달의 횟수(배당락이 월을 건너 11번이 되는 월배당은 12로), 짧으면 준 달 사이의 간격, 한 번뿐이면 월배당으로 본다.
+export function divPerYear(hist: any) {
+  const ms = Object.keys(hist || {}).filter(k => /^\d{4}-\d{2}$/.test(k) && num(hist[k]) > 0)
+    .map(k => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7))).sort((a, b) => a - b);
+  if (ms.length < 2) return 12;
+  const last = ms[ms.length - 1];
+  const span = last - ms[0];
+  const n = span >= 11 ? ms.filter(m => m > last - 12).length : Math.round((12 * (ms.length - 1)) / span);
+  return n >= 10 ? 12 : Math.max(1, n);
+}
+
+// 「예상」 종목 줄 배당률(사용자 확정 2026-12-23 시안 A · 기준 = 넣은 돈) — 나눌 금액과 분모만 고른다(% 글은 PC와 같은 divRateText).
+// 종목 = 그 달 분배금 ÷ 그 종목에 넣은 돈 · 연 = 그 달 × 한 해 횟수(월배당 ×12 — PC 종목 분배율의 연환산과 같음). 국내 세전 · 해외 세후 $(PC 종목 분배율과 같음).
+// 계좌 = 그 달 세전 ÷ 계좌 원금 · 연 = 그 종목의 그 해 합계 ÷ 계좌 원금(종목들을 더하면 위 「계좌 배당률 연」). 분모가 없으면 null.
+export function divStockRates(s: any, principal: number, perYear = 12) {
+  if (!(num(s?.amount) > 0)) return { stock: null, acct: null };
+  const mo = s.overseas ? num(s.afterUsd) : num(s.amount);
+  const base = s.overseas ? num(s.investUsd) : num(s.investKrw);
+  return {
+    stock: base > 0 && mo > 0 ? { base, mo, yr: (mo / Math.max(1, num(s.srcCount))) * perYear } : null,
+    acct: num(principal) > 0 ? { base: num(principal), mo: num(s.amount), yr: num(s.annual) } : null,
+  };
 }
 
 // 「전체」 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로 · 계좌마다 그 달 예상과 입금 · 누르면 그 계좌 화면).

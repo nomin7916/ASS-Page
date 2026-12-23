@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
-import { cleanNum, formatCurrency, dividendPayDate, buildHeldNameMap, parseDividendApiResult, overseasInvestAmount, resolveHoldings } from '../utils';
+import { cleanNum, formatCurrency, dividendPayDate, buildHeldNameMap, parseDividendApiResult, overseasInvestAmount, bookCostOf, resolveHoldings } from '../utils';
 import { fetchDividendHistory, fetchYahooDividendHistory, fetchStockInfo, fetchUsStockInfo } from '../api';
 import KrEtfTaxMatrix from './KrEtfTaxMatrix';
 import OverseasTradeLedger from './OverseasTradeLedger';
@@ -495,6 +495,8 @@ export function buildExpectedDivRows(nonGoldPortfolios, { holidays, usdkrw, view
         // 종목별 분배율의 분모(USD). ⚠️ 해외는 `item.investAmount`(원화 잔존값 가능 → ≈1,390배 오염)가
         // 아니라 반드시 `overseasInvestAmount`(investAmountUsd ?? 매입가×수량)를 쓴다.
         investUsd: isOverseas ? overseasInvestAmount(item) : 0,
+        // 국내 종목에 넣은 돈(원) — 휴대폰 「예상」 종목 배당률의 분모
+        investKrw: isOverseas ? 0 : bookCostOf([item]),
         annual: monthData.reduce((s, d) => s + d.amount, 0),
         annualUsd: isOverseas ? monthData.reduce((s, d) => s + d.amountUsd, 0) : 0,
       });
@@ -922,6 +924,19 @@ export function divExpectedCellTax(row, d, taxRate, dividendTaxHistory, usdkrw) 
     ? Math.round(taxRec.perShareTaxableBase * d.qty * taxRate / 100)
     : Math.round(amount * taxRate / 100);
   return { tax, after: amount - tax, afterUsd: 0 };
+}
+
+// 분배율의 분모(투자원금) — PC 분배율 줄과 휴대폰 「예상」 계좌 배당률이 같은 값. 해외계좌 원금은 USD라 환율로 원화 환산해 더한다.
+// 환율 미확보 시 해외 원금을 원화로 환산할 수 없다 → 분모 0으로 두어 '-'로 표시(부풀린 값을 단언하지 않는다).
+export function divPrincipalOf(pfs, usdkrw) {
+  const principalUsd = (pfs || []).reduce((s, p) => s + (p.accountType === 'overseas' ? (cleanNum(p.principal) || 0) : 0), 0);
+  const domesticKrw = (pfs || []).reduce((s, p) => s + (p.accountType === 'overseas' ? 0 : (cleanNum(p.principal) || 0)), 0);
+  return { principalUsd, totalPrincipal: (principalUsd > 0 && !(usdkrw > 0)) ? 0 : domesticKrw + principalUsd * usdkrw };
+}
+
+// 분배율 글 — PC 분배율 칸과 휴대폰 배당률이 같은 모양(소수 둘째 자리 · 분모가 없으면 '-')
+export function divRateText(amt, base) {
+  return base > 0 ? `${(amt / base * 100).toFixed(2)}%` : '-';
 }
 
 // 분배금 공시 새로고침 — PC 분배금 현황 ↻ 와 휴대폰 분배금 ↻·처음 열 때가 같은 함수.
@@ -1515,11 +1530,8 @@ export default function DividendSummaryTable({ portfolios, updatePortfolioDivide
   //  · 원화 기준(작게)  = 원화 분배금 ÷ 원화 환산 원금(현재 환율)
   // 두 값은 일치하지 않는 것이 정상 — 원화 분배금은 사용자가 실제 입금 시점 환율로 입력한 값이고
   // 원화 환산 원금은 현재 환율(usdkrw)로 환산하기 때문이다.
-  const principalUsd = nonGoldPortfolios.reduce((s, p) => s + (p.accountType === 'overseas' ? (cleanNum(p.principal) || 0) : 0), 0);
-  const domesticPrincipalKrw = nonGoldPortfolios.reduce((s, p) => s + (p.accountType === 'overseas' ? 0 : (cleanNum(p.principal) || 0)), 0);
-  // 환율 미확보 시 해외 원금을 원화로 환산할 수 없다 → 분모 0으로 두어 '-'로 표시(부풀린 값을 단언하지 않는다).
-  const totalPrincipal = (principalUsd > 0 && !(usdkrw > 0)) ? 0 : domesticPrincipalKrw + principalUsd * usdkrw;
-  const fmtRate = (amt, base) => base > 0 ? `${(amt / base * 100).toFixed(2)}%` : '-';
+  const { principalUsd, totalPrincipal } = divPrincipalOf(nonGoldPortfolios, usdkrw);
+  const fmtRate = divRateText;
   // usdMonthlyArr가 주어지고 달러 원금이 있으면 2줄(달러 굵게 / 원화 작게), 아니면 종전처럼 1줄.
   const renderDistRateRow = (monthlyArr, annualVal, hasOverseas, usdMonthlyArr = null, usdAnnualVal = 0) => {
     const dual = !!usdMonthlyArr && principalUsd > 0;
