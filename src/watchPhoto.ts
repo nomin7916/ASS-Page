@@ -11,7 +11,7 @@ export interface PhotoTab { text: string; x0: number; y0: number; x1: number; y1
 // code '' = 이름만 보인 줄(코드가 없는 화면 · 아래가 잘린 끝 줄)
 export interface PhotoStock { code: string; name: string; market: 'kr' | 'us' }
 export interface PhotoPage { title: string; tabs: PhotoTab[]; total: number | null; stocks: PhotoStock[] }
-export interface PhotoSet { title: string; total: number | null; stocks: PhotoStock[]; photos: number }
+export interface PhotoSet { title: string; total: number | null; stocks: PhotoStock[]; photos: number; titles?: string[] }
 
 const cy = (l: { y0: number; y1: number }) => (l.y0 + l.y1) / 2;
 const hOf = (l: { y0: number; y1: number }) => Math.max(1e-6, l.y1 - l.y0);
@@ -187,8 +187,9 @@ export function mergeWatchPhotos(pages: PhotoPage[]): PhotoSet[] {
   }
   return sets;
 }
-// 그룹 안에서 올린 사진 — 어느 탭을 찍었든 한 묶음(그 그룹에 넣는다)
-export const mergeIntoOne = (pages: PhotoPage[]): PhotoSet[] => mergeWatchPhotos((pages || []).map(p => ({ ...p, title: '' })));
+// 비어 있는 그룹에서 올린 사진 — 어느 탭을 찍었든 한 묶음(그 그룹에 넣는다). titles = 그 묶음의 사진 속 이름들(다음 장도 그 그룹으로 보내려고)
+export const mergeIntoOne = (pages: PhotoPage[]): PhotoSet[] => mergeWatchPhotos((pages || []).map(p => ({ ...p, title: '' })))
+  .map(s => ({ ...s, titles: [...new Set((pages || []).map(p => p?.title).filter(Boolean))] as string[] }));
 const sameName = (a: string, b: string) => !!a && !!b && (nameEq(a, b) || nameStarts(a, b) || nameStarts(b, a));
 
 // ── 코드 ↔ 이름 확인 ── 공식 이름을 붙이고, 코드를 한두 글자 잘못 읽었으면 이름으로 바로잡는다. 못 가리면 st 'pick'(사용자가 고른다)

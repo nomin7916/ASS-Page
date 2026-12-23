@@ -86,6 +86,24 @@ export function findWatchGroupByName(arr: any, name: any): any {
   return manual.find((g: any) => String(g.name ?? '').trim() === raw) || (key && manual.find((g: any) => watchNameKey(g.name) === key)) || null;
 }
 
+/** 사진에서 읽은 묶음을 넣을 그룹(카메라가 하나라 여기서 정한다 — 사용자 확정 2026-12-23). null이면 새 그룹.
+ *  ① 보고 있는 그룹이 비어 있으면 그 그룹(만들고 바로 올린 사진) ② 같은 이름의 사진을 이 창에서 넣은 그룹(이어 찍은 다음 장)
+ *  ③ 사진 속 이름과 같은 그룹 ④ 이름을 못 읽었으면 보고 있는 그룹 */
+export function pickWatchPhotoGroup(arr: any, o: { title?: string; viewId?: string | null; puts?: Record<string, string> }): any {
+  const manual = (Array.isArray(arr) ? arr : []).filter((g: any) => g && !isAutoWatchGroup(g));
+  const view = (o.viewId && manual.find((g: any) => g.id === o.viewId)) || null;
+  if (view && !(view.stocks || []).length) return view;
+  const key = watchNameKey(o.title);
+  if (!key) return view;
+  return manual.find((g: any) => g.id === o.puts?.[key]) || findWatchGroupByName(manual, o.title);
+}
+/** 사진 속 이름 → 넣은 그룹 기억(새 객체를 돌려준다 — 되돌리기는 앞의 객체로) */
+export function putWatchPhoto(puts: Record<string, string>, titles: any[], toId: string): Record<string, string> {
+  const out = { ...puts };
+  for (const t of titles || []) { const key = watchNameKey(t); if (key) out[key] = toId; }
+  return out;
+}
+
 /** add = 넣을 종목(완성된 행) · back = 이동으로 원래 그룹에서 뺄 종목과 자리 · dup = 이미 있음 · over = 상한 밖(원래 그룹에 그대로) · full = 그룹을 더 못 만듦 */
 export interface WatchPlan {
   toId: string; toName: string; made: boolean; now: number;

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // 관심종목 「사진으로 넣기」(사용자 요청 2026-12-23) — 증권사 앱 관심종목 캡처 → 그룹·종목.
-// 자리로 뜻이 갈린다: 종목 입력 줄의 카메라 = 보고 있는 그룹에 · 그룹 줄의 카메라 = 사진 속 그룹을 만들어(같은 이름이 있으면 거기에).
+// 카메라는 창 머리줄에 하나뿐이다(사용자 확정 2026-12-23) — 넣을 그룹은 watchlistGroups.pickWatchPhotoGroup이 정한다.
 // ⚠️ 사진은 기기 안에서만 읽는다(screenOcr — 서버로 보내지 않는다 · 새 서버 경로 없음). 서버를 쓰는 것은 이름 확인뿐이다:
 //    국내 ETF 목록 한 번(탭 메모리) + ETF가 아닌 종목만 하나씩(기존 /api/proxy) — Vercel 무료 한도 안(사용자 지침 2026-12-23).
 // ⚠️ 이 창은 z 1050이라 토스트가 가린다 — 진행·결과는 창 아래 띠(WatchBand)뿐이다.
@@ -45,7 +45,7 @@ const DEPS = {
   search: async (name) => (await findCodeByName(name, { search: searchKrStockCodes, info: fetchStockInfo })).found,
 };
 
-// onSets(sets, target) — sets = [{ title, total, stocks: ResolvedStock[] }] · target = { groupId } | null(사진 속 그룹)
+// onSets(sets, target) — sets = [{ title, total, stocks: ResolvedStock[] }] · target = pick에 준 { viewId, groupId }(groupId = 비어 있는 그 그룹에 모두)
 export function useWatchPhoto({ onStart, onSets, onError }) {
   const inputRef = useRef(null);
   const targetRef = useRef(null);
@@ -66,7 +66,7 @@ export function useWatchPhoto({ onStart, onSets, onError }) {
         setBusy({ i: i + 1, n: list.length, f: 0 });
         pages.push(await readPage(list[i], (f) => setBusy({ i: i + 1, n: list.length, f })));
       }
-      const sets = target ? mergeIntoOne(pages) : mergeWatchPhotos(pages);
+      const sets = target?.groupId ? mergeIntoOne(pages) : mergeWatchPhotos(pages);
       if (!sets.length) { cb.current.onError?.('사진에서 종목을 찾지 못했습니다'); return; }
       setBusy({ i: list.length, n: list.length, f: 1 });
       const out = [];
@@ -79,7 +79,7 @@ export function useWatchPhoto({ onStart, onSets, onError }) {
   };
   const pick = (target) => {
     if (busyRef.current || !inputRef.current) return;
-    targetRef.current = target || null;
+    targetRef.current = target || {};
     inputRef.current.value = '';
     inputRef.current.click();
   };
@@ -94,7 +94,7 @@ export function useWatchPhoto({ onStart, onSets, onError }) {
 
 export function WatchPhotoButton({ onClick, busy, title, className = '', size = 16 }) {
   return (
-    <button type="button" data-watch-photo onClick={onClick} disabled={!!busy} title={title} aria-label={title}
+    <button type="button" data-watch-photo onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} onClick={onClick} disabled={!!busy} title={title} aria-label={title}
       className={`shrink-0 inline-flex items-center justify-center border transition-colors disabled:opacity-50 ${className}`}>
       <Camera size={size} />
     </button>

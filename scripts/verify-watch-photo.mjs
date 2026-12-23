@@ -79,7 +79,7 @@ console.log('② 여러 장 · 이름 확인');
   eq('#M1 같은 목록 두 장 = 한 목록 · 겹친 종목 한 번', s1.map(s => [s.title, s.total, s.stocks.map(x => x.code)]), [['NEXT', 25, ['000001', '000002', '000003']]]);
   eq('#M2 다른 목록은 따로', W.mergeWatchPhotos([pg('금융', ['000001']), pg('화학', ['000002'])]).map(s => s.title), ['금융', '화학']);
   eq('#M3 이름 줄이 안 보이는 장은 하나뿐인 목록에(앞에 있어도)', W.mergeWatchPhotos([pg('', ['000009'], null, 0), pg('NEXT', ['000001'])]).map(s => [s.title, s.stocks.length]), [['NEXT', 2]]);
-  eq('#M4 지금 그룹에 넣을 때는 어느 목록이든 한 묶음', W.mergeIntoOne([pg('금융', ['000001']), pg('화학', ['000002'])]).map(s => s.stocks.length), [2]);
+  eq('#M4 비어 있는 그룹에 넣을 때는 어느 목록이든 한 묶음 · 사진 속 이름은 남긴다', W.mergeIntoOne([pg('금융', ['000001']), pg('화학', ['000002']), pg('', ['000003'], null, 0)]).map(s => [s.title, s.titles, s.stocks.length]), [['', ['금융', '화학'], 3]]);
 
   const ETF = [['0204S0', 'TIGER 코스닥액티브'], ['0162Y0', 'TIME 코스닥액티브'], ['261070', 'TIGER 코스닥150바이오테크'], ['0223A0', 'RISE 코스닥커버드콜액티브'], ['0163Y0', 'KoAct 코스닥액티브'], ['0284X0', 'KODEX 코스닥150커버드콜액티브'], ['229200', 'KODEX 코스닥150']].map(([code, name]) => ({ code, name }));
   let info = 0, search = 0;
@@ -143,12 +143,33 @@ console.log('③ 넣기 · 이동 · 복사 · 되돌리기');
   ok('#V9 넣을 것이 없으면 같은 참조(헛된 저장 없음)', G.applyWatchPlans(arr, [G.planWatchAdd(arr, { ...base, toId: 'a', stocks: [st('1')] })]) === arr);
 }
 
+console.log('③-2 카메라 하나 — 넣을 그룹을 스스로 정한다(사용자 확정 2026-12-23)');
+{
+  const st = (code) => ({ id: `s${code}`, code, market: 'kr', name: code });
+  const A = { id: 'a', name: 'Next', stocks: [st('1')] }, B = { id: 'b', name: '금융', stocks: [st('9')] }, E = { id: 'e', name: '새로 만든 그룹', stocks: [] };
+  const hold = { id: G.WATCH_HOLD_ID, name: '보유종목', auto: true, stocks: [st('5')] }, recent = { id: G.WATCH_RECENT_ID, name: '최근조회', auto: true, stocks: [] };
+  const arr = [recent, A, B, E];
+  const to = (o, list = arr) => G.pickWatchPhotoGroup(list, o)?.id ?? null;
+  eq('#D1 그룹을 만들고 바로 올리면 그 그룹(사진 속 이름과 달라도)', to({ title: 'NEXT', viewId: 'e' }), 'e');
+  eq('#D2 사진 속 이름과 같은 그룹이 있으면 거기(다른 그룹을 보고 있어도)', to({ title: 'NEXT', viewId: 'b' }), 'a');
+  eq('#D3 없는 이름이면 새 그룹 — 보고 있는 그룹에 섞지 않는다', to({ title: '연료전지', viewId: 'b' }), null);
+  eq('#D4 이름을 못 읽었으면 보고 있는 그룹', to({ title: '', viewId: 'b' }), 'b');
+  eq('#D5 자동 그룹(보유종목·최근조회)을 보고 있으면 이름으로만', [to({ title: '', viewId: recent.id }), to({ title: '', viewId: hold.id }, [...arr, hold]), to({ title: '금융', viewId: recent.id })], [null, null, 'b']);
+  const puts = G.putWatchPhoto({}, ['연료전지', ''], 'b');
+  eq('#D6 이어 찍은 다음 장은 앞 장을 넣은 그룹으로(이름이 달라도 · 그룹 이름을 고쳐도)', [to({ title: '연료 전지', viewId: 'b', puts }), to({ title: '연료전지', viewId: 'a', puts })], ['b', 'b']);
+  eq('#D7 그 그룹이 지워졌으면 이름으로 다시', [to({ title: '연료전지', viewId: 'a', puts }, [A]), to({ title: 'NEXT', viewId: 'b', puts: G.putWatchPhoto({}, ['NEXT'], 'x') })], [null, 'a']);
+  const p0 = {}; const p1 = G.putWatchPhoto(p0, ['NEXT'], 'a');
+  ok('#D8 기억은 새 객체(되돌리기 = 앞의 객체로)', Object.keys(p0).length === 0 && p1 !== p0 && Object.values(p1)[0] === 'a');
+}
+
 console.log('④ 소스 가드');
 {
   const pop = read('src/components/WatchlistPopup.tsx'), add = read('src/components/WatchPhotoAdd.tsx'), mod = read('src/watchPhoto.ts'), pick = read('src/components/WatchGroupPicker.tsx');
   ok('#G1 화면 부품은 import와 함께 쓴다', /import \{ useWatchPhoto, WatchPhotoButton, WatchBand \} from '\.\/WatchPhotoAdd'/.test(pop) && /import WatchGroupPicker from '\.\/WatchGroupPicker'/.test(pop) && /planWatchAdd, applyWatchPlans, undoWatchPlans,[^}]*\} from '\.\.\/watchlistGroups'/.test(pop));
-  ok('#G2 종목 입력 줄·빈 그룹의 카메라 = 지금 그룹에', (pop.match(/photo\.pick\(\{ groupId: activeGroup\.id \}\)/g) || []).length === 2);
-  ok('#G3 그룹 줄의 카메라 = 사진 속 그룹', (pop.match(/photo\.pick\(null\)/g) || []).length === 3);
+  ok('#G2 카메라는 이 창에 하나뿐(사용자 확정 2026-12-23) — 머리줄, 늘 보이는 자리', (pop.match(/<WatchPhotoButton/g) || []).length === 1 && !/<Camera\b/.test(pop) && (pop.match(/photo\.pick\(/g) || []).length === 1
+    && pop.indexOf('<WatchPhotoButton') > pop.indexOf('{/* 타이틀 바') && pop.indexOf('<WatchPhotoButton') < pop.indexOf('title="별도 창으로 열기"'));
+  ok('#G3 넣을 그룹은 pickWatchPhotoGroup 하나로 정한다 · 되돌리면 기억도 되돌린다', /toId: pickWatchPhotoGroup\(arr, \{ title: set\.title, viewId: target\.viewId, puts: photoPuts \}\)\?\.id \|\| null/.test(pop) && /if \(b\.puts\) photoPuts = b\.puts;/.test(pop) && /pickWatchPhotoGroup, putWatchPhoto,[^}]*\} from '\.\.\/watchlistGroups'/.test(pop));
+  ok('#G3b 머리줄은 창 끌기 손잡이 — 카메라 누름은 끌기로 안 넘긴다', /data-watch-photo onMouseDown=\{\(e\) => e\.stopPropagation\(\)\} onTouchStart=\{\(e\) => e\.stopPropagation\(\)\}/.test(add));
   ok('#G4 쓰기는 updateGroups 하나로만', /updateGroups\(\(prev\) => applyWatchPlans\(prev, plans\)\)/.test(pop) && /updateGroups\(\(prev\) => undoWatchPlans\(prev, b\.plans\)\)/.test(pop) && !/onUpdateGroups|setWatch/.test(add + pick));
   ok('#G5 사진을 서버로 보내지 않는다(이 화면에 fetch 없음)', !/\bfetch\(|XMLHttpRequest|sendBeacon/.test(add + mod + pick) && /from '\.\.\/screenOcr'/.test(add));
   ok('#G6 저장소에 새로 쓰지 않는다', !/localStorage|sessionStorage/.test(add + mod + pick));
