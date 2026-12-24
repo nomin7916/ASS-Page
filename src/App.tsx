@@ -6282,6 +6282,8 @@ export default function App() {
               onTaxEvents: updateTaxBaseEvents, onTaxEx: updateTaxBaseExPrice,
               onTaxAvg: updateTaxBaseAvgPrice, onTaxAdj: updateTaxBaseAvgAdj,
               onRefresh: updatePortfolioDividendHistory, autoRefresh: !ADMIN_VIEW_EMAIL && !adminViewingAs,
+              // 「입금」 분배율의 분모 — 그날의 계좌 평가금액·원금(통합 대시보드 「계좌별 현황」과 같은 함수) · 오늘 = 실시간 값의 날짜
+              histDetail: buildHistDetail, histToday: intMonthlyHistory.length > 0 ? intMonthlyHistory[0].date : '',
             } : null}
             acctRet={mobileAcctRet}
             watchOpen={showWatchlist}

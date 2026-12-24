@@ -145,6 +145,32 @@ export function divStockRates(s: any, principal: number, perYear = 12) {
   };
 }
 
+// 「입금」 분배율의 분모(사용자 요청 2026-12-24 — 실제 받은 분배금 ÷ 원금 · 평가금액). 값은 만들지 않고 고르기만 한다:
+//   detailOf(날짜) = App buildHistDetail(통합 대시보드 「계좌별 현황」과 같은 그날의 평가금액·원금 — 해외도 원화).
+//   달 = 그 달 말일(이번 달·아직 안 온 달은 오늘) · 해 = 올해면 지금 원금, 지난 해면 그 해 말일 원금 · now = 현재 평가금액.
+//   그날 기록이 없는 계좌는 0 → 화면은 '-'(divRateText).
+export function divRateDay(year: number, mi: number, today: string): string {
+  const last = new Date(Date.UTC(year, mi + 1, 0)).getUTCDate();
+  const end = `${year}-${String(mi + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+  return today && end > today ? today : end;
+}
+
+export function divPaidBases(year: number, months: number[], today: string, pid: string, detailOf: any) {
+  const at = (day: string) => {
+    const d = typeof detailOf === 'function' && day ? detailOf(day) : null;
+    const r = ((d && d.rows) || []).find((x: any) => x.id === pid);
+    return { evalAmt: r ? num(r.evalAmount) : 0, principal: r ? num(r.principal) : 0 };
+  };
+  const now = at(today);
+  const byMonth: Record<number, { evalAmt: number; principal: number }> = {};
+  for (const mi of Array.isArray(months) ? months : []) {
+    const day = divRateDay(year, mi, today);
+    byMonth[mi] = day === today ? now : at(day);
+  }
+  const yearDay = divRateDay(year, 11, today);
+  return { nowEval: now.evalAmt, yearPrincipal: (yearDay === today ? now : at(yearDay)).principal, byMonth };
+}
+
 // 「전체」 계좌 목록(사용자 요청 2026-12-10 — 위 계좌 칩을 세로 줄로 · 계좌마다 그 달 예상과 입금 · 누르면 그 계좌 화면).
 // accounts = 계좌 칩 차례(divPortfolios) · totals[pid] = 그 계좌의 divTabTotals(계좌 화면 머리와 같은 값) ·
 // stocks = divMonthStocks 결과 · actRows = 그 달 입금 줄(divActualMonths 묶음의 rows, 없으면 []).

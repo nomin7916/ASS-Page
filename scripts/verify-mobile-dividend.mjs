@@ -88,6 +88,23 @@ if (M) {
   ok('#D17 분모(넣은 돈·원금)가 없으면 그 칸 없음 · 예상 없이 입금만 한 줄은 없음(지어내지 않음)', none.stock === null && none.acct === null && paidOnly.stock === null && paidOnly.acct === null);
   const rs = M.divMonthStocks([{ ...exp[0], annual: 1000, investKrw: 5000, investUsd: 0 }], [], 2)[0];
   ok('#D18 종목 줄이 그 해 합계·넣은 돈을 PC 예상 행에서 그대로 가져온다', rs.annual === 1000 && rs.investKrw === 5000 && rs.investUsd === 0);
+
+  // 「입금」 분배율의 분모(사용자 요청 2026-12-24 — 실제 받은 분배금 ÷ 원금 · 그 달 평가 · 현재 평가)
+  ok('#D19 기준일 = 지난 달은 말일(2월·윤년 포함) · 이번 달과 아직 안 온 달은 오늘 · 지난 해 12월은 그 해 말일',
+    M.divRateDay(2026, 0, '2026-12-24') === '2026-01-31' && M.divRateDay(2026, 1, '2026-12-24') === '2026-02-28' && M.divRateDay(2028, 1, '2028-12-24') === '2028-02-29'
+    && M.divRateDay(2026, 11, '2026-12-24') === '2026-12-24' && M.divRateDay(2026, 11, '2026-10-05') === '2026-10-05' && M.divRateDay(2026, 11, '2027-01-05') === '2026-12-31');
+  const seenDays = [];
+  const detail = (d) => { seenDays.push(d); return d === '2026-01-31' ? { rows: [{ id: 'b', evalAmount: 9, principal: 9 }] }
+    : { rows: [{ id: 'b', evalAmount: 1, principal: 1 }, { id: 'a', evalAmount: d === '2026-12-24' ? 600 : 500, principal: d === '2026-12-24' ? 400 : 300 }] }; };
+  const pb = M.divPaidBases(2026, [0, 10, 11], '2026-12-24', 'a', detail);
+  ok('#D20 달 = 그 달 말일의 그 계좌 원금·평가(다른 계좌 값이 섞이지 않음) · 해 = 지금 원금 · 현재 평가 = 오늘',
+    pb.nowEval === 600 && pb.yearPrincipal === 400 && pb.byMonth[10].evalAmt === 500 && pb.byMonth[10].principal === 300 && pb.byMonth[11].evalAmt === 600 && pb.byMonth[11].principal === 400);
+  ok('#D21 그날 기록이 없는 달은 0(화면 -) · 같은 날짜를 두 번 묻지 않음', pb.byMonth[0].evalAmt === 0 && pb.byMonth[0].principal === 0
+    && seenDays.sort().join() === '2026-01-31,2026-11-30,2026-12-24');
+  const pastB = M.divPaidBases(2026, [11], '2027-01-05', 'a', (d) => ({ rows: [{ id: 'a', evalAmount: d === '2027-01-05' ? 900 : 700, principal: d === '2027-01-05' ? 800 : 650 }] }));
+  ok('#D22 지난 해 = 그 해 말일 원금(새해에 더 넣은 돈이 지난 해 분배율을 바꾸지 않음) · 현재 평가는 지금 값', pastB.yearPrincipal === 650 && pastB.byMonth[11].evalAmt === 700 && pastB.nowEval === 900);
+  const noFn = M.divPaidBases(2026, [0], '2026-12-24', 'a', undefined);
+  ok('#D23 값을 못 받으면 0(지어내지 않음)', noFn.nowEval === 0 && noFn.yearPrincipal === 0 && noFn.byMonth[0].evalAmt === 0);
 }
 
 console.log('\n── 파트①b PC 예상 칸 과세·세후(DividendSummaryTable divExpectedCellTax — 원본 함수 그대로 실행) ──');
@@ -228,7 +245,7 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
   const dst = read('src/components/DividendSummaryTable.tsx');
   const ktm = read('src/components/KrEtfTaxMatrix.tsx');
   ok('#W1 App = 관리자·feature3일 때만 div를 넘긴다(PC 분배금 현황과 같은 조건) · 아니면 null',
-    /div=\{\(authUser\.email\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \{[\s\S]{0,700}?\} : null\}/.test(app));
+    /div=\{\(authUser\.email\.toLowerCase\(\) === ADMIN_EMAIL\.toLowerCase\(\) \|\| userFeatures\.feature3\) \? \{[\s\S]{0,1100}?\} : null\}/.test(app));
   ok('#W2 App = PC와 같은 핸들러·같은 분배금 계좌·환율·휴장일·세율 이력',
     /portfolios: allPortfoliosForDividend, usdkrw: marketIndicators\.usdkrw \|\| 1300, holidays: marketHolidays, dividendTaxHistory,/.test(app)
     && /onActual: updatePortfolioActualDividend, onTaxAmount: updatePortfolioDividendTaxAmount,/.test(app)
@@ -271,6 +288,12 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     && !/toFixed\(2\)/.test(md) && !/toFixed\(2\)/.test(lib)
     && /const \{ principalUsd, totalPrincipal \} = divPrincipalOf\(nonGoldPortfolios, usdkrw\);\n\s*const fmtRate = divRateText;/.test(dst)
     && /import \{[^}]*\bbookCostOf\b[^}]*\} from '\.\.\/utils'/.test(dst) && /investKrw: isOverseas \? 0 : bookCostOf\(\[item\]\),/.test(dst));
+  ok('#W20 「입금」 분배율 = 받은 세후 ÷ App histDetail(통합 대시보드 「계좌별 현황」과 같은 buildHistDetail)의 원금·평가 · 연 2칸 · 달 3칸 · 글은 divRateText',
+    /histDetail: buildHistDetail, histToday: intMonthlyHistory\.length > 0 \? intMonthlyHistory\[0\]\.date : '',/.test(app)
+    && /import \{[^}]*\bdivPaidBases\b[^}]*\} from '\.\.\/mobileDividend'/.test(md)
+    && /divPaidBases\(viewYear, actGroups\.map\(g => g\.mi\), div\.histToday \|\| todayKST, paidPid, div\.histDetail\)/.test(md)
+    && /divRateText\(sums\.actAnnual, base\)/.test(md) && /paidCard\('원금 대비 분배율', paidBases\.yearPrincipal, '원금'\)/.test(md) && /paidCard\('현재 평가 대비 분배율', paidBases\.nowEval, '평가'\)/.test(md)
+    && /const net = sums\.actMonthly\[g\.mi\] \|\| 0;/.test(md) && /월 원금`, net, base\.principal\)/.test(md) && /월 평가`, net, base\.evalAmt\)/.test(md) && /paidRate\('현재 평가', net, paidBases\.nowEval\)/.test(md));
   ok('#W10 지난 해는 보기만(넣기 단추 없음)', /const canEdit = !isPastYear;/.test(md) && /if \(!canEdit \|\| row\.extra \|\| !row\.cur\) return;/.test(md) && /\{canEdit && \(\s*<div style=\{\{ position: 'absolute', left: 0, right: 0, bottom: 0/.test(md));
   ok('#W11 사진 단추 = 카메라 기호 · 사진 맞추기 창(startPhoto)', /<Camera size=/.test(md) && !/ImagePlus/.test(md) && /onPhoto=\{\(pid\) => startPhoto\(pid\)\}/.test(mv));
   ok('#W12 금액 숨김 = 금액·수량 가림', /const W = \(n\) => \(hideAmounts \? MASK : fmtWon\(n\)\);/.test(md) && /const Q = \(n\) => \(hideAmounts \? '••••' : fmtQty\(n\)\);/.test(md));

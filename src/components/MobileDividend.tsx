@@ -21,7 +21,7 @@ import { generateId } from '../utils';
 import { MASK, fmtWon, fmtUsd, fmtQty } from '../mobileView';
 import {
   DIV_TABS, DIV_TONE_LABEL, TAX_KIND_LABEL, divColors, taxAccountChips, divShowMonths, barHeights, pctOf,
-  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, divStockRates, divPerYear, parseAmountInput, amountText,
+  divMonthTone, divMonthStocks, divActualMonths, divFirstOpen, divAccountList, divStockRates, divPerYear, divPaidBases, parseAmountInput, amountText,
   taxCards, taxNowAvg, taxCalcGroups, taxGroupLabel, taxGroupSummary, taxGroupHold, taxGroupAvg, taxFormOf, taxFormOk, taxEventOf,
   taxEventsWith, taxEventsWithout, taxMonthYms, taxExFormOf, parseExInput, mdOf,
 } from '../mobileDividend';
@@ -199,6 +199,12 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   // 계좌 줄 숫자 = 그 계좌의 행으로 PC 계좌 머리와 같은 divTabTotals(계좌 화면을 열었을 때와 같은 값)
   const overview = acctId === 'all' && many;
   const inAcct = acctId !== 'all' && (many || !!only);
+  // 「입금」 분배율(사용자 요청 2026-12-24) — 받은 분배금(세후) ÷ 원금 · 그 달 평가 · 현재 평가. 분모 = App histDetail(통합 대시보드 「계좌별 현황」과 같은 값)
+  const paidPid = !overview && pfs.length === 1 ? pfs[0].id : '';
+  const paidBases = useMemo(
+    () => (tab === 'actual' && paidPid && div?.histDetail
+      ? divPaidBases(viewYear, actGroups.map(g => g.mi), div.histToday || todayKST, paidPid, div.histDetail) : null),
+    [tab, paidPid, div?.histDetail, div?.histToday, viewYear, actGroups, todayKST]);
   const acctTotals = useMemo(() => {
     if (!overview) return null;
     const out = {};
@@ -498,6 +504,17 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
 
   // ── 화면: 입금 ──
   const expAfter = sums.expAnnual - sums.expTax;
+  // 올해 받은 분배금의 분배율 칸 — 이름 · % · 분모 금액
+  const paidCard = (label, base, baseLabel) => (
+    <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, padding: 12, borderRadius: 14, background: C.card }}>
+      <span style={{ fontSize: 12.5, letterSpacing: '-0.3px', color: C.sub, ...ELLIPSIS }}>{label}</span>
+      <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.5px' }}>{divRateText(sums.actAnnual, base)}</span>
+      <span style={{ fontSize: 12, color: C.sub, ...ELLIPSIS }}>{baseLabel} {base > 0 ? `${W(base)}원` : '-'}</span>
+    </span>
+  );
+  const paidRate = (label, amt, base) => (
+    <span style={{ minWidth: 0, fontSize: 11.5, color: C.sub, ...ELLIPSIS }}>{label} <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{divRateText(amt, base)}</span></span>
+  );
   const renderActual = () => (
     <div>
       <div style={{ padding: '18px 20px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -512,22 +529,39 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
             <span style={{ fontSize: 13, color: C.sub }}>연간 예상 세후 {W(expAfter)}원</span>
           </>
         )}
+        {paidBases && sums.actAnnual > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 8 }}>
+            {paidCard('원금 대비 분배율', paidBases.yearPrincipal, '원금')}
+            {paidCard('현재 평가 대비 분배율', paidBases.nowEval, '평가')}
+          </div>
+        )}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', borderTop: `1px solid ${C.line}`, marginTop: 8 }}>
         {actGroups.length === 0 && <div style={{ padding: '28px 20px', textAlign: 'center', color: C.sub, fontSize: 14 }}>입금 내역 없음</div>}
         {actGroups.map(g => {
           const open = !!openSet[g.mi];
+          const net = sums.actMonthly[g.mi] || 0;
+          const base = paidBases && net > 0 ? paidBases.byMonth[g.mi] : null;
           return (
             <div key={g.mi} style={{ borderBottom: `1px solid ${C.line}` }}>
               <button type="button" aria-expanded={open} onClick={() => setOpenMonths({ ...openSet, [g.mi]: !open })}
-                style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '0 20px', minHeight: 54, background: open ? C.head : 'transparent', textAlign: 'left' }}>
-                <span style={{ width: 44, flex: 'none', fontSize: 16, fontWeight: 700 }}>{g.mi + 1}월</span>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: g.entered < g.total ? DC.plan : C.sub }}>입력 {g.entered}/{g.total}</span>
-                <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-                  {(sums.actMonthly[g.mi] || 0) > 0 && <span style={{ fontSize: 14.5, fontWeight: 600 }}>{W(sums.actMonthly[g.mi])}원</span>}
-                  {(sums.actMonthlyTax[g.mi] || 0) > 0 && <span style={{ fontSize: 12, color: DC.tax }}>과세 {W(sums.actMonthlyTax[g.mi])}</span>}
+                style={{ ...RESET, width: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 8, padding: base ? '10px 20px 12px' : '0 20px', minHeight: 54, boxSizing: 'border-box', background: open ? C.head : 'transparent', textAlign: 'left' }}>
+                <span style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ width: 44, flex: 'none', fontSize: 16, fontWeight: 700 }}>{g.mi + 1}월</span>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: g.entered < g.total ? DC.plan : C.sub }}>입력 {g.entered}/{g.total}</span>
+                  <span style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                    {net > 0 && <span style={{ fontSize: 14.5, fontWeight: 600 }}>{W(net)}원</span>}
+                    {(sums.actMonthlyTax[g.mi] || 0) > 0 && <span style={{ fontSize: 12, color: DC.tax }}>과세 {W(sums.actMonthlyTax[g.mi])}</span>}
+                  </span>
+                  <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: open ? 'rotate(180deg)' : 'none' }} />
                 </span>
-                <ChevronDown size={20} aria-hidden="true" style={{ flex: 'none', color: C.sub, transform: open ? 'rotate(180deg)' : 'none' }} />
+                {base && (
+                  <span style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>
+                    {paidRate(`${g.mi + 1}월 원금`, net, base.principal)}
+                    {paidRate(`${g.mi + 1}월 평가`, net, base.evalAmt)}
+                    {paidRate('현재 평가', net, paidBases.nowEval)}
+                  </span>
+                )}
               </button>
               {open && (
                 <div style={{ background: C.head }}>
