@@ -102,6 +102,13 @@ function holdingQtyAt(pf, code, date) {
   return it ? cleanNum(it.quantity) : 0;
 }
 
+// 그날 보유가 추정인가 — 첫 기록(baselineDate) 전 날짜는 첫 기록의 구성을 빌려 올 뿐이라 그때 정말 가지고 있었는지 모른다
+// (자산검증에서 확인한 계좌는 추정이 아니다). 기록이 하나도 없는 계좌(live)는 종전대로.
+function holdingGuessed(pf, date) {
+  const r = resolveHoldings(pf, date);
+  return r.kind === 'baseline' && !!r.estimated;
+}
+
 // 분배금 한 건의 계산 수량 — 공시된 분배금은 공시일(배당락 전 영업일) 장 마감 보유 수량(규칙은 dividendQty.ts).
 // ⚠️ 국내 계좌만. 해외는 스냅샷 날짜(KST 기록일)와 미국 거래일이 하루 어긋나 그날 보유를 잘못 읽는다 → 지금 수량.
 function srcDividendQty(pf, code, s, codeHistory, currentQty, today, hol) {
@@ -582,13 +589,15 @@ export function buildActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYe
           return { grossUsd, grossKrw, afterTaxUsd, afterTaxKrw, hasManualGross, hasManualAfterTax, hasManual: hasManualGross || hasManualAfterTax, taxKrwManual, effectiveTaxKrw, yearMonth: dom.exYm, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0 };
         } else {
           const codeActual = actualDividend[item.code] || {};
-          let amount = 0, predicted = 0, calcQty = 0, taxSum = 0, hasManual = false, taxAny = false;
+          let amount = 0, predicted = 0, calcQty = 0, taxSum = 0, hasManual = false, taxAny = false, sure = false;
           const parts = srcs.map(s => {
             const ek = s.exYm;
             const cm = ek in codeActual;
             // 예상값(입력 전 기본값)도 월 예상 분배금과 같은 수량 — 공시된 분배금은 공시일 보유 수량.
             // 유령 행(삭제 종목)은 종전대로 0주(예상값을 새로 만들지 않는다 — 실입력만 보여 준다).
-            const predS = s.perShare * (item.__orphan ? qty : srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol).qty);
+            const pq = item.__orphan ? { qty, source: 'current', qtyDate: '' } : srcDividendQty(pf, item.code, s, divHistory[item.code], qty, todayKST, hol);
+            const predS = s.perShare * pq.qty;
+            if (predS > 0 && !(pq.source === 'record' && holdingGuessed(pf, pq.qtyDate))) sure = true;
             const amtS = cm ? codeActual[ek] : predS;
             const taxS = (pf.dividendTaxAmounts || {})[item.code]?.[ek];
             const gS = amtS + (taxS || 0);
@@ -617,7 +626,8 @@ export function buildActualDivRows(nonGoldPortfolios, { holidays, usdkrw, viewYe
           const avgAdj = (avgAdjRaw && !String(dom.exYm).startsWith(String(viewYear)))
             ? { ...avgAdjRaw, showSuggest: false }
             : avgAdjRaw;
-          return { amount, amountUsd: 0, predicted, hasManual, yearMonth: dom.exYm, taxAmount: taxAny ? taxSum : null, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0, avgAdj, srcCount: parts.length };
+          // predGuess = 예상 수량이 모두 추정(첫 기록 전) — 휴대폰 「입금」이 빠진 입력으로 세지 않는다(사용자 신고 2026-12-25: 받지 않은 달에 「예상 398,000원 · 입력」)
+          return { amount, amountUsd: 0, predicted, predGuess: !hasManual && predicted > 0 && !sure, hasManual, yearMonth: dom.exYm, taxAmount: taxAny ? taxSum : null, perShare: dom.perShare, calcQty, qtyVal: overrideQty > 0 ? overrideQty : calcQty, qtyIsManual: overrideQty > 0, avgAdj, srcCount: parts.length };
         }
       });
       result.push({

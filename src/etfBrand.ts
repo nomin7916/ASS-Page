@@ -172,19 +172,42 @@ export function nameStarts(full: unknown, part: unknown, min = 4, loose = false)
   return formsOf(part, loose).some(p => bodyOf(p).length >= min && F.some(f => f.startsWith(p)));
 }
 // 거의 같은가(0~1) — 잘린 이름은 앞부분끼리. ⚠️ 서로 다른 운용사의 상표면 0.
+// ⚠️ 양쪽 운용사를 알면 상표 뒤 글끼리만 견준다 — 상표까지 세면 「KODEX 미국성장커버드콜…」이 「KODEX 미국배당커버드콜…」과 0.857로
+//    붙었다(사용자 신고 2026-12-25 — 4월 「미국성장」 93원이 다른 종목의 분배금이 될 뻔함). 가운데 낱말이 다른 종목(nameOther)은 0.8까지만.
 export function nameNear(part: unknown, full: unknown): number {
   const pa = parseEtfName(part), pb = parseEtfName(full);
   if (pa.id && pb.id && pa.id !== pb.id) return 0;
+  const marked = !!pa.id && !!pb.id;
   let best = 0;
   for (const x of formsOf(part, true)) for (const y of formsOf(full, true)) {
     const mx = (MARK_RE.exec(x) || [''])[0], my = (MARK_RE.exec(y) || [''])[0];
-    if (mx !== my) continue;
+    if (mx !== my || (marked && !mx)) continue;
     const a = bodyOf(x), b0 = bodyOf(y);
     if (a.length < 4 || b0.length < 4) continue;
     const b = b0.length > a.length ? b0.slice(0, a.length) : b0;
     best = Math.max(best, sim(a, b));
   }
-  return best;
+  return best > 0.8 && nameOther(part, full) ? 0.8 : best;
+}
+// 앞뒤는 같은데 가운데 낱말이 다른 종목인가 — 「미국성장커버드콜」↔「미국배당커버드콜」 · 「1호」↔「2호」 · 「배당100」↔「테크100」.
+//   상표 뒤 글에서 같은 앞·뒤를 떼고(그 몫이 사진 이름의 절반 이상일 때만) 남은 가운데를 자모로 견준다 — 글자 인식 실수(벨·밸 · A벨·AI밸 · O·0)는
+//   비슷해서 걸리지 않는다. 한쪽 가운데가 비면(200TR·200) 여기서 가리지 않는다. hold는 잘린 사진 이름 길이 언저리(±2)에서 가장 잘 맞는 끝으로.
+const MIX: Record<string, string> = { O: '0', I: '1', L: '1', '|': '1', S: '5', B: '8', Z: '2', '\u1162': '\u1166' };
+const jamoOf = (s: string) => [...s.normalize('NFD')].map(c => MIX[c] || c).join('');
+export function nameOther(photo: unknown, hold: unknown): boolean {
+  const a = likeBody(photo).replace(/ /g, ''), full = likeBody(hold).replace(/ /g, '');
+  if (a.length < 3 || full.length < 3) return false;
+  let best = { n: 0, q: 0, x: '', y: '' };
+  for (let end = Math.min(full.length, a.length + 2); end >= Math.max(1, Math.min(full.length, a.length - 2)); end--) {
+    const b = full.slice(0, end), min = Math.min(a.length, b.length);
+    let p = 0, q = 0;
+    while (p < min && a[p] === b[p]) p++;
+    while (q < min - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+    if (p + q > best.n) best = { n: p + q, q, x: a.slice(p, a.length - q), y: b.slice(p, b.length - q) };
+  }
+  if (!best.q || best.n < a.length / 2 || !best.x || !best.y) return false; // 끝 글자만 다름 = 잘린 이름의 반쪽 글자를 잘못 읽은 것(「…커버드콜S…」)
+  const one = /^[가-힣]$/.test(best.x) && /^[가-힣]$/.test(best.y);
+  return sim(jamoOf(best.x), jamoOf(best.y)) < (one ? 0.3 : 0.45);
 }
 // ── 글자가 대부분 같은가(0~1) — 거래내역의 펀드 이름과 계좌의 짧은 이름(사용자 요청 2026-12-03) ──
 //   「미래에셋 TIGERMSCIUS 리츠부동」(펀드 이름 「…MSCI US 리츠부동산…」이 잘림) ↔ 「TIGER 미국MSCI리츠(합성 H)」.
@@ -239,8 +262,8 @@ export function nameLike(photo: unknown, hold: unknown): number {
   for (const [k, v] of A) ta += v * bagW(k);
   for (const [k, v] of B) { tb += v * bagW(k); both += Math.min(v, A.get(k) || 0) * bagW(k); }
   if (ta < 3 || tb < 3 || !both) return 0;
-  const p = both / ta, r = both / tb;
-  return (2 * p * r) / (p + r);
+  const p = both / ta, r = both / tb, f = (2 * p * r) / (p + r);
+  return f > 0.49 && nameOther(photo, hold) ? 0.49 : f; // 가운데 낱말이 다른 종목 — 저절로 맞추지 않고 고르기에만 보인다
 }
 
 // ── 사용자가 고른 사진 이름 → 종목 코드(분배금 사진 「넣을 종목」 고르기 — 다음 사진부터 바로 맞춘다) ──

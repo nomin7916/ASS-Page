@@ -87,6 +87,13 @@ if (B && O && H && T) {
   eq('#U7 거의 같음 — 다른 운용사 상표면 0 · 같은 운용사 글자 1자 틀림은 0.85 이상',
     [B.nameNear('KODEX 미국AI밸류체인데일리고정커버드콜', 'RISE 미국AI밸류체인데일리고정커버드콜'), B.nameNear('KB RISE 미국AI벨류체인데일리고', 'RISE 미국AI밸류체인데일리고정커버드콜') >= 0.85],
     [0, true]);
+  const G = 'KODEX 미국성장커버드콜액티브', D = 'KODEX 미국배당커버드콜액티브';
+  eq('#U7b 앞뒤는 같고 가운데 낱말이 다른 종목(사용자 신고 2026-12-25) — 「미국성장커버드콜액」은 「미국배당커버드콜액티브」가 아님 · 1호≠2호 · 저절로 맞추지 않음',
+    [B.nameOther('삼성 KODEX 미국성장커버드콜액', D), B.nameNear('삼성 KODEX 미국성장커버드콜액', D) <= 0.8, B.nameLike('삼성 KODEX 미국성장커버드콜액', D) < 0.5,
+      O.matchDivName('삼성 KODEX 미국성장커버드콜액', [{ code: '441640', name: D }]), O.matchDivName('삼성 KODEX 미국성장커버드콜액', [{ code: '441640', name: D }, { code: '0144L0', name: G }])?.code ?? null],
+    [true, true, true, null, '0144L0']);
+  eq('#U7c 글자 인식 실수는 다른 종목이 아님 — 잘린 끝 글자(…커버드콜S) · 벨/밸 · Al/AI', [B.nameOther('삼성 KODEX 미국배당커버드콜S', D), B.nameOther('KB RISE 미국AI벨류체인데일리고', 'RISE 미국AI밸류체인데일리고정커버드콜'),
+    O.matchDivName('삼성 KODEX 미국배당커버드콜S', [{ code: '441640', name: D }])?.code ?? null], [false, false, '441640']);
   eq('#U8 보통 주식 이름은 그대로 — 「삼성전자」「KB금융」「신한지주」「파워로직스」「SOLUM」은 상표·운용사로 풀지 않음',
     ['삼성전자', 'KB금융', '신한지주', '파워로직스', 'SOLUM'].map(n => B.parseEtfName(n).id), [null, null, null, null, null]);
   eq('#U9 운용사 떼기(stripIssuer) — KBSTAR는 그대로 · 붙은 상표 앞 · 자산운용 꼬리',

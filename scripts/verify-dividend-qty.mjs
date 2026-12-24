@@ -77,6 +77,19 @@ console.log('\n── 파트④ 소스 가드 ──');
   const deps = (SRC.match(/viewYear, isPastYear, todayKST\]\);/g) || []).length;
   ok(`#G8 세 memo 의존성에 todayKST (날짜가 바뀌면 다시 계산) (got ${deps})`, deps === 3);
   ok('#G9 하늘색 수량 + 범례', /d\.qtyRecord \? 'text-sky-300\/80'/.test(SRC) && /하늘 수량<\/span> = 공시일\(배당락 전 영업일\) 보유/.test(SRC));
+  // 사용자 신고 2026-12-25 — 첫 기록 전 날짜의 보유는 첫 기록을 빌린 추정이다(정말 가지고 있었는지 모름)
+  const hg = read('src/components/DividendSummaryTable.tsx').match(/^function holdingGuessed\([\s\S]*?\n\}\n/m);
+  let U = null;
+  try { U = await import(pathToFileURL(join(ROOT, 'src/utils.ts')).href); } catch { U = null; }
+  if (hg && U) {
+    const guessed = new Function('resolveHoldings', `${hg[0]}\nreturn holdingGuessed;`)(U.resolveHoldings);
+    const pf = { baselineDate: '2026-05-15', holdingSnapshots: [{ date: '2026-05-15', kind: 'baseline', items: [{ code: 'A', quantity: 3980 }] }], portfolio: [{ code: 'A', quantity: 3827 }] };
+    ok('#G11 첫 기록 전 = 추정 · 첫 기록부터는 아님 · 확인한 계좌와 기록 없는 계좌(live)도 추정으로 치지 않는다',
+      guessed(pf, '2026-03-30') === true && guessed(pf, '2026-05-15') === false && guessed(pf, '2026-09-30') === false
+      && guessed({ ...pf, preBaselineVerified: true }, '2026-03-30') === false && guessed({ portfolio: pf.portfolio }, '2026-03-30') === false);
+  } else ok('#G11 holdingGuessed 를 읽었다', !!hg);
+  ok('#G12 월 입금 예상값이 추정뿐이면 predGuess(입력한 칸·일부라도 아는 칸은 아님)',
+    /if \(predS > 0 && !\(pq\.source === 'record' && holdingGuessed\(pf, pq\.qtyDate\)\)\) sure = true;/.test(SRC) && /predGuess: !hasManual && predicted > 0 && !sure/.test(SRC));
   ok('#G10 공시일 보유 0주는 셀에 사유 한 줄', /\{fmtMD\(d\.qtyDate\)\} 보유 0주/.test(SRC));
 }
 

@@ -193,17 +193,20 @@ export function divAccountList(accounts: any[], totals: Record<string, any>, mi:
 }
 
 // 「입금」 달별 묶음 — 월 입금 내역 칸(세후·과세) · 넣지 않은 칸은 예상 세전과 「입력」. 수동 추가 행은 보기만.
+// 예상 수량이 추정뿐인 칸(predGuess — 첫 보유 기록 전이라 그때 가지고 있었는지 모름)은 others로 따로 둔다: 「입력 n/m」에 세지 않고
+// 화면에서 펼쳐 넣을 수만 있게(사용자 신고 2026-12-25). 그 달에 아는 줄이 하나도 없는 계좌는 종전대로 rows에.
 export function divActualMonths(actualRows: any[], extraRows: any[], months: number[]) {
   const groups: any[] = [];
   for (const mi of months || []) {
-    const rows: any[] = [];
+    const all: any[] = [];
     for (const r of actualRows || []) {
       const d = r.monthData?.[mi];
       if (!d) continue;
+      const guess = !d.hasManual && !!d.predGuess;
       if (r.isOverseas) {
         if (!d.hasManual && !(num(d.grossKrw) > 0)) continue;
-        rows.push({
-          key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
+        all.push({
+          key: keyOf(r), guess, pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
           overseas: true, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
           net: d.hasManual ? d.afterTaxKrw : null, netUsd: d.hasManual ? d.afterTaxUsd : null,
           tax: d.hasManual ? d.effectiveTaxKrw : null, gross: null, grossUsd: d.hasManual ? d.grossUsd : null,
@@ -216,8 +219,8 @@ export function divActualMonths(actualRows: any[], extraRows: any[], months: num
         });
       } else {
         if (!d.hasManual && !(num(d.predicted) > 0)) continue;
-        rows.push({
-          key: keyOf(r), pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
+        all.push({
+          key: keyOf(r), guess, pid: r.portfolioId, code: r.code, name: r.name || r.code, acct: r.portfolioTitle || '',
           overseas: false, orphan: !!r.isOrphan, exYm: d.yearMonth, entered: !!d.hasManual,
           net: d.hasManual ? d.amount : null, netUsd: null,
           tax: d.hasManual ? (d.taxAmount ?? null) : null,
@@ -231,14 +234,17 @@ export function divActualMonths(actualRows: any[], extraRows: any[], months: num
     for (const x of extraRows || []) {
       const e = x.monthData?.[mi];
       if (!e || !(num(e.afterTaxKrw) > 0 || num(e.afterTaxUsd) > 0)) continue;
-      rows.push({
+      all.push({
         key: `x|${x.portfolioId}|${x.rowId}`, pid: x.portfolioId, code: x.code, name: x.name || x.code || '추가 행', acct: '',
         overseas: !!x.isOverseas, extra: true, exYm: e.yearMonth, entered: true,
         net: e.afterTaxKrw, netUsd: x.isOverseas ? e.afterTaxUsd : null, tax: num(e.taxKrw) > 0 ? e.taxKrw : null,
         predicted: null, predictedUsd: null, cur: null,
       });
     }
-    if (rows.length) groups.push({ mi, rows, entered: rows.filter(r => r.entered).length, total: rows.length });
+    const known = new Set(all.filter(r => !r.guess).map(r => r.pid));
+    const others = all.filter(r => r.guess && known.has(r.pid));
+    const rows = all.filter(r => !others.includes(r)).map(r => (r.guess ? { ...r, guess: false } : r));
+    if (rows.length) groups.push({ mi, rows, others, entered: rows.filter(r => r.entered).length, total: rows.length });
   }
   return groups;
 }

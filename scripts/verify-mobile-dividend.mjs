@@ -70,6 +70,18 @@ if (M) {
     && M.divMonthStocks([{ ...exp[0], monthData: exp[0].monthData.map((d, i) => (i === 2 ? { ...d, srcCount: 2 } : d)) }], [], 2)[0].srcCount === 2);
   ok('#D3b 입금 줄 세전 = 세후 + 과세(PC 월 입금 칸 beforeTax) · 과세가 없으면 세전 없음',
     g[1].rows[0].gross === 1000 && M.divActualMonths([{ ...act[0], monthData: act[0].monthData.map((d, i) => (i === 2 ? { ...d, taxAmount: 0 } : d)) }], [], [2])[0].rows[0].gross === null);
+  // 사용자 신고 2026-12-25(연금저축 600 · 4월): 첫 보유 기록(5/15) 전이라 그때 가지고 있었는지 모르는 종목이 「예상 398,000원 · 입력」으로 떠 「입력 2/3」이 됐다
+  const cell = (o) => Array.from({ length: 12 }, (_, i) => (i === 3 ? { hasManual: false, amount: 0, predicted: 0, yearMonth: '2026-03', ...o } : { hasManual: false, amount: 0, predicted: 0, yearMonth: '' }));
+  const row4 = (pid, code, o) => ({ portfolioId: pid, code, name: code, isOverseas: false, monthData: cell(o) });
+  const apr = [row4('a', 'KODEX', { hasManual: true, amount: 58410, taxAmount: 0 }), row4('a', 'RISE', { predicted: 398000, predGuess: true }), row4('a', 'SOL', { hasManual: true, amount: 33762 })];
+  const ga = M.divActualMonths(apr, [], [3])[0];
+  ok('#D3c 보유를 모르는 달의 예상 칸은 「입력 n/m」에 세지 않고 다른 종목으로 — 4월 = 입력 2/2',
+    ga.entered === 2 && ga.total === 2 && ga.rows.map(r => r.code).join() === 'KODEX,SOL' && ga.others.length === 1 && ga.others[0].code === 'RISE' && ga.others[0].guess === true && !!ga.others[0].cur && ga.others[0].exYm === '2026-03');
+  ok('#D3d 넣지 않은 칸이 없으니 그 달을 처음부터 펼치지 않는다', M.divFirstOpen(M.divActualMonths(apr, [], [6, 3])) === 3 && M.divFirstOpen([{ mi: 5, entered: 3, total: 3 }, ga]) === 5);
+  const onlyG = M.divActualMonths([row4('a', 'RISE', { predicted: 398000, predGuess: true }), row4('b', 'KODEX', { hasManual: true, amount: 10 })], [], [3])[0];
+  ok('#D3e 아는 줄이 하나도 없는 계좌는 종전대로(예상 금액과 입력) — 계좌마다 따로 판단', onlyG.rows.length === 2 && onlyG.others.length === 0 && onlyG.rows[0].guess === false && onlyG.rows[0].predicted === 398000 && onlyG.entered === 1);
+  const sureRow = M.divActualMonths([row4('a', 'KODEX', { hasManual: true, amount: 1 }), row4('a', 'RISE', { predicted: 398000 })], [], [3])[0];
+  ok('#D3f 보유 기록이 있는 달은 그대로 — 빠진 입력으로 센다', sureRow.entered === 1 && sureRow.total === 2 && sureRow.rows[1].predicted === 398000 && sureRow.others.length === 0);
   // 「예상」 배당률(사용자 확정 2026-12-23 시안 A — 종목 대비 · 계좌 원금 대비, 월·연)
   const ym = (from, n, step) => Object.fromEntries(Array.from({ length: n }, (_, i) => { const k = from + i * step; return [`${Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`, 100]; }));
   const J25 = 2025 * 12;
@@ -288,6 +300,9 @@ console.log('\n── 파트③ 연결(권한·같은 함수·같은 저장) ─
     && !/toFixed\(2\)/.test(md) && !/toFixed\(2\)/.test(lib)
     && /const \{ principalUsd, totalPrincipal \} = divPrincipalOf\(nonGoldPortfolios, usdkrw\);\n\s*const fmtRate = divRateText;/.test(dst)
     && /import \{[^}]*\bbookCostOf\b[^}]*\} from '\.\.\/utils'/.test(dst) && /investKrw: isOverseas \? 0 : bookCostOf\(\[item\]\),/.test(dst));
+  ok('#W21 「입금」 — 추정뿐인 종목은 「＋ 다른 종목」 뒤에(펼치면 입력만 · 예상 금액은 안 보임)',
+    /\{canEdit && g\.others\.length > 0 && \(/.test(md) && /다른 종목 \{g\.others\.length\}/.test(md) && /openOthers\[g\.mi\] && g\.others\.map\(r => actRow\(r, g\.mi\)\)/.test(md)
+    && /\{!r\.guess && <span[^>]*>예상 \{W\(r\.predicted\)\}원<\/span>\}/.test(md) && /r\.predicted > 0 && !r\.guess/.test(md));
   ok('#W20 「입금」 분배율 = 받은 세후 ÷ App histDetail(통합 대시보드 「계좌별 현황」과 같은 buildHistDetail)의 원금·평가 · 연 2칸 · 달 3칸 · 글은 divRateText',
     /histDetail: buildHistDetail, histToday: intMonthlyHistory\.length > 0 \? intMonthlyHistory\[0\]\.date : '',/.test(app)
     && /import \{[^}]*\bdivPaidBases\b[^}]*\} from '\.\.\/mobileDividend'/.test(md)

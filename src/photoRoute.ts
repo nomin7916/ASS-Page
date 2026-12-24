@@ -10,20 +10,26 @@ import { classifyOcr, parseOcrCash, parseOcrDividends, parseOcrDivNotice, parseO
 import { parseTradeText, groupTrades, runTradePhoto, skippedResult } from './tradePhoto.ts';
 import { syncCandidates, KR_CODE_RE } from './holdingsPhoto.ts';
 import { parseTaxCalcPaste, planTaxCalcPaste, applyTaxCalcPaste, photoOutcome, pasteCounts, pasteMore, pastePick, taxExFills } from './taxCalcPaste.ts';
-import { resolveHoldings } from './utils.ts';
+import { resolveHoldings, buildHeldNameMap } from './utils.ts';
 
-// ── 사진 한 장의 갈 곳 ──
+// ── 사진 한 장의 갈 곳('app' = 이 앱의 분배금 화면 — 넣을 것 없음) ──
 // 'holdings' = 잔고 표(+ 같은 화면에 보이는 예수금 cash — 잔고 사진의 예수금은 따로 찍은 예수금 사진보다 뒤) ·
 // 'other' = 분배금 입금·주문·체결내역·과표 화면(otherPhotoOf) · 'cash' = 예수금 화면 · 'unknown'.
 // ⚠️ 「계좌 예수금 상세」 창(popup)은 예수금만 — 창 뒤에 흐리게 깔린 잔고 표를 보유 종목으로 읽지 않는다(2026-12-02).
 // ⚠️ 주문 화면의 「매수가능금액」은 예수금이다 — 매매 줄로 읽지 않는다(otherPhotoOf는 머리줄을 찾은 주문·체결 표만 매매).
-export function photoRouteOf(lines: any[], cands: { code: string; name: string }[], today: string): { kind: 'holdings' | 'other' | 'cash' | 'unknown'; cash: any; other: PhotoOther | null } {
+export function photoRouteOf(lines: any[], cands: { code: string; name: string }[], today: string): { kind: 'holdings' | 'other' | 'cash' | 'app' | 'unknown'; cash: any; other: PhotoOther | null } {
   const c = parseOcrCash(lines);
   if (classifyOcr(lines) === 'holdings' && !(c && c.popup)) return { kind: 'holdings', cash: c, other: null };
   const o = c && c.popup ? null : otherPhotoOf(lines, cands, today);
   if (o) return { kind: 'other', cash: null, other: o };
   if (c) return { kind: 'cash', cash: c, other: null };
-  return { kind: 'unknown', cash: null, other: null };
+  return { kind: isOwnDivShot(lines) ? 'app' : 'unknown', cash: null, other: null };
+}
+// 이 앱의 휴대폰 「분배금 › 입금」 화면을 찍은 사진인가 — 「7월 원금 1.53%」·「7월 평가 …%」·「현재 평가 …%」 줄이 셋 이상 + 「입력 2/3」.
+// 증권사 화면이 아니라 넣을 것이 없다 — AI 잔고 읽기로 넘기지 않는다(사용자 신고 2026-12-25: AI가 종목 이름만 잔고로 읽어 「사진과 이 계좌가 이미 같습니다」).
+export function isOwnDivShot(lines: any[]): boolean {
+  const t = (Array.isArray(lines) ? lines : []).map(l => String((l && l.text) || '').replace(/\s/g, ''));
+  return t.filter(x => /^(\d{1,2}월|현재)(원금|평가)[\d.,]+%$/.test(x)).length >= 3 && t.some(x => /^입력\d+\/\d+$/.test(x));
 }
 
 // 예수금 화면 사진의 금액 글(planPhotoAccounts cashKey) — 예수금 화면이 아니면 null
@@ -112,6 +118,26 @@ export function divCandsOf(acct: any): { pid: string; code: string; name: string
   }
   return out;
 }
+// 분배금 입금 사진의 후보 = 지금 종목 + 전에 가지고 있던 종목(보유 기록·분배금 기록에 남은 코드) — 팔고 지운 종목의 입금도 제 종목으로
+// (사용자 신고 2026-12-25: 지운 「미국성장커버드콜」 93원이 「미국배당커버드콜」로 갔다). 과표 계산기 종목(planTaxPhotos)은 지금 종목만.
+export function divPhotoCandsOf(acct: any): { pid: string; code: string; name: string }[] {
+  const out = divCandsOf(acct);
+  const pid = String((acct && acct.id) || '');
+  const seen = new Set(out.map(c => c.code));
+  const names = buildHeldNameMap(acct);
+  const past = [
+    ...((acct && acct.holdingSnapshots) || []).flatMap((s: any) => ((s && s.items) || []).filter((it: any) => it && it.type === 'stock' && !it.isManualCash).map((it: any) => it.code)),
+    ...Object.keys((acct && acct.actualDividend) || {}), ...Object.keys((acct && acct.dividendTaxAmounts) || {}),
+  ];
+  for (const c of past) {
+    const code = String(c ?? '').trim().toUpperCase();
+    const name = names[String(c ?? '')] || '';
+    if (!name || !KR_CODE_RE.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    out.push({ pid, code, name });
+  }
+  return out;
+}
 // 넣기 계획 옵션 — exYmOf(pf, code, date, year) = 분배금 현황이 그 지급일 칸에 쓰는 저장 키(배당락월 · DividendSummaryTable divPayExYm).
 // getAcct = 지금 계좌(넣기 전 값 before를 그 순간 값으로). year = 올해 — 지난 해 지급 줄은 'year'(누를 때만 넣는다 · divPlaceYear).
 export function divPhotoOpts(getAcct: () => any, exYmOf: (pf: any, code: string, date: string, year: number) => string | null, year: number) {
@@ -126,7 +152,7 @@ export function divPhotoOpts(getAcct: () => any, exYmOf: (pf: any, code: string,
   };
 }
 export function planDivRows(rows: any[], acct: any, opts: any) {
-  return planDivPhoto(rows, divCandsOf(acct), opts);
+  return planDivPhoto(rows, divPhotoCandsOf(acct), opts);
 }
 // 지난 해 지급 줄(status 'year') — 사용자가 누를 때만 그 해 칸에(분배금 현황의 지난 해 잠금과 같은 뜻: 지난 해는 고를 때만 바꾼다).
 export function divPlaceYear(plan: any[], i: number, opts: any): any[] {

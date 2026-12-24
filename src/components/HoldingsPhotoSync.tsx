@@ -17,7 +17,7 @@ import { shrinkPhotoToB64 } from '../photoShrink';
 import AiApiGuide, { AI_KEY_PAGE } from './AiApiGuide';
 import { parseOcrHoldings, ocrHoldLine, ocrHoldBad, OCR_FLAG_TEXT, pickDivPlan, splitUsdHolds, continueOrderPhotos } from '../tradeOcr';
 import { loadOcrEngine, ocrFile } from '../screenOcr';
-import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
+import { photoRouteOf, photoCashKey, ocrTradePlan, tradeMergeAsk, closeOfMap, divPhotoOpts, planDivRows, divPlaceYear, divTodo, divDone, divPhotoCandsOf, planTaxPhotos, taxNextEvents, taxAskEvents, photoAcctsOf, acctOfPhoto, planPhotoAccounts, shotDateOf, planUsDivPhoto, usDivTodo } from '../photoRoute';
 import { runTradePhoto, tradePhotoUndo, undoTradePhoto, tradeGapGroup, TRADE_STATUS_TEXT } from '../tradePhoto';
 import { buildOcrIssue, sendOcrIssue } from '../ocrLog';
 import { learnPhotoName } from '../etfBrand';
@@ -220,7 +220,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
   // 실패 문구가 있을 때만(오류 · AI로 넘어감 · 확인 필요 · 읽지 못한 줄 · 사진에 보이는데 못 읽은 종목 …) · 사진은 보내지 않는다.
   useEffect(() => {
     const ctx = logCtxRef.current;
-    if (!open || !ctx || ctx.logged || !isAdmin || viewingAs) return;
+    if (!open || !ctx || ctx.logged || !isAdmin || viewingAs || run.own) return; // own = 이 앱의 화면을 찍은 사진 — 인식 실패가 아니다
     if (run.phase !== 'done' && run.phase !== 'error') return;
     ctx.logged = true;
     const acct = (portfoliosRef.current || []).find(p => p && p.id === accountId) || null;
@@ -543,6 +543,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     const holds = [];
     const others = [];
     let unknown = unknown0 || 0;
+    let own = 0; // 이 앱의 「분배금 › 입금」 화면
     let cash = null;
     let cashInHold = null;
     let listEnd = false;
@@ -561,6 +562,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
         if (r.cash && !cashInHold) cashInHold = r.cash;
       } else if (r.kind === 'other') others.push({ ...r.other, divs: (r.other.divs || []).map(d => (d.date ? d : { ...d, date: p.shot || today })), usDivs: (r.other.usDivs || []).map(d => ({ ...d, shot: p.shot })) });
       else if (r.kind === 'cash') { if (!cash) cash = r.cash; }
+      else if (r.kind === 'app') own++;
       else unknown++;
     }
     if (!cash) cash = cashInHold;
@@ -590,6 +592,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
       setRun({ phase: 'done', n, plan: null, cashPlan, model: '프로그램 글자 인식(AI 없이)', ocr: { bad: [], unknown, krwShots, ...(extra || {}) } });
       return;
     }
+    if (holds.length === 0 && own > 0 && unknown === 0) { setRun({ phase: 'error', n, code: 'ocr', own: true, msg: '이 앱의 「분배금」 화면입니다 — 넣을 것이 없습니다. 증권사 거래내역 화면을 넣어 주세요.' }); return; }
     if (holds.length === 0 && !needKey && files && files.length) { readAndApply(files, true); return; }
     if (holds.length === 0) { setRun({ phase: 'error', n, code: 'ocr', msg: '사진에서 잔고·예수금·분배금·주문내역 화면을 찾지 못했습니다 — 표 머리줄(종목명·보유수량·매입금액 등)이 보이게 찍어 주세요(또는 아래 AI로 읽기).' }); return; }
     // 겹쳐 찍은 사진의 같은 종목은 한 번만(먼저 읽은 것)
@@ -657,7 +660,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
     if (rows.length) {
       if (!usd && acct && divExYm && onDividend) {
         const plan = putDivRows(planDivRows(rows, acct, divOptsNow()));
-        ex.div = { plan, cands: divCandsOf(acct) };
+        ex.div = { plan, cands: divPhotoCandsOf(acct) };
       } else ex.divSkip = rows.length;
     }
     // 과세(과표) 화면 → 과표 계산기(그 종목) — 같은 묶음의 주문·체결내역은 그 종목 체결만 함께(계산기 머리 카메라와 같은 읽기) ·
@@ -967,7 +970,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
               <p className="text-red-200">{run.code === 'ocr' ? run.msg : holdErrorText(run.code)}</p>
               {run.msg && run.code !== 'ocr' && <p className="text-[11px] text-red-300/70 break-all">{run.msg}</p>}
               {(run.code === 'needkey' || run.code === 'badkey' || run.code === 'credit' || run.code === 'quota0') && <button onClick={() => setShowGuide(true)} className="text-[11.5px] text-amber-200 underline">키 받는 법 보기</button>}
-              {run.code === 'ocr' && !more && <button onClick={() => setMore(true)} className="text-[11.5px] text-sky-300 underline">다른 방법(AI로 읽기)</button>}
+              {run.code === 'ocr' && !run.own && !more && <button onClick={() => setMore(true)} className="text-[11.5px] text-sky-300 underline">다른 방법(AI로 읽기)</button>}
             </div>
           )}
 
@@ -992,7 +995,7 @@ export default function HoldingsPhotoSync({ open, onClose, accountName = '', ite
             <div className="rounded-lg border border-gray-700/70 bg-gray-900/40 px-3 py-2 space-y-2">
               {run.plan.outcome === 'none' && <p className="text-amber-200">사진에서 보유 종목 줄을 찾지 못했습니다 — 잔고(보유종목) 화면이 보이게 다시 찍어 주세요.</p>}
               {run.plan.outcome === 'mismatch' && <p className="text-amber-200">사진 속 종목이 이 계좌({accountName || '이 계좌'}) 종목과 하나도 맞지 않아 아무것도 바꾸지 않았습니다 — 다른 계좌의 사진인지 확인해 주세요.{picks.length > 0 ? ' 이 계좌가 맞다면 아래 「골라 주세요」에서 종목마다 넣을 곳을 고를 수 있습니다.' : ''}</p>}
-              {run.plan.outcome === 'same' && <p className="text-gray-300">{picks.length > 0 ? '이미 같은 종목은 그대로입니다 — 아래 「골라 주세요」 종목만 남았습니다.' : '바꿀 것이 없습니다 — 사진과 이 계좌가 이미 같습니다.'}</p>}
+              {run.plan.outcome === 'same' && <p className="text-gray-300">{picks.length > 0 ? '이미 같은 종목은 그대로입니다 — 아래 「골라 주세요」 종목만 남았습니다.' : run.plan.rows.some(r => r.kind === 'same') ? '바꿀 것이 없습니다 — 사진과 이 계좌가 이미 같습니다.' : '넣은 것이 없습니다 — 사진에서 보유수량·매입금액을 읽지 못했습니다.'}</p>}
               {run.plan.outcome !== 'apply' && hasUndo(run.undo) && (
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <p className={run.phase === 'undone' ? 'text-gray-400' : 'text-emerald-300 font-semibold'}>{run.phase === 'undone' ? '되돌렸습니다 — 고르기 전으로 돌아갔습니다.' : '고른 종목을 넣었습니다'}</p>

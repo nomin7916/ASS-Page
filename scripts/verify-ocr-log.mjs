@@ -236,7 +236,7 @@ const hps = read('src/components/HoldingsPhotoSync.tsx');
 const early = hps.indexOf('if (!open) return null;');
 const effAt = hps.indexOf('const issue = buildOcrIssue(');
 ok('사진 맞추기 창 — 기록 효과가 이른 return 앞(훅 차례)', effAt > 0 && early > effAt);
-ok('사진 맞추기 창 — 관리자 본인만(관리자 접속 중 아님)', /!isAdmin \|\| viewingAs\) return;/.test(hps));
+ok('사진 맞추기 창 — 관리자 본인만(관리자 접속 중 아님) · 이 앱의 화면을 찍은 사진(run.own)은 남기지 않음', /!isAdmin \|\| viewingAs \|\| run\.own\) return;/.test(hps));
 ok('사진 맞추기 창 — 시도마다 한 번(logged)', /ctx\.logged = true;/.test(hps) && /logged: false/.test(hps));
 ok('사진 맞추기 창 — 글자 인식 결과만 넘김(사진 파일 아님)', /photos\.map\(p => \(\{ lines: p\.lines, shot: p\.shot \}\)\)/.test(hps));
 const cli = read('src/ocrLog.ts');

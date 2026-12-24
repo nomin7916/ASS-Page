@@ -121,6 +121,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
   const canEdit = !isPastYear;
   const [mi, setMi] = useState(curMi);
   const [openMonths, setOpenMonths] = useState(null);
+  const [openOthers, setOpenOthers] = useState({});
   const [sheet, setSheet] = useState(null);
   const [form, setForm] = useState({});
   const [delArm, setDelArm] = useState(false);
@@ -489,7 +490,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
             </>
           ) : (
             <>
-              <span style={{ fontSize: 14.5, color: C.sub }}>예상 {W(r.predicted)}원</span>
+              {!r.guess && <span style={{ fontSize: 14.5, color: C.sub }}>예상 {W(r.predicted)}원</span>}
               {edit && <span style={{ fontSize: 13, fontWeight: 700, padding: '4px 12px', borderRadius: 999, border: `1px solid ${C.line2}`, color: C.text }}>입력</span>}
             </>
           )}
@@ -566,6 +567,15 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
               {open && (
                 <div style={{ background: C.head }}>
                   {g.rows.map(r => actRow(r, g.mi))}
+                  {canEdit && g.others.length > 0 && (
+                    <button type="button" aria-expanded={!!openOthers[g.mi]} onClick={() => setOpenOthers({ ...openOthers, [g.mi]: !openOthers[g.mi] })}
+                      style={{ ...RESET, width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '0 20px', minHeight: 48, boxSizing: 'border-box', borderTop: `1px solid ${C.line}`, color: C.sub, fontSize: 13.5, textAlign: 'left' }}>
+                      <Plus size={16} aria-hidden="true" />
+                      <span style={{ flex: 1 }}>다른 종목 {g.others.length}</span>
+                      <ChevronDown size={18} aria-hidden="true" style={{ flex: 'none', transform: openOthers[g.mi] ? 'rotate(180deg)' : 'none' }} />
+                    </button>
+                  )}
+                  {canEdit && openOthers[g.mi] && g.others.map(r => actRow(r, g.mi))}
                 </div>
               )}
             </div>
@@ -806,7 +816,7 @@ export default function MobileDividend({ C, hideAmounts, div, onClose, onPhoto, 
       const f = (k) => (v) => setForm(o => ({ ...o, [k]: v }));
       return (
         <Sheet C={C} title="입금 입력" sub={`${r.name} · ${sheet.mi + 1}월${acctId === 'all' && many && r.acct ? ` · ${r.acct}` : ''}`} onClose={close}>
-          {r.predicted > 0 && <div style={{ fontSize: 14, color: C.sub }}>예상 세전 <span style={{ color: C.text, fontWeight: 600 }}>{W(r.predicted)}원</span>{r.predictedUsd > 0 ? ` · ${U(r.predictedUsd)}` : ''}</div>}
+          {r.predicted > 0 && !r.guess && <div style={{ fontSize: 14, color: C.sub }}>예상 세전 <span style={{ color: C.text, fontWeight: 600 }}>{W(r.predicted)}원</span>{r.predictedUsd > 0 ? ` · ${U(r.predictedUsd)}` : ''}</div>}
           {r.overseas ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <Field C={C} label="세후 입금액($)" value={form.usd ?? ''} onChange={f('usd')} unit="$" color={DC.paid} />
